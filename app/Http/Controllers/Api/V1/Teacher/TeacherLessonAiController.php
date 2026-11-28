@@ -40,9 +40,30 @@ class TeacherLessonAiController extends BaseApiController
         $validated = $request->validate([
             'language' => ['nullable', 'string', 'max:16', 'regex:/^(auto|[a-zA-Z]{2,3})$/'],
             'force' => ['nullable', 'boolean'],
+            'with_explanation' => ['nullable', 'boolean'],
         ]);
 
         try {
+            if ((bool) ($validated['with_explanation'] ?? false)) {
+                $payload = $this->pipelineService->startPipeline(
+                    $this->authenticatedUser(),
+                    $uuid,
+                    [
+                        'speechToText' => true,
+                        'chapterIndexing' => false,
+                        'conceptGraph' => false,
+                    ],
+                    $validated['language'] ?? null,
+                    (bool) ($validated['force'] ?? false)
+                );
+
+                return $this->successResponse(
+                    $payload,
+                    __('messages.ai.transcription_started'),
+                    ($payload['overallStatus'] ?? '') === 'completed' ? Response::HTTP_OK : Response::HTTP_ACCEPTED
+                );
+            }
+
             $job = $this->sttService->startForLesson(
                 $this->authenticatedUser(),
                 $uuid,
@@ -170,6 +191,42 @@ class TeacherLessonAiController extends BaseApiController
         return $this->successResponse(
             $payload,
             __('messages.ai.concept_graph_generation_started'),
+            Response::HTTP_ACCEPTED
+        );
+    }
+
+    /**
+     * POST /api/v1/teacher/workspace/lessons/{uuid}/ai/explain
+     * Proofread the lesson transcript for higher Arabic accuracy AND generate a full AI Tutor Explanation.
+     */
+    public function generateExplanation(Request $request, string $uuid): JsonResponse
+    {
+        $validated = $request->validate([
+            'force' => ['nullable', 'boolean'],
+            'polish_transcript' => ['nullable', 'boolean'],
+        ]);
+
+        $tasks = ((bool) ($validated['polish_transcript'] ?? true))
+            ? ['polish_transcript', 'explanation']
+            : ['explanation'];
+
+        try {
+            $payload = $this->pipelineService->startAnalysisTasks(
+                $this->authenticatedUser(),
+                $uuid,
+                $tasks,
+                (bool) ($validated['force'] ?? true)
+            );
+        } catch (RuntimeException $e) {
+            return $this->errorResponse(
+                $e->getMessage() ?: __('messages.ai.service_unavailable'),
+                Response::HTTP_SERVICE_UNAVAILABLE
+            );
+        }
+
+        return $this->successResponse(
+            $payload,
+            __('messages.ai.pipeline_started'),
             Response::HTTP_ACCEPTED
         );
     }

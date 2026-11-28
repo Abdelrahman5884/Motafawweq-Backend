@@ -154,6 +154,33 @@ class StudentConvertedLectureController extends BaseApiController
         );
     }
 
+    /** POST /api/v1/student/converted-lectures/{uuid}/explain */
+    public function generateExplanation(Request $request, string $uuid): JsonResponse
+    {
+        $validated = $request->validate([
+            'polish_transcript' => ['nullable', 'boolean'],
+        ]);
+
+        try {
+            $lecture = $this->service->generateExplanation(
+                $this->authenticatedUser(),
+                $uuid,
+                (bool) ($validated['polish_transcript'] ?? true)
+            );
+        } catch (RuntimeException $e) {
+            return $this->errorResponse(
+                $e->getMessage() ?: __('messages.ai.service_unavailable'),
+                Response::HTTP_SERVICE_UNAVAILABLE
+            );
+        }
+
+        return $this->successResponse(
+            $lecture,
+            __('messages.ai.pipeline_started'),
+            Response::HTTP_ACCEPTED
+        );
+    }
+
     /** DELETE /api/v1/student/converted-lectures/{uuid} */
     public function destroy(string $uuid): JsonResponse
     {

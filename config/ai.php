@@ -27,7 +27,7 @@ return [
     ],
 
     'llm' => [
-        'default_model' => (string) env('AI_LLM_MODEL', 'unsloth/Qwen2.5-3B-Instruct-bnb-4bit'),
+        'default_model' => (string) env('AI_LLM_MODEL', 'unsloth/Qwen3-4B-Instruct-2507-bnb-4bit'),
         'default_quiz_count' => (int) env('AI_QUIZ_COUNT', 5),
     ],
 

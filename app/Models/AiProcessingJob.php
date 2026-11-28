@@ -21,6 +21,8 @@ class AiProcessingJob extends Model
 
     public const TASK_QUIZ = 'quiz';
 
+    public const TASK_EXPLANATION = 'explanation';
+
     public const TASK_STUDENT_COACH = 'student_coach';
 
     public const ANALYSIS_TASK_TYPES = [
@@ -28,6 +30,7 @@ class AiProcessingJob extends Model
         self::TASK_CHAPTERS,
         self::TASK_CONCEPT_GRAPH,
         self::TASK_QUIZ,
+        self::TASK_EXPLANATION,
         self::TASK_STUDENT_COACH,
     ];
 

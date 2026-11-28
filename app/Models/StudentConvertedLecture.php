@@ -29,6 +29,7 @@ class StudentConvertedLecture extends Model
         'source_url',
         'duration_label',
         'summary_ar',
+        'ai_explanation',
         'outputs',
         'attachments',
         'transcript',
@@ -42,6 +43,7 @@ class StudentConvertedLecture extends Model
     protected function casts(): array
     {
         return [
+            'ai_explanation' => 'array',
             'outputs' => 'array',
             'attachments' => 'array',
             'transcript' => 'array',
@@ -75,14 +77,16 @@ class StudentConvertedLecture extends Model
     public function latestSttJob(): HasOne
     {
         return $this->hasOne(AiProcessingJob::class, 'converted_lecture_id')
-            ->where('task_type', AiProcessingJob::TASK_SPEECH_TO_TEXT)
-            ->latestOfMany('id');
+            ->ofMany(['id' => 'max'], function ($query): void {
+                $query->where('task_type', AiProcessingJob::TASK_SPEECH_TO_TEXT);
+            });
     }
 
     public function latestAnalysisJob(): HasOne
     {
         return $this->hasOne(AiProcessingJob::class, 'converted_lecture_id')
-            ->whereIn('task_type', AiProcessingJob::ANALYSIS_TASK_TYPES)
-            ->latestOfMany('id');
+            ->ofMany(['id' => 'max'], function ($query): void {
+                $query->whereIn('task_type', AiProcessingJob::ANALYSIS_TASK_TYPES);
+            });
     }
 }

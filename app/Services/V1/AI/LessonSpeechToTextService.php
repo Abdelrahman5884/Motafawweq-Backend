@@ -304,6 +304,13 @@ class LessonSpeechToTextService extends BaseService
      */
     protected function dispatchMediaToAi(Lesson $lesson, ?string $language, string $speaker): array
     {
+        $contextParts = array_filter([
+            trim((string) ($lesson->title_ar ?? '')),
+            trim((string) ($lesson->subject_ar ?? '')),
+            trim((string) ($lesson->grade_ar ?? '')),
+        ]);
+        $domainContext = ! empty($contextParts) ? implode(' - ', $contextParts) : null;
+
         if (! empty($lesson->media_path)) {
             $disk = $this->resolveExistingDisk($lesson->media_disk, $lesson->media_path);
             if (! $disk) {
@@ -317,7 +324,7 @@ class LessonSpeechToTextService extends BaseService
             if ($disk === 'local') {
                 $fullPath = Storage::disk('local')->path($lesson->media_path);
 
-                return $this->aiClient->startFileTranscriptionJob($fullPath, $filename, $language, $speaker);
+                return $this->aiClient->startFileTranscriptionJob($fullPath, $filename, $language, $speaker, $domainContext);
             }
 
             // Stream from remote S3/Supabase into an isolated temp file, submit, and always unlink
@@ -343,7 +350,7 @@ class LessonSpeechToTextService extends BaseService
                     fclose($writeStream);
                 }
 
-                return $this->aiClient->startFileTranscriptionJob($tempPath, $filename, $language, $speaker);
+                return $this->aiClient->startFileTranscriptionJob($tempPath, $filename, $language, $speaker, $domainContext);
             } finally {
                 if (is_file($tempPath)) {
                     @unlink($tempPath);
@@ -352,7 +359,7 @@ class LessonSpeechToTextService extends BaseService
         }
 
         if (! empty($lesson->embed_url)) {
-            return $this->aiClient->startUrlTranscriptionJob($lesson->embed_url, $language, $speaker);
+            return $this->aiClient->startUrlTranscriptionJob($lesson->embed_url, $language, $speaker, $domainContext);
         }
 
         throw ValidationException::withMessages([

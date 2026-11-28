@@ -8,6 +8,7 @@ use App\Models\AiProcessingJob;
 use App\Models\Lesson;
 use App\Models\LessonChapter;
 use App\Models\LessonConceptGraph;
+use App\Models\LessonTranscript;
 use App\Models\User;
 use App\Repositories\Contracts\LessonRepositoryInterface;
 use App\Services\BaseService;
@@ -17,7 +18,7 @@ use RuntimeException;
 
 class LessonAiPipelineService extends BaseService
 {
-    private const ALLOWED_ANALYSIS_TASKS = ['chapters', 'concept_graph', 'summary'];
+    private const ALLOWED_ANALYSIS_TASKS = ['polish_transcript', 'explanation', 'chapters', 'concept_graph', 'summary'];
 
     private const MAX_GRAPH_DEPTH = 6;
 
@@ -57,6 +58,10 @@ class LessonAiPipelineService extends BaseService
         }
 
         $analysisTasks = [];
+        if ($features['speechToText']) {
+            $analysisTasks[] = 'polish_transcript';
+            $analysisTasks[] = 'explanation';
+        }
         if ($features['chapterIndexing']) {
             $analysisTasks[] = 'chapters';
         }
@@ -180,7 +185,8 @@ class LessonAiPipelineService extends BaseService
         if ($analysisJob && $analysisJob->isActive()) {
             $analysisJob = $this->syncAnalysisJobState($analysisJob, $lesson, $teacher);
             if ($analysisJob->status === AiProcessingJob::STATUS_COMPLETED) {
-                $lesson->load(['chapters', 'conceptGraph']);
+                $lesson->refresh();
+                $lesson->load(['transcriptSegments', 'chapters', 'conceptGraph']);
             }
         }
 
@@ -216,6 +222,7 @@ class LessonAiPipelineService extends BaseService
             'error' => $summary['error'],
             'transcript' => LessonTranscriptResource::collection($lesson->transcriptSegments)->resolve(),
             'transcriptCount' => $lesson->transcriptSegments->count(),
+            'aiExplanation' => $lesson->ai_explanation,
             'chapters' => LessonChapterResource::collection($lesson->chapters)->resolve(),
             'chaptersCount' => $lesson->chapters->count(),
             'notebookMindMap' => $lesson->conceptGraph?->tree_data,
@@ -292,7 +299,12 @@ class LessonAiPipelineService extends BaseService
         ]);
 
         $taskType = count($cleanTasks) === 1
-            ? ($cleanTasks[0] === 'chapters' ? AiProcessingJob::TASK_CHAPTERS : AiProcessingJob::TASK_CONCEPT_GRAPH)
+            ? match ($cleanTasks[0]) {
+                'chapters' => AiProcessingJob::TASK_CHAPTERS,
+                'concept_graph' => AiProcessingJob::TASK_CONCEPT_GRAPH,
+                'explanation' => AiProcessingJob::TASK_EXPLANATION,
+                default => AiProcessingJob::TASK_LESSON_ANALYSIS,
+            }
             : AiProcessingJob::TASK_LESSON_ANALYSIS;
 
         $job = AiProcessingJob::create([
@@ -451,6 +463,58 @@ class LessonAiPipelineService extends BaseService
                 $meta = is_array($locked->meta) ? $locked->meta : [];
                 $requestedTasks = is_array($meta['tasks'] ?? null) ? $meta['tasks'] : ['chapters', 'concept_graph'];
 
+                // Persist LLM-proofread high-accuracy Arabic transcript segments when returned
+                if (
+                    in_array('polish_transcript', $requestedTasks, true)
+                    && is_array($result['polished_segments'] ?? null)
+                    && count($result['polished_segments']) > 0
+                ) {
+                    $defaultSpeaker = trim((string) ($teacher->name ?: 'المعلم'));
+                    $cleanedPolished = [];
+                    foreach ($result['polished_segments'] as $seg) {
+                        if (! is_array($seg)) {
+                            continue;
+                        }
+                        $text = trim(strip_tags((string) ($seg['text'] ?? '')));
+                        if ($text === '') {
+                            continue;
+                        }
+                        $startSecs = max(0, (int) ($seg['start_seconds'] ?? 0));
+                        $cleanedPolished[] = [
+                            'speaker' => mb_substr(trim(strip_tags((string) ($seg['speaker'] ?? $defaultSpeaker))) ?: $defaultSpeaker, 0, 120),
+                            'start_seconds' => $startSecs,
+                            'timestamp_label' => mb_substr(trim((string) ($seg['timestamp'] ?? $this->formatSecondsLabel($startSecs))), 0, 20),
+                            'text_ar' => $text,
+                            'text_en' => $text,
+                        ];
+                    }
+                    if (! empty($cleanedPolished)) {
+                        LessonTranscript::where('lesson_id', $lesson->id)->delete();
+                        foreach ($cleanedPolished as $idx => $row) {
+                            LessonTranscript::create([
+                                'lesson_id' => $lesson->id,
+                                'teacher_id' => $teacher->id,
+                                'speaker' => $row['speaker'],
+                                'start_seconds' => $row['start_seconds'],
+                                'timestamp_label' => $row['timestamp_label'],
+                                'text_ar' => $row['text_ar'],
+                                'text_en' => $row['text_en'],
+                                'display_order' => $idx + 1,
+                            ]);
+                        }
+                    }
+                }
+
+                // Persist structured AI Tutor Lecture Explanation
+                $hasSavedExplanation = false;
+                if (in_array('explanation', $requestedTasks, true) && is_array($result['explanation'] ?? null)) {
+                    $sanitizedExplanation = self::sanitizeExplanationPayload($result['explanation']);
+                    if ($sanitizedExplanation !== null) {
+                        $lesson->update(['ai_explanation' => $sanitizedExplanation]);
+                        $hasSavedExplanation = true;
+                    }
+                }
+
                 $savedChaptersCount = null;
                 if (in_array('chapters', $requestedTasks, true) && is_array($result['chapters'] ?? null) && count($result['chapters']) > 0) {
                     LessonChapter::where('lesson_id', $lesson->id)->delete();
@@ -513,6 +577,7 @@ class LessonAiPipelineService extends BaseService
                         'processingSeconds' => $result['processing_seconds'] ?? null,
                         'chaptersCount' => $savedChaptersCount,
                         'conceptsCount' => $savedConceptsCount,
+                        'hasExplanation' => $hasSavedExplanation,
                     ]),
                     'completed_at' => now(),
                 ]);
@@ -658,6 +723,10 @@ class LessonAiPipelineService extends BaseService
                 $val = 'chapters';
             } elseif ($val === 'conceptgraph' || $val === 'mindmap' || $val === 'graph') {
                 $val = 'concept_graph';
+            } elseif ($val === 'explain' || $val === 'tutor') {
+                $val = 'explanation';
+            } elseif ($val === 'polish' || $val === 'proofread') {
+                $val = 'polish_transcript';
             }
             if (in_array($val, self::ALLOWED_ANALYSIS_TASKS, true)) {
                 $mapped[] = $val;
@@ -665,6 +734,110 @@ class LessonAiPipelineService extends BaseService
         }
 
         return array_values(array_unique($mapped));
+    }
+
+    /**
+     * Sanitize structured AI Tutor Lecture Explanation before database persistence (XSS-safe).
+     *
+     * @param  array<string, mixed>  $raw
+     * @return array<string, mixed>|null
+     */
+    public static function sanitizeExplanationPayload(array $raw): ?array
+    {
+        $overviewAr = mb_substr(trim(strip_tags((string) ($raw['overviewAr'] ?? $raw['overview_ar'] ?? ''))), 0, 1000);
+        $overviewEn = mb_substr(trim(strip_tags((string) ($raw['overviewEn'] ?? $raw['overview_en'] ?? $overviewAr))), 0, 1000);
+
+        $sections = [];
+        foreach ((array) ($raw['sections'] ?? []) as $idx => $sec) {
+            if (! is_array($sec)) {
+                continue;
+            }
+            $titleAr = mb_substr(trim(strip_tags((string) ($sec['titleAr'] ?? $sec['title_ar'] ?? ''))), 0, 180);
+            $expAr = mb_substr(trim(strip_tags((string) ($sec['explanationAr'] ?? $sec['explanation_ar'] ?? ''))), 0, 1800);
+            if ($titleAr === '' && $expAr === '') {
+                continue;
+            }
+            $titleEn = mb_substr(trim(strip_tags((string) ($sec['titleEn'] ?? $sec['title_en'] ?? $titleAr))), 0, 180);
+            $expEn = mb_substr(trim(strip_tags((string) ($sec['explanationEn'] ?? $sec['explanation_en'] ?? $expAr))), 0, 1800);
+            $startSecs = max(0, (int) ($sec['startSeconds'] ?? $sec['start_seconds'] ?? 0));
+            $ts = mb_substr(trim(strip_tags((string) ($sec['timestamp'] ?? sprintf('%02d:%02d', intdiv($startSecs, 60), $startSecs % 60)))), 0, 20);
+
+            $kpAr = array_values(array_filter(array_map(
+                fn ($p) => mb_substr(trim(strip_tags((string) $p)), 0, 260),
+                array_slice((array) ($sec['keyPointsAr'] ?? $sec['key_points_ar'] ?? []), 0, 6)
+            )));
+            $kpEn = array_values(array_filter(array_map(
+                fn ($p) => mb_substr(trim(strip_tags((string) $p)), 0, 260),
+                array_slice((array) ($sec['keyPointsEn'] ?? $sec['key_points_en'] ?? $kpAr), 0, 6)
+            )));
+
+            $exAr = mb_substr(trim(strip_tags((string) ($sec['exampleOrAnalogyAr'] ?? ''))), 0, 650);
+            $exEn = mb_substr(trim(strip_tags((string) ($sec['exampleOrAnalogyEn'] ?? $exAr))), 0, 650);
+
+            $sections[] = [
+                'id' => mb_substr(trim(strip_tags((string) ($sec['id'] ?? 'exp-sec-'.($idx + 1)))), 0, 40),
+                'titleAr' => $titleAr ?: 'محور الشرح '.($idx + 1),
+                'titleEn' => $titleEn ?: ($titleAr ?: 'Section '.($idx + 1)),
+                'startSeconds' => $startSecs,
+                'timestamp' => $ts,
+                'explanationAr' => $expAr ?: $titleAr,
+                'explanationEn' => $expEn ?: ($expAr ?: $titleAr),
+                'keyPointsAr' => $kpAr,
+                'keyPointsEn' => $kpEn,
+                'exampleOrAnalogyAr' => $exAr !== '' ? $exAr : null,
+                'exampleOrAnalogyEn' => $exEn !== '' ? $exEn : null,
+            ];
+            if (count($sections) >= 10) {
+                break;
+            }
+        }
+
+        $keyTerms = [];
+        foreach (array_slice((array) ($raw['keyTerms'] ?? $raw['key_terms'] ?? []), 0, 12) as $t) {
+            if (! is_array($t)) {
+                continue;
+            }
+            $termAr = mb_substr(trim(strip_tags((string) ($t['termAr'] ?? $t['term_ar'] ?? ''))), 0, 140);
+            $meaningAr = mb_substr(trim(strip_tags((string) ($t['meaningAr'] ?? $t['meaning_ar'] ?? ''))), 0, 450);
+            if ($termAr === '' || $meaningAr === '') {
+                continue;
+            }
+            $termEn = mb_substr(trim(strip_tags((string) ($t['termEn'] ?? $t['term_en'] ?? ''))), 0, 140);
+            $meaningEn = mb_substr(trim(strip_tags((string) ($t['meaningEn'] ?? $t['meaning_en'] ?? $meaningAr))), 0, 450);
+            $keyTerms[] = [
+                'termAr' => $termAr,
+                'termEn' => $termEn !== '' ? $termEn : null,
+                'meaningAr' => $meaningAr,
+                'meaningEn' => $meaningEn !== '' ? $meaningEn : null,
+            ];
+        }
+
+        $tipsAr = array_values(array_filter(array_map(
+            fn ($p) => mb_substr(trim(strip_tags((string) $p)), 0, 300),
+            array_slice((array) ($raw['examTipsAr'] ?? $raw['exam_tips_ar'] ?? []), 0, 6)
+        )));
+        $tipsEn = array_values(array_filter(array_map(
+            fn ($p) => mb_substr(trim(strip_tags((string) $p)), 0, 300),
+            array_slice((array) ($raw['examTipsEn'] ?? $raw['exam_tips_en'] ?? $tipsAr), 0, 6)
+        )));
+
+        $takeawayAr = mb_substr(trim(strip_tags((string) ($raw['takeawaySummaryAr'] ?? $raw['takeaway_summary_ar'] ?? $overviewAr))), 0, 700);
+        $takeawayEn = mb_substr(trim(strip_tags((string) ($raw['takeawaySummaryEn'] ?? $raw['takeaway_summary_en'] ?? $takeawayAr))), 0, 700);
+
+        if ($overviewAr === '' && empty($sections)) {
+            return null;
+        }
+
+        return [
+            'overviewAr' => $overviewAr,
+            'overviewEn' => $overviewEn ?: $overviewAr,
+            'sections' => $sections,
+            'keyTerms' => $keyTerms,
+            'examTipsAr' => $tipsAr,
+            'examTipsEn' => $tipsEn,
+            'takeawaySummaryAr' => $takeawayAr,
+            'takeawaySummaryEn' => $takeawayEn,
+        ];
     }
 
     protected function sanitizeGraphNode(array $node, int $depth, int &$nodeCounter): ?array

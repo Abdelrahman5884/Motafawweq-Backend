@@ -487,6 +487,7 @@ class StudentCourseLessonService extends BaseService
             'whiteboardImages' => $whiteboardImages,
             'chapters' => $chapters,
             'transcript' => $transcript,
+            'aiExplanation' => $lesson->ai_explanation,
             'conceptGraph' => $conceptGraph,
             'notebookMindMap' => $lesson->conceptGraph?->tree_data,
             'relatedExams' => $relatedExams,

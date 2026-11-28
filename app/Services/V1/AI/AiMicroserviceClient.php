@@ -70,7 +70,8 @@ class AiMicroserviceClient
         string $localFilePath,
         string $originalFilename,
         ?string $language = null,
-        ?string $speaker = null
+        ?string $speaker = null,
+        ?string $context = null
     ): array {
         if (! is_file($localFilePath) || ! is_readable($localFilePath)) {
             throw new RuntimeException(__('messages.ai.media_file_unreadable'));
@@ -88,6 +89,9 @@ class AiMicroserviceClient
             }
             if ($speaker !== null && trim($speaker) !== '') {
                 $fields['speaker'] = trim($speaker);
+            }
+            if ($context !== null && trim($context) !== '') {
+                $fields['context'] = mb_substr(trim($context), 0, 400);
             }
 
             $response = $this->client($this->requestTimeout)
@@ -127,13 +131,15 @@ class AiMicroserviceClient
     public function startUrlTranscriptionJob(
         string $url,
         ?string $language = null,
-        ?string $speaker = null
+        ?string $speaker = null,
+        ?string $context = null
     ): array {
         try {
             $payload = [
                 'url' => $url,
                 'language' => ($language && strtolower($language) !== 'auto') ? strtolower(trim($language)) : null,
                 'speaker' => ($speaker && trim($speaker) !== '') ? trim($speaker) : null,
+                'context' => ($context && trim($context) !== '') ? mb_substr(trim($context), 0, 400) : null,
             ];
 
             $response = $this->client(30)->post('/api/v1/stt/jobs/from-url', $payload);

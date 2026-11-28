@@ -417,4 +417,137 @@ class TeacherAiPipelineTest extends TestCase
         $quizRes->assertStatus(202)
             ->assertJsonPath('success', true);
     }
+
+    public function test_teacher_and_student_ai_explanation_and_arabic_proofreading_endpoints(): void
+    {
+        $teacher = $this->createTeacher(TeacherPlanTier::PRO);
+        $lesson = Lesson::create([
+            'uuid' => (string) Str::uuid(),
+            'teacher_id' => $teacher->id,
+            'title_ar' => 'البناء الضوئي',
+            'subject_ar' => 'الأحياء',
+            'media_mode' => LessonMediaMode::AUDIO->value,
+            'media_disk' => 'local',
+            'status' => LessonStatus::PUBLISHED->value,
+        ]);
+
+        LessonTranscript::create([
+            'lesson_id' => $lesson->id,
+            'teacher_id' => $teacher->id,
+            'speaker' => $teacher->name,
+            'start_seconds' => 0,
+            'timestamp_label' => '00:00',
+            'text_ar' => 'اهلا بيكم النهارده هنشرح البلاستيده الخضرا وانتاج اي تي بي',
+            'text_en' => 'اهلا بيكم النهارده هنشرح البلاستيده الخضرا وانتاج اي تي بي',
+            'display_order' => 1,
+        ]);
+
+        Http::fake([
+            '*/api/v1/analysis/jobs' => Http::response([
+                'job_id' => 'exp-job-1',
+                'status' => 'queued',
+                'progress' => 10,
+                'stage' => 'queued',
+                'model' => 'unsloth/Qwen3-4B-Instruct-2507-bnb-4bit',
+                'tasks' => ['polish_transcript', 'explanation'],
+            ], 202),
+            '*/api/v1/analysis/jobs/exp-job-1' => Http::response([
+                'job_id' => 'exp-job-1',
+                'status' => 'completed',
+                'progress' => 100,
+                'stage' => 'completed',
+                'result' => [
+                    'model' => 'unsloth/Qwen3-4B-Instruct-2507-bnb-4bit',
+                    'device' => 'cuda',
+                    'quantization' => 'nf4-4bit',
+                    'language' => 'ar',
+                    'processing_seconds' => 4.2,
+                    'polished_segments' => [
+                        [
+                            'start_seconds' => 0,
+                            'end_seconds' => 25,
+                            'timestamp' => '00:00',
+                            'speaker' => $teacher->name,
+                            'text' => 'أهلاً بكم، النهاردة هنشرح البلاستيدة الخضراء وإنتاج ATP.',
+                        ],
+                    ],
+                    'explanation' => [
+                        'overviewAr' => 'شرح كامل لآلية عمل البلاستيدة الخضراء وإنتاج الطاقة.',
+                        'overviewEn' => 'Complete explanation of chloroplasts and ATP production.',
+                        'sections' => [
+                            [
+                                'id' => 'exp-sec-1',
+                                'titleAr' => 'تركيب البلاستيدة الخضراء',
+                                'titleEn' => 'Chloroplast Structure',
+                                'startSeconds' => 0,
+                                'timestamp' => '00:00',
+                                'explanationAr' => 'تقوم البلاستيدة الخضراء بامتصاص الضوء وتحويله إلى طاقة كيميائية ATP.',
+                                'explanationEn' => 'Chloroplasts absorb light and convert it into ATP chemical energy.',
+                                'keyPointsAr' => ['تمتص الضوء عبر الكلوروفيل', 'تنتج جزيئات الطاقة ATP'],
+                                'keyPointsEn' => ['Absorbs light via chlorophyll'],
+                                'exampleOrAnalogyAr' => 'تشبه محطة طاقة شمسية داخل الخلية النباتية.',
+                            ],
+                        ],
+                        'keyTerms' => [
+                            [
+                                'termAr' => 'البلاستيدة الخضراء',
+                                'termEn' => 'Chloroplast',
+                                'meaningAr' => 'العضية المسؤولة عن عملية البناء الضوئي في النبات.',
+                            ],
+                        ],
+                        'examTipsAr' => ['احفظ نواتج التفاعلات الضوئية بدقة: ATP و NADPH والأكسجين.'],
+                        'takeawaySummaryAr' => 'البلاستيدة تحول الطاقة الضوئية إلى طاقة كيميائية مخزنة.',
+                    ],
+                ],
+            ], 200),
+            '*' => Http::response([], 204),
+        ]);
+
+        Sanctum::actingAs($teacher, [TokenType::ACCESS->value]);
+
+        // Trigger Teacher AI Explanation + Arabic Proofreading
+        $explainRes = $this->postJson("/api/v1/teacher/workspace/lessons/{$lesson->uuid}/ai/explain", [
+            'polish_transcript' => true,
+        ]);
+        $explainRes->assertStatus(202)
+            ->assertJsonPath('data.overallStatus', 'completed')
+            ->assertJsonPath('data.transcript.0.textAr', 'أهلاً بكم، النهاردة هنشرح البلاستيدة الخضراء وإنتاج ATP.')
+            ->assertJsonPath('data.aiExplanation.overviewAr', 'شرح كامل لآلية عمل البلاستيدة الخضراء وإنتاج الطاقة.')
+            ->assertJsonPath('data.aiExplanation.sections.0.titleAr', 'تركيب البلاستيدة الخضراء')
+            ->assertJsonPath('data.aiExplanation.keyTerms.0.termEn', 'Chloroplast');
+
+        // Also verify persisted on lesson model
+        $lesson->refresh();
+        $this->assertNotNull($lesson->ai_explanation);
+        $this->assertSame('تركيب البلاستيدة الخضراء', $lesson->ai_explanation['sections'][0]['titleAr']);
+
+        // Student converted lecture on-demand explain endpoint
+        $student = $this->createProStudent();
+        Sanctum::actingAs($student, [TokenType::ACCESS->value]);
+
+        $lecture = \App\Models\StudentConvertedLecture::create([
+            'student_id' => $student->id,
+            'title_ar' => 'البناء الضوئي للطالب',
+            'outputs' => ['transcript'],
+            'transcript' => [
+                [
+                    'id' => (string) Str::uuid(),
+                    'speaker' => 'المحاضر',
+                    'startSeconds' => 0,
+                    'endSeconds' => 25,
+                    'timestamp' => '00:00',
+                    'text' => 'اهلا بيكم النهارده هنشرح البلاستيده الخضرا وانتاج اي تي بي',
+                    'textAr' => 'اهلا بيكم النهارده هنشرح البلاستيده الخضرا وانتاج اي تي بي',
+                ],
+            ],
+        ]);
+
+        $stdExplain = $this->postJson("/api/v1/student/converted-lectures/{$lecture->uuid}/explain");
+        $stdExplain->assertStatus(202);
+
+        $stdStatus = $this->getJson("/api/v1/student/converted-lectures/{$lecture->uuid}/status");
+        $stdStatus->assertOk()
+            ->assertJsonPath('data.transcript.0.textAr', 'أهلاً بكم، النهاردة هنشرح البلاستيدة الخضراء وإنتاج ATP.')
+            ->assertJsonPath('data.aiExplanation.sections.0.titleAr', 'تركيب البلاستيدة الخضراء');
+    }
 }

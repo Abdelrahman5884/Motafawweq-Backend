@@ -383,6 +383,9 @@ Route::prefix('v1')->group(function () {
                 Route::post('/converted-lectures/{uuid}/quiz', [StudentConvertedLectureController::class, 'generateQuiz'])
                     ->whereUuid('uuid')
                     ->middleware(['throttle:ai-stt', 'student.plan:converted_lectures']);
+                Route::post('/converted-lectures/{uuid}/explain', [StudentConvertedLectureController::class, 'generateExplanation'])
+                    ->whereUuid('uuid')
+                    ->middleware(['throttle:ai-stt', 'student.plan:converted_lectures']);
                 Route::delete('/converted-lectures/{uuid}', [StudentConvertedLectureController::class, 'destroy'])
                     ->whereUuid('uuid')
                     ->middleware(['throttle:student-write', 'student.plan:converted_lectures']);
@@ -855,6 +858,9 @@ Route::prefix('v1')->group(function () {
                         ->whereUuid('uuid')
                         ->middleware(['teacher.plan:ai', 'throttle:ai-stt']);
                     Route::post('/lessons/{uuid}/ai/concept-graph', [TeacherLessonAiController::class, 'generateConceptGraph'])
+                        ->whereUuid('uuid')
+                        ->middleware(['teacher.plan:ai', 'throttle:ai-stt']);
+                    Route::post('/lessons/{uuid}/ai/explain', [TeacherLessonAiController::class, 'generateExplanation'])
                         ->whereUuid('uuid')
                         ->middleware(['teacher.plan:ai', 'throttle:ai-stt']);
                 });

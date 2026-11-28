@@ -8,6 +8,7 @@ use App\Models\StudentConvertedLecture;
 use App\Models\User;
 use App\Services\BaseService;
 use App\Services\V1\AI\AiMicroserviceClient;
+use App\Services\V1\AI\LessonAiPipelineService;
 use App\Services\V1\AI\LessonSpeechToTextService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\UploadedFile;
@@ -114,6 +115,28 @@ class StudentConvertedLectureService extends BaseService
         }
 
         $this->dispatchLectureAnalysisJob($student, $lecture, ['quiz'], $safeCount);
+
+        return $this->format($lecture->fresh(['lesson:id,uuid', 'latestSttJob', 'latestAnalysisJob']), true);
+    }
+
+    /**
+     * Proofread the transcript for higher Arabic accuracy AND generate a full AI Tutor Explanation on demand.
+     *
+     * @return array<string, mixed>
+     */
+    public function generateExplanation(User $student, string $uuid, bool $polishTranscript = true): array
+    {
+        $lecture = $this->findOwned($student, $uuid);
+        $segments = is_array($lecture->transcript) ? $lecture->transcript : [];
+
+        if (empty($segments)) {
+            throw ValidationException::withMessages([
+                'transcript' => [__('messages.ai.transcript_required_for_analysis')],
+            ]);
+        }
+
+        $tasks = $polishTranscript ? ['polish_transcript', 'explanation'] : ['explanation'];
+        $this->dispatchLectureAnalysisJob($student, $lecture, $tasks, (int) config('ai.llm.default_quiz_count', 5));
 
         return $this->format($lecture->fresh(['lesson:id,uuid', 'latestSttJob', 'latestAnalysisJob']), true);
     }
@@ -372,7 +395,10 @@ class StudentConvertedLectureService extends BaseService
         }
         // Case 3: Single standalone PDF / DOCX / PPTX / TXT -> Fast async document analysis endpoint
         elseif ($singleDocumentOnlyFile !== null) {
-            $docTasks = ! empty($analysisTasks) ? $analysisTasks : ['summary', 'chapters'];
+            $docTasks = $this->mapOutputsToAnalysisTasks($outputs, false);
+            if (empty($docTasks)) {
+                $docTasks = ['explanation', 'summary', 'chapters'];
+            }
             $docPath = ! empty($storedAttachments[0]['path']) && Storage::disk('local')->exists($storedAttachments[0]['path'])
                 ? Storage::disk('local')->path($storedAttachments[0]['path'])
                 : $singleDocumentOnlyFile->getRealPath();
@@ -840,12 +866,20 @@ class StudentConvertedLectureService extends BaseService
         array $analysisTasks,
         array $supplementalSegments = []
     ): void {
+        $contextParts = array_filter([
+            trim((string) ($lecture->title_ar ?? '')),
+            trim((string) ($lecture->subject_ar ?? '')),
+            trim((string) ($lecture->grade_ar ?? '')),
+        ]);
+        $domainContext = ! empty($contextParts) ? implode(' - ', $contextParts) : null;
+
         try {
             $remote = $this->aiClient->startFileTranscriptionJob(
                 $localFilePath,
                 $originalFilename,
                 $requestedLang,
-                'المحاضر'
+                'المحاضر',
+                $domainContext
             );
 
             AiProcessingJob::create([
@@ -898,8 +932,15 @@ class StudentConvertedLectureService extends BaseService
         array $analysisTasks,
         array $supplementalSegments = []
     ): void {
+        $contextParts = array_filter([
+            trim((string) ($lecture->title_ar ?? '')),
+            trim((string) ($lecture->subject_ar ?? '')),
+            trim((string) ($lecture->grade_ar ?? '')),
+        ]);
+        $domainContext = ! empty($contextParts) ? implode(' - ', $contextParts) : null;
+
         try {
-            $remote = $this->aiClient->startUrlTranscriptionJob($url, $requestedLang, 'المحاضر');
+            $remote = $this->aiClient->startUrlTranscriptionJob($url, $requestedLang, 'المحاضر', $domainContext);
 
             AiProcessingJob::create([
                 'user_id' => $student->id,
@@ -971,9 +1012,15 @@ class StudentConvertedLectureService extends BaseService
      * @param  list<string>  $outputs
      * @return list<string>
      */
-    protected function mapOutputsToAnalysisTasks(array $outputs): array
+    protected function mapOutputsToAnalysisTasks(array $outputs, bool $includeProofread = true): array
     {
         $tasks = [];
+        if (in_array('transcript', $outputs, true)) {
+            if ($includeProofread) {
+                $tasks[] = 'polish_transcript';
+            }
+            $tasks[] = 'explanation';
+        }
         if (in_array('topics', $outputs, true)) {
             $tasks[] = 'chapters';
         }
@@ -983,7 +1030,7 @@ class StudentConvertedLectureService extends BaseService
         if (in_array('quiz', $outputs, true)) {
             $tasks[] = 'quiz';
         }
-        if (! empty($tasks)) {
+        if (! empty($tasks) && ! in_array('explanation', $tasks, true)) {
             $tasks[] = 'summary';
         }
 
@@ -1303,6 +1350,49 @@ class StudentConvertedLectureService extends BaseService
 
                 $updates = [];
 
+                // Apply LLM-proofread high-accuracy Arabic transcript segments when returned
+                if (is_array($result['polished_segments'] ?? null) && count($result['polished_segments']) > 0) {
+                    $existingSegs = is_array($lecture->transcript) ? $lecture->transcript : [];
+                    $polishedList = [];
+                    foreach ($result['polished_segments'] as $idx => $seg) {
+                        if (! is_array($seg)) {
+                            continue;
+                        }
+                        $txt = trim(strip_tags((string) ($seg['text'] ?? '')));
+                        if ($txt === '') {
+                            continue;
+                        }
+                        $orig = is_array($existingSegs[$idx] ?? null) ? $existingSegs[$idx] : [];
+                        $startSecs = max(0, (int) ($seg['start_seconds'] ?? $orig['startSeconds'] ?? 0));
+                        $polishedList[] = [
+                            'id' => (string) ($orig['id'] ?? Str::uuid()),
+                            'speaker' => trim(strip_tags((string) ($seg['speaker'] ?? $orig['speaker'] ?? 'المحاضر'))) ?: 'المحاضر',
+                            'startSeconds' => $startSecs,
+                            'endSeconds' => max($startSecs, (int) ($seg['end_seconds'] ?? $orig['endSeconds'] ?? $startSecs)),
+                            'timestamp' => (string) ($seg['timestamp'] ?? $orig['timestamp'] ?? $this->formatSeconds($startSecs)),
+                            'text' => $txt,
+                            'textAr' => $txt,
+                            'textEn' => $txt,
+                            'sourceKind' => $orig['sourceKind'] ?? null,
+                            'order' => count($polishedList) + 1,
+                        ];
+                    }
+                    if (! empty($polishedList)) {
+                        $updates['transcript'] = $polishedList;
+                    }
+                }
+
+                // Structured AI Private-Tutor Lecture Explanation
+                if (is_array($result['explanation'] ?? null)) {
+                    $sanitizedExplanation = LessonAiPipelineService::sanitizeExplanationPayload($result['explanation']);
+                    if ($sanitizedExplanation !== null) {
+                        $updates['ai_explanation'] = $sanitizedExplanation;
+                        if (empty($result['summary_ar']) && ! empty($sanitizedExplanation['overviewAr'])) {
+                            $updates['summary_ar'] = mb_substr($sanitizedExplanation['overviewAr'], 0, 600);
+                        }
+                    }
+                }
+
                 // If document analysis extracted segments, populate transcript
                 if (empty($lecture->transcript) && is_array($result['extracted_segments'] ?? null) && count($result['extracted_segments']) > 0) {
                     $formattedSegments = [];
@@ -1606,6 +1696,7 @@ class StudentConvertedLectureService extends BaseService
         if ($withContent) {
             $base['attachments'] = $formattedAttachments;
             $base['transcript'] = $l->transcript ?? [];
+            $base['aiExplanation'] = $l->ai_explanation;
             $base['topics'] = $l->topics ?? [];
             $base['mindmap'] = $l->mindmap;
             $base['quizQuestions'] = $l->quiz_questions ?? [];

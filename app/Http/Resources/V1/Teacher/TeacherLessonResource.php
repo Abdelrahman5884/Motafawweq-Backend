@@ -100,6 +100,7 @@ class TeacherLessonResource extends BaseJsonResource
             'lessonImages' => LessonAttachmentResource::collection($images)->resolve($request),
             'chapters' => LessonChapterResource::collection($chapters)->resolve($request),
             'transcript' => LessonTranscriptResource::collection($transcript)->resolve($request),
+            'aiExplanation' => $this->ai_explanation,
             'aiSttJob' => LessonSpeechToTextService::formatJob($latestSttJob),
             'aiAnalysisJob' => LessonSpeechToTextService::formatJob($latestAnalysisJob),
             'notebookMindMap' => $conceptGraph?->tree_data,

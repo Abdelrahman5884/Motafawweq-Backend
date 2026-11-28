@@ -38,6 +38,7 @@ class Lesson extends Model
         'duration_seconds',
         'duration_label',
         'ai_features_requested',
+        'ai_explanation',
         'status',
         'published_at',
     ];
@@ -56,6 +57,7 @@ class Lesson extends Model
             'media_size_bytes' => 'integer',
             'duration_seconds' => 'integer',
             'ai_features_requested' => 'array',
+            'ai_explanation' => 'array',
             'published_at' => 'datetime',
         ];
     }
@@ -109,14 +111,16 @@ class Lesson extends Model
     public function latestSttJob(): HasOne
     {
         return $this->hasOne(AiProcessingJob::class)
-            ->where('task_type', AiProcessingJob::TASK_SPEECH_TO_TEXT)
-            ->latestOfMany('id');
+            ->ofMany(['id' => 'max'], function ($query): void {
+                $query->where('task_type', AiProcessingJob::TASK_SPEECH_TO_TEXT);
+            });
     }
 
     public function latestAnalysisJob(): HasOne
     {
         return $this->hasOne(AiProcessingJob::class)
-            ->whereIn('task_type', AiProcessingJob::ANALYSIS_TASK_TYPES)
-            ->latestOfMany('id');
+            ->ofMany(['id' => 'max'], function ($query): void {
+                $query->whereIn('task_type', AiProcessingJob::ANALYSIS_TASK_TYPES);
+            });
     }
 }
