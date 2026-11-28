@@ -5,6 +5,7 @@ namespace App\Services\V1\Teacher;
 use App\Enums\LessonAttachmentType;
 use App\Enums\LessonMediaMode;
 use App\Enums\LessonStatus;
+use App\Enums\StudentNotificationType;
 use App\Models\Course;
 use App\Models\Lesson;
 use App\Models\LessonAttachment;
@@ -13,6 +14,7 @@ use App\Models\User;
 use App\Repositories\Contracts\CourseRepositoryInterface;
 use App\Repositories\Contracts\LessonRepositoryInterface;
 use App\Services\BaseService;
+use App\Services\V1\Student\StudentNotificationService;
 use finfo;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\UploadedFile;
@@ -73,7 +75,7 @@ class TeacherStudioService extends BaseService
 
         $canUseAi = $this->teacherCanUseAi($teacher);
 
-        return $this->transaction(function () use ($teacher, $data, $course, $canUseAi) {
+        $created = $this->transaction(function () use ($teacher, $data, $course, $canUseAi) {
             $titleAr = trim((string) ($data['title_ar'] ?? $data['titleAr'] ?? $data['title'] ?? ''));
             $titleEn = trim((string) ($data['title_en'] ?? $data['titleEn'] ?? $data['title'] ?? $titleAr));
             $descAr = trim((string) ($data['description_ar'] ?? $data['descriptionAr'] ?? $data['description'] ?? ''));
@@ -137,6 +139,27 @@ class TeacherStudioService extends BaseService
 
             return $lesson->fresh(['course', 'attachments']);
         });
+
+        if ($created->status === LessonStatus::PUBLISHED) {
+            $coursePart = $created->course?->title_ar ? " في «{$created->course->title_ar}»" : '';
+            app(StudentNotificationService::class)->notifyTeacherAudience(
+                $teacher->id,
+                $created->course_id,
+                StudentNotificationType::NEW_LESSON,
+                [
+                    'title_ar' => 'حصة جديدة متاحة الآن',
+                    'title_en' => 'New Lesson Available',
+                    'body_ar' => "نشر أ/ {$teacher->name} حصة «{$created->title_ar}»{$coursePart} — ابدأ المشاهدة الآن.",
+                    'body_en' => "{$teacher->name} published a new lesson: \"{$created->title_en}\". Start watching now.",
+                    'action_url' => "/student/lesson?id={$created->uuid}",
+                    'actor_name' => $teacher->name,
+                    'metadata' => ['lessonUuid' => $created->uuid, 'courseUuid' => $created->course?->uuid],
+                    'dedupe_key' => "n5:lesson:{$created->id}",
+                ]
+            );
+        }
+
+        return $created;
     }
 
     /**
@@ -145,6 +168,7 @@ class TeacherStudioService extends BaseService
     public function updateLesson(User $teacher, string $uuid, array $data): Lesson
     {
         $lesson = $this->lessonRepository->findByUuidForTeacher($uuid, $teacher);
+        $wasPublished = $lesson->status === LessonStatus::PUBLISHED;
 
         $course = null;
         $hasCourseUpdate = array_key_exists('course_uuid', $data)
@@ -160,7 +184,7 @@ class TeacherStudioService extends BaseService
 
         $canUseAi = $this->teacherCanUseAi($teacher);
 
-        return $this->transaction(function () use ($lesson, $data, $hasCourseUpdate, $course, $canUseAi) {
+        $updated = $this->transaction(function () use ($lesson, $data, $hasCourseUpdate, $course, $canUseAi) {
             $oldCourseId = $lesson->course_id;
             $updates = [];
 
@@ -258,6 +282,27 @@ class TeacherStudioService extends BaseService
 
             return $lesson->fresh(['course', 'attachments']);
         });
+
+        if (! $wasPublished && $updated->status === LessonStatus::PUBLISHED) {
+            $coursePart = $updated->course?->title_ar ? " في «{$updated->course->title_ar}»" : '';
+            app(StudentNotificationService::class)->notifyTeacherAudience(
+                $teacher->id,
+                $updated->course_id,
+                StudentNotificationType::NEW_LESSON,
+                [
+                    'title_ar' => 'حصة جديدة متاحة الآن',
+                    'title_en' => 'New Lesson Available',
+                    'body_ar' => "نشر أ/ {$teacher->name} حصة «{$updated->title_ar}»{$coursePart} — ابدأ المشاهدة الآن.",
+                    'body_en' => "{$teacher->name} published a new lesson: \"{$updated->title_en}\". Start watching now.",
+                    'action_url' => "/student/lesson?id={$updated->uuid}",
+                    'actor_name' => $teacher->name,
+                    'metadata' => ['lessonUuid' => $updated->uuid, 'courseUuid' => $updated->course?->uuid],
+                    'dedupe_key' => "n5:lesson:{$updated->id}",
+                ]
+            );
+        }
+
+        return $updated;
     }
 
     /**

@@ -4,6 +4,7 @@ namespace App\Services\V1\Teacher;
 
 use App\Enums\LeagueDuration;
 use App\Enums\LeagueTier;
+use App\Enums\StudentNotificationType;
 use App\Models\Course;
 use App\Models\CourseLeague;
 use App\Models\GroupEnrollment;
@@ -14,6 +15,7 @@ use App\Models\User;
 use App\Repositories\Contracts\CourseLeagueRepositoryInterface;
 use App\Services\BaseService;
 use App\Services\V1\LeagueRulesService;
+use App\Services\V1\Student\StudentNotificationService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Validation\ValidationException;
@@ -551,7 +553,10 @@ class TeacherLeagueService extends BaseService
             ]);
         }
 
-        return $this->transaction(function () use ($teacher, $league, $student, $data) {
+        $xpToAdd = max(1, (int) ($data['xp_amount'] ?? 50));
+        $reasonAr = trim((string) ($data['reason_ar'] ?? "مكافأة المعلم في {$league->title_ar}"));
+
+        $updatedLeague = $this->transaction(function () use ($teacher, $league, $student, $data, $xpToAdd, $reasonAr) {
             $metrics = $this->leagueRulesService->computeMetricsForStudents(
                 [$student->id],
                 $teacher->id,
@@ -592,7 +597,6 @@ class TeacherLeagueService extends BaseService
                 ]);
             }
 
-            $xpToAdd = max(1, (int) ($data['xp_amount'] ?? 50));
             $participant->increment('xp_points', $xpToAdd);
 
             $nextBonusId = ((int) StudentXpLedger::where('student_id', $student->id)
@@ -604,7 +608,7 @@ class TeacherLeagueService extends BaseService
                 'teacher_league_bonus',
                 $nextBonusId,
                 $xpToAdd,
-                trim((string) ($data['reason_ar'] ?? "مكافأة المعلم في {$league->title_ar}"))
+                $reasonAr
             );
 
             // Re-order and refresh all participants
@@ -625,6 +629,18 @@ class TeacherLeagueService extends BaseService
 
             return $league->fresh(['course', 'studyGroup', 'participants.student']);
         });
+
+        app(StudentNotificationService::class)->notify((int) $student->id, StudentNotificationType::LEAGUE_XP_AWARDED, [
+            'title_ar' => "حصلت على +{$xpToAdd} نقطة بونص في الدوري!",
+            'title_en' => "You Earned +{$xpToAdd} Bonus League XP!",
+            'body_ar' => "منحك أ/ {$teacher->name} مكافأة +{$xpToAdd} XP في «{$league->title_ar}» ({$reasonAr}).",
+            'body_en' => "{$teacher->name} awarded you +{$xpToAdd} bonus XP in \"{$league->title_ar}\".",
+            'action_url' => '/student/league',
+            'actor_name' => $teacher->name,
+            'metadata' => ['leagueUuid' => $league->uuid, 'xpAmount' => $xpToAdd],
+        ]);
+
+        return $updatedLeague;
     }
 
     /**
@@ -665,7 +681,7 @@ class TeacherLeagueService extends BaseService
             ]);
         }
 
-        return $this->transaction(function () use ($teacher, $league) {
+        $crowned = $this->transaction(function () use ($teacher, $league) {
             // Final sync & ranking lock before stopping the league
             $this->leagueRulesService->syncCourseLeague($league);
             $league->recalculateRanksAndMetrics();
@@ -700,6 +716,57 @@ class TeacherLeagueService extends BaseService
 
             return $league->fresh(['course', 'studyGroup', 'participants.student']);
         });
+
+        $notifService = app(StudentNotificationService::class);
+        $otherStudentIds = [];
+
+        foreach ($crowned->participants as $participant) {
+            $sid = (int) $participant->student_id;
+            if ($sid <= 0) {
+                continue;
+            }
+            $rank = (int) $participant->rank;
+            if ($rank >= 1 && $rank <= 3) {
+                $medalAr = match ($rank) {
+                    1 => 'المركز الأول 🥇',
+                    2 => 'المركز الثاني 🥈',
+                    default => 'المركز الثالث 🥉',
+                };
+                $medalEn = match ($rank) {
+                    1 => '1st Place 🥇',
+                    2 => '2nd Place 🥈',
+                    default => '3rd Place 🥉',
+                };
+                $notifService->notify($sid, StudentNotificationType::LEAGUE_XP_AWARDED, [
+                    'title_ar' => "مبروك التتويج: {$medalAr} في الدوري!",
+                    'title_en' => "League Crowned: {$medalEn}!",
+                    'body_ar' => "أعلن أ/ {$teacher->name} تتويج «{$crowned->title_ar}» وحققت {$medalAr} برصيد {$participant->xp_points} نقطة — شهادتك متاحة الآن!",
+                    'body_en' => "{$teacher->name} crowned \"{$crowned->title_ar}\". You finished {$medalEn} with {$participant->xp_points} XP!",
+                    'action_url' => '/student/league',
+                    'actor_name' => $teacher->name,
+                    'priority' => 'high',
+                    'metadata' => ['leagueUuid' => $crowned->uuid, 'rank' => $rank, 'xp' => (int) $participant->xp_points],
+                    'dedupe_key' => "n17:crown:{$crowned->id}",
+                ]);
+            } else {
+                $otherStudentIds[] = $sid;
+            }
+        }
+
+        if (! empty($otherStudentIds)) {
+            $notifService->notifyMany($otherStudentIds, StudentNotificationType::LEAGUE_XP_AWARDED, [
+                'title_ar' => 'تم إعلان النتائج النهائية للدوري',
+                'title_en' => 'League Final Results Announced',
+                'body_ar' => "أعلن أ/ {$teacher->name} ختام وتتويج «{$crowned->title_ar}» — اطلع على ترتيبك النهائي الآن.",
+                'body_en' => "{$teacher->name} concluded \"{$crowned->title_ar}\". Check your final leaderboard rank.",
+                'action_url' => '/student/league',
+                'actor_name' => $teacher->name,
+                'metadata' => ['leagueUuid' => $crowned->uuid],
+                'dedupe_key' => "n17:crown:{$crowned->id}",
+            ]);
+        }
+
+        return $crowned;
     }
 
     /**

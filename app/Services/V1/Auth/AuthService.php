@@ -3,6 +3,7 @@
 namespace App\Services\V1\Auth;
 
 use App\Enums\LoginStatus;
+use App\Enums\StudentNotificationType;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Enums\VerificationCodeType;
@@ -19,6 +20,7 @@ use App\Repositories\Contracts\LoginHistoryRepositoryInterface;
 use App\Repositories\Contracts\UserRepositoryInterface;
 use App\Services\BaseService;
 use App\Services\V1\Admin\PlatformSettingsService;
+use App\Services\V1\Student\StudentNotificationService;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
@@ -212,6 +214,19 @@ class AuthService extends BaseService
 
         if ($hadPreviousLogins && ! $knownDevice) {
             $this->safeNotify($user, new NewDeviceLoginNotification($ip, $userAgent));
+
+            if ($user->isStudent()) {
+                $safeIp = $ip ?: 'غير معروف';
+                app(StudentNotificationService::class)->notify((int) $user->id, StudentNotificationType::SECURITY_ALERT, [
+                    'title_ar' => 'تنبيه أمني: تسجيل دخول من جهاز جديد',
+                    'title_en' => 'Security Alert: New Device Sign-In',
+                    'body_ar' => "تم تسجيل الدخول إلى حسابك من جهاز أو متصفح جديد (IP: {$safeIp}). إذا لم تكن أنت، غيّر كلمة المرور فوراً.",
+                    'body_en' => "A new device signed in to your account (IP: {$safeIp}). If this wasn't you, change your password immediately.",
+                    'action_url' => '/student/settings?tab=security',
+                    'priority' => 'urgent',
+                    'metadata' => ['event' => 'new_device_login', 'ip' => $safeIp],
+                ]);
+            }
         }
 
         $this->logSecurityEvent('SUCCESSFUL_LOGIN', ['user_id' => $user->id, 'new_device' => ! $knownDevice]);
@@ -283,6 +298,17 @@ class AuthService extends BaseService
         $this->tokenService->revokeAllExcept($user, $current?->session_id);
 
         $this->safeNotify($user, new PasswordChangedNotification($ip));
+        if ($user->isStudent()) {
+            app(StudentNotificationService::class)->notify((int) $user->id, StudentNotificationType::SECURITY_ALERT, [
+                'title_ar' => 'تنبيه أمني: تم تغيير كلمة المرور',
+                'title_en' => 'Security Alert: Password Changed',
+                'body_ar' => 'تم تحديث كلمة مرور حسابك بنجاح وتم تسجيل الخروج من جميع الأجهزة الأخرى لحماية حسابك.',
+                'body_en' => 'Your password was updated and all other active sessions were signed out to protect your account.',
+                'action_url' => '/student/settings?tab=security',
+                'priority' => 'urgent',
+                'metadata' => ['event' => 'password_changed', 'ip' => $ip],
+            ]);
+        }
         $this->logSecurityEvent('PASSWORD_CHANGED_SUCCESSFULLY', ['user_id' => $user->id]);
     }
 

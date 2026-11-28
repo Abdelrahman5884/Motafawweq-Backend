@@ -3,6 +3,7 @@
 namespace App\Services\V1\Teacher;
 
 use App\Enums\DayOfWeek;
+use App\Enums\StudentNotificationType;
 use App\Models\Course;
 use App\Models\GroupAnnouncement;
 use App\Models\GroupScheduleSlot;
@@ -11,6 +12,7 @@ use App\Models\TeacherScheduleNote;
 use App\Models\User;
 use App\Repositories\Contracts\StudyGroupRepositoryInterface;
 use App\Services\BaseService;
+use App\Services\V1\Student\StudentNotificationService;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Str;
@@ -153,8 +155,11 @@ class TeacherStudyGroupService extends BaseService
     {
         // Enforce ownership BEFORE opening transaction
         $group = $this->groupRepository->findByUuidForTeacher($uuid, $teacher);
+        $oldScheduleAr = (string) ($group->schedule_ar ?? '');
+        $oldHallName = (string) ($group->hall_name ?? '');
+        $scheduleChanged = false;
 
-        return $this->transaction(function () use ($teacher, $group, $data) {
+        $updated = $this->transaction(function () use ($teacher, $group, $data, $oldScheduleAr, $oldHallName, &$scheduleChanged) {
             $fillableData = [];
 
             if (isset($data['name_ar']) || isset($data['nameAr']) || isset($data['name'])) {
@@ -207,6 +212,7 @@ class TeacherStudyGroupService extends BaseService
             $rawSlots = $data['schedule_slots'] ?? $data['scheduleSlots'] ?? $data['slots'] ?? null;
             if (is_array($rawSlots)) {
                 $this->syncGroupSlots($group, $teacher, $rawSlots);
+                $scheduleChanged = true;
             } elseif (($fillableData['status'] ?? null) === 'active') {
                 $existingSlots = $group->scheduleSlots()->get()->map(fn ($s) => [
                     'day' => $s->day_of_week instanceof DayOfWeek ? $s->day_of_week->value : (string) $s->day_of_week,
@@ -216,6 +222,13 @@ class TeacherStudyGroupService extends BaseService
                 if (! empty($existingSlots)) {
                     $this->assertNoScheduleOverlap($teacher, $existingSlots, $group->id, true);
                 }
+            }
+
+            if (
+                (isset($fillableData['schedule_ar']) && $fillableData['schedule_ar'] !== $oldScheduleAr)
+                || (isset($fillableData['hall_name']) && $fillableData['hall_name'] !== $oldHallName)
+            ) {
+                $scheduleChanged = true;
             }
 
             $this->logSecurityEvent('teacher.group.updated', [
@@ -228,6 +241,21 @@ class TeacherStudyGroupService extends BaseService
                 'pendingEnrollments as pending_count',
             ]) ?? $group;
         });
+
+        if ($scheduleChanged) {
+            $scheduleSummary = $updated->schedule_ar ?: 'تم تحديث المواعيد والقاعات';
+            app(StudentNotificationService::class)->notifyGroupStudents($updated->id, StudentNotificationType::SCHEDULE_UPDATED, [
+                'title_ar' => 'تعديل مواعيد أو قاعة المجموعة',
+                'title_en' => 'Group Schedule Updated',
+                'body_ar' => "قام أ/ {$teacher->name} بتحديث جدول مجموعة «{$updated->name_ar}»: {$scheduleSummary}.",
+                'body_en' => "{$teacher->name} updated the schedule for \"{$updated->name_ar}\". Check your updated timetable.",
+                'action_url' => '/student/schedule',
+                'actor_name' => $teacher->name,
+                'metadata' => ['groupUuid' => $updated->uuid],
+            ]);
+        }
+
+        return $updated;
     }
 
     /**
@@ -688,6 +716,19 @@ class TeacherStudyGroupService extends BaseService
             'info',
             $announcement
         );
+
+        $excerpt = mb_strlen($message) > 220 ? mb_substr($message, 0, 217).'...' : $message;
+        app(StudentNotificationService::class)->notifyGroupStudents($group->id, StudentNotificationType::GROUP_ANNOUNCEMENT, [
+            'title_ar' => "تنبيه من أ/ {$teacher->name} — {$group->name_ar}",
+            'title_en' => "Group Notice from {$teacher->name} — {$group->name_ar}",
+            'body_ar' => $excerpt !== '' ? $excerpt : "أرسل المعلم إعلاناً جديداً لمجموعة «{$group->name_ar}».",
+            'body_en' => $excerpt !== '' ? $excerpt : "Your teacher posted a new announcement in \"{$group->name_ar}\".",
+            'action_url' => '/student/groups',
+            'actor_name' => $teacher->name,
+            'priority' => $type === 'reschedule' ? 'urgent' : 'high',
+            'metadata' => ['groupUuid' => $group->uuid, 'announcementUuid' => $announcement->uuid, 'announcementType' => $type],
+            'dedupe_key' => "n3:ann:{$announcement->id}",
+        ]);
 
         return $announcement;
     }

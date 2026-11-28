@@ -7,6 +7,7 @@ use App\Enums\AttendanceStatus;
 use App\Enums\DayOfWeek;
 use App\Enums\EnrollmentStatus;
 use App\Enums\JoinMethod;
+use App\Enums\StudentNotificationType;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Models\CenterBranch;
@@ -21,6 +22,7 @@ use App\Models\StudentProfile;
 use App\Models\StudyGroup;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\V1\Student\StudentNotificationService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -266,6 +268,8 @@ class CenterGroupService extends BaseService
     public function updateGroup(User $center, string $uuid, array $data): array
     {
         $group = $this->findOwnedGroup($center, $uuid);
+        $oldScheduleAr = (string) ($group->schedule_ar ?? '');
+        $oldHallName = (string) ($group->hall_name ?? '');
 
         $hasBranch = array_key_exists('branch_id', $data) || array_key_exists('branchId', $data);
         $hasRoom = array_key_exists('room_id', $data) || array_key_exists('roomId', $data);
@@ -373,6 +377,23 @@ class CenterGroupService extends BaseService
                 'pendingEnrollments as pending_count',
             ]) ?? $group;
         });
+
+        $scheduleChanged = $preparedSlots !== null
+            || ((string) ($updated->schedule_ar ?? '') !== $oldScheduleAr)
+            || ((string) ($updated->hall_name ?? '') !== $oldHallName);
+
+        if ($scheduleChanged) {
+            $summary = $updated->schedule_ar ?: 'تم تحديث المواعيد أو القاعة';
+            app(StudentNotificationService::class)->notifyGroupStudents($updated->id, StudentNotificationType::SCHEDULE_UPDATED, [
+                'title_ar' => 'تعديل مواعيد مجموعة السنتر',
+                'title_en' => 'Center Group Schedule Updated',
+                'body_ar' => "تم تحديث جدول مجموعة «{$updated->name_ar}» ({$center->name}): {$summary}.",
+                'body_en' => "{$center->name} updated the schedule for \"{$updated->name_ar}\". Check your timetable.",
+                'action_url' => '/student/schedule',
+                'actor_name' => $center->name,
+                'metadata' => ['groupUuid' => $updated->uuid],
+            ]);
+        }
 
         return $this->formatGroup($updated);
     }
@@ -767,6 +788,18 @@ class CenterGroupService extends BaseService
             return $enr->load(['student:id,name,email,phone,student_code,avatar', 'student.studentProfile:student_id,grade_ar']);
         });
 
+        if ($isPlatformInvite && $enrollment->student_id) {
+            app(StudentNotificationService::class)->notify((int) $enrollment->student_id, StudentNotificationType::GROUP_INVITE, [
+                'title_ar' => 'دعوة للانضمام إلى مجموعة سنتر',
+                'title_en' => 'Center Study Group Invitation',
+                'body_ar' => "دعاك «{$center->name}» للانضمام إلى مجموعة «{$group->name_ar}» — يمكنك قبول الدعوة من صفحة مجموعاتي.",
+                'body_en' => "{$center->name} invited you to join \"{$group->name_ar}\". Review and accept from your groups page.",
+                'action_url' => '/student/groups',
+                'actor_name' => $center->name,
+                'metadata' => ['groupUuid' => $group->uuid, 'enrollmentUuid' => $enrollment->uuid],
+            ]);
+        }
+
         $formatted = $this->formatEnrollment($enrollment, $group, 'absent', null);
         $formatted['enrollmentStatus'] = $isPlatformInvite ? EnrollmentStatus::PENDING->value : EnrollmentStatus::ENROLLED->value;
         $formatted['joinMethod'] = $isPlatformInvite ? JoinMethod::TEACHER_INVITE->value : JoinMethod::DIRECT_ENROLLMENT->value;
@@ -841,6 +874,16 @@ class CenterGroupService extends BaseService
             return $enrollment->fresh(['student:id,name,email,phone,student_code,avatar', 'student.studentProfile:student_id,grade_ar']);
         });
 
+        app(StudentNotificationService::class)->notify((int) $accepted->student_id, StudentNotificationType::GROUP_ENROLLMENT_STATUS, [
+            'title_ar' => 'تم قبولك في مجموعة السنتر',
+            'title_en' => 'Center Group Request Accepted',
+            'body_ar' => "وافق «{$center->name}» على انضمامك إلى مجموعة «{$group->name_ar}». بطاقة حضورك وجدولك جاهزان الآن.",
+            'body_en' => "{$center->name} accepted your request to join \"{$group->name_ar}\". Your pass and schedule are ready.",
+            'action_url' => '/student/groups',
+            'actor_name' => $center->name,
+            'metadata' => ['groupUuid' => $group->uuid, 'status' => 'enrolled'],
+        ]);
+
         return $this->formatEnrollment($accepted, $group, 'absent', null);
     }
 
@@ -872,6 +915,16 @@ class CenterGroupService extends BaseService
             'group_uuid' => $group->uuid,
             'enrollment_uuid' => $enrollment->uuid,
         ], 'info', $enrollment);
+
+        app(StudentNotificationService::class)->notify((int) $enrollment->student_id, StudentNotificationType::GROUP_ENROLLMENT_STATUS, [
+            'title_ar' => 'تم رفض طلب الانضمام لمجموعة السنتر',
+            'title_en' => 'Center Group Request Declined',
+            'body_ar' => "لم تتم الموافقة على طلب انضمامك إلى مجموعة «{$group->name_ar}» لدى «{$center->name}».",
+            'body_en' => "Your request to join \"{$group->name_ar}\" at {$center->name} was declined.",
+            'action_url' => '/student/groups',
+            'actor_name' => $center->name,
+            'metadata' => ['groupUuid' => $group->uuid, 'status' => 'rejected'],
+        ]);
 
         return true;
     }

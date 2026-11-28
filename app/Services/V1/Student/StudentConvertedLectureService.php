@@ -2,6 +2,7 @@
 
 namespace App\Services\V1\Student;
 
+use App\Enums\StudentNotificationType;
 use App\Models\AiProcessingJob;
 use App\Models\Lesson;
 use App\Models\StudentConvertedLecture;
@@ -1207,13 +1208,16 @@ class StudentConvertedLectureService extends BaseService
         if ($remoteStatus === 'completed' && is_array($remote['result'] ?? null)) {
             $result = $remote['result'];
             $rawSegments = is_array($result['segments'] ?? null) ? $result['segments'] : [];
+            $newlyCompleted = false;
+            $hasPendingAnalysis = false;
 
-            $persisted = $this->transaction(function () use ($job, $lecture, $result, $rawSegments) {
+            $persisted = $this->transaction(function () use ($job, $lecture, $result, $rawSegments, &$newlyCompleted, &$hasPendingAnalysis) {
                 /** @var AiProcessingJob $locked */
                 $locked = AiProcessingJob::where('id', $job->id)->lockForUpdate()->firstOrFail();
                 if ($locked->status === AiProcessingJob::STATUS_COMPLETED) {
                     return $locked;
                 }
+                $newlyCompleted = true;
 
                 $formattedSegments = [];
                 foreach ($rawSegments as $seg) {
@@ -1236,6 +1240,7 @@ class StudentConvertedLectureService extends BaseService
                 }
 
                 $existingMeta = is_array($locked->meta) ? $locked->meta : [];
+                $hasPendingAnalysis = ! empty($existingMeta['pendingAnalysisTasks']) && empty($existingMeta['chainedAnalysisJobUuid']);
                 $supplementalSegments = is_array($existingMeta['supplementalSegments'] ?? null)
                     ? $existingMeta['supplementalSegments']
                     : [];
@@ -1278,6 +1283,18 @@ class StudentConvertedLectureService extends BaseService
 
             $this->aiClient->deleteTranscriptionJob($job->remote_job_id);
 
+            if ($newlyCompleted && ! $hasPendingAnalysis) {
+                app(StudentNotificationService::class)->notify((int) $lecture->student_id, StudentNotificationType::SMART_LECTURE_READY, [
+                    'title_ar' => 'محاضرتك الذكية جاهزة الآن',
+                    'title_en' => 'Your Smart Lecture Is Ready',
+                    'body_ar' => "اكتملت معالجة محاضرة «{$lecture->title_ar}» بنجاح — يمكنك استعراض الشرح والملخص الآن.",
+                    'body_en' => "Processing finished for \"{$lecture->title_ar}\". Open your Smart Lecture now.",
+                    'action_url' => "/student/smart-lecture?lecture={$lecture->uuid}",
+                    'metadata' => ['lectureUuid' => $lecture->uuid, 'status' => 'completed'],
+                    'dedupe_key' => "n7:conv:{$lecture->id}:stt:{$persisted->id}:done",
+                ]);
+            }
+
             return $persisted;
         }
 
@@ -1294,6 +1311,17 @@ class StudentConvertedLectureService extends BaseService
                 'completed_at' => now(),
             ]);
             $this->aiClient->deleteTranscriptionJob($job->remote_job_id);
+
+            app(StudentNotificationService::class)->notify((int) $lecture->student_id, StudentNotificationType::SMART_LECTURE_READY, [
+                'title_ar' => 'تعذّرت معالجة محاضرتك الذكية',
+                'title_en' => 'Smart Lecture Processing Failed',
+                'body_ar' => "حدث خطأ أثناء تحويل محاضرة «{$lecture->title_ar}». يمكنك الضغط لإعادة المحاولة بسهولة.",
+                'body_en' => "An error occurred while processing \"{$lecture->title_ar}\". Tap to retry.",
+                'action_url' => "/student/smart-lecture?lecture={$lecture->uuid}",
+                'priority' => 'high',
+                'metadata' => ['lectureUuid' => $lecture->uuid, 'status' => 'failed'],
+                'dedupe_key' => "n7:conv:{$lecture->id}:stt:{$job->id}:fail",
+            ]);
 
             return $job->fresh();
         }
@@ -1340,13 +1368,15 @@ class StudentConvertedLectureService extends BaseService
 
         if ($remoteStatus === 'completed' && is_array($remote['result'] ?? null)) {
             $result = $remote['result'];
+            $newlyCompleted = false;
 
-            $persisted = $this->transaction(function () use ($job, $lecture, $result) {
+            $persisted = $this->transaction(function () use ($job, $lecture, $result, &$newlyCompleted) {
                 /** @var AiProcessingJob $locked */
                 $locked = AiProcessingJob::where('id', $job->id)->lockForUpdate()->firstOrFail();
                 if ($locked->status === AiProcessingJob::STATUS_COMPLETED) {
                     return $locked;
                 }
+                $newlyCompleted = true;
 
                 $updates = [];
 
@@ -1489,6 +1519,18 @@ class StudentConvertedLectureService extends BaseService
 
             $this->aiClient->deleteAnalysisJob($job->remote_job_id);
 
+            if ($newlyCompleted) {
+                app(StudentNotificationService::class)->notify((int) $lecture->student_id, StudentNotificationType::SMART_LECTURE_READY, [
+                    'title_ar' => 'محاضرتك الذكية جاهزة للمذاكرة!',
+                    'title_en' => 'Your Smart Lecture Is Ready!',
+                    'body_ar' => "اكتمل الشرح الذكي وخريطة المفاهيم لمحاضرة «{$lecture->title_ar}» — ابدأ المذاكرة الآن.",
+                    'body_en' => "AI tutor explanation & concept map are ready for \"{$lecture->title_ar}\". Start studying now.",
+                    'action_url' => "/student/smart-lecture?lecture={$lecture->uuid}",
+                    'metadata' => ['lectureUuid' => $lecture->uuid, 'status' => 'completed'],
+                    'dedupe_key' => "n7:conv:{$lecture->id}:job:{$persisted->id}:done",
+                ]);
+            }
+
             return $persisted;
         }
 
@@ -1505,6 +1547,17 @@ class StudentConvertedLectureService extends BaseService
                 'completed_at' => now(),
             ]);
             $this->aiClient->deleteAnalysisJob($job->remote_job_id);
+
+            app(StudentNotificationService::class)->notify((int) $lecture->student_id, StudentNotificationType::SMART_LECTURE_READY, [
+                'title_ar' => 'فشل تحليل محاضرتك الذكية',
+                'title_en' => 'Smart Lecture Analysis Failed',
+                'body_ar' => "تعذّر إكمال التحليل الذكي لمحاضرة «{$lecture->title_ar}». اضغط لإعادة المحاولة.",
+                'body_en' => "Could not finish AI analysis for \"{$lecture->title_ar}\". Click to retry.",
+                'action_url' => "/student/smart-lecture?lecture={$lecture->uuid}",
+                'priority' => 'high',
+                'metadata' => ['lectureUuid' => $lecture->uuid, 'status' => 'failed'],
+                'dedupe_key' => "n7:conv:{$lecture->id}:job:{$job->id}:fail",
+            ]);
 
             return $job->fresh();
         }

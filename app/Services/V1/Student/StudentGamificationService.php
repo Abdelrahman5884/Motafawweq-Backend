@@ -7,6 +7,7 @@ use App\Enums\ExamSubmissionStatus;
 use App\Enums\LeagueDuration;
 use App\Enums\LeagueTier;
 use App\Enums\LessonStatus;
+use App\Enums\StudentNotificationType;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Models\Course;
@@ -1193,6 +1194,16 @@ class StudentGamificationService extends BaseService
 
         $certificate->load(['teacher.teacherProfile', 'course:id,uuid,title_ar,title_en']);
 
+        app(StudentNotificationService::class)->notify((int) $student->id, StudentNotificationType::CERTIFICATE_ISSUED, [
+            'title_ar' => 'تم إصدار شهادة إتمام المقرر بنجاح!',
+            'title_en' => 'Course Completion Certificate Issued!',
+            'body_ar' => "تهانينا! صدرت شهادتك الموثّقة لإتمام «{$certificate->course_name_ar}» برقم تسلسلي {$certificate->certificate_number}.",
+            'body_en' => "Congrats! Your verified certificate for \"{$certificate->course_name_en}\" (#{$certificate->certificate_number}) is ready.",
+            'action_url' => '/student/certificates',
+            'metadata' => ['certificateUuid' => $certificate->uuid, 'certificateNumber' => $certificate->certificate_number],
+            'dedupe_key' => "n18:cert:{$certificate->id}",
+        ]);
+
         return $this->formatStudentCertificate($certificate, 100);
     }
 
@@ -1291,6 +1302,16 @@ class StudentGamificationService extends BaseService
         ]);
 
         $certificate->load(['teacher.teacherProfile', 'course:id,uuid,title_ar,title_en']);
+
+        app(StudentNotificationService::class)->notify((int) $student->id, StudentNotificationType::CERTIFICATE_ISSUED, [
+            'title_ar' => 'تم إصدار شهادة تفوق الاختبار بنجاح!',
+            'title_en' => 'Exam Distinction Certificate Issued!',
+            'body_ar' => "تهانينا! صدرت شهادتك الموثّقة عن «{$certificate->course_name_ar}» برقم تسلسلي {$certificate->certificate_number}.",
+            'body_en' => "Congrats! Your verified exam certificate for \"{$certificate->course_name_en}\" (#{$certificate->certificate_number}) is ready.",
+            'action_url' => '/student/certificates',
+            'metadata' => ['certificateUuid' => $certificate->uuid, 'certificateNumber' => $certificate->certificate_number],
+            'dedupe_key' => "n18:cert:{$certificate->id}",
+        ]);
 
         return $this->formatStudentCertificate($certificate, 100);
     }
@@ -1460,6 +1481,16 @@ class StudentGamificationService extends BaseService
         ]);
 
         $certificate->load(['teacher.teacherProfile', 'course:id,uuid,title_ar,title_en']);
+
+        app(StudentNotificationService::class)->notify((int) $student->id, StudentNotificationType::CERTIFICATE_ISSUED, [
+            'title_ar' => 'تم إصدار شهادة صدارة الدوري بنجاح!',
+            'title_en' => 'League Distinction Certificate Issued!',
+            'body_ar' => "تهانينا! صدرت شهادتك الموثّقة عن «{$certificate->course_name_ar}» ({$rankAr}) برقم تسلسلي {$certificate->certificate_number}.",
+            'body_en' => "Congrats! Your verified league certificate for \"{$certificate->course_name_en}\" ({$rankEn}) is ready.",
+            'action_url' => '/student/certificates',
+            'metadata' => ['certificateUuid' => $certificate->uuid, 'certificateNumber' => $certificate->certificate_number],
+            'dedupe_key' => "n18:cert:{$certificate->id}",
+        ]);
 
         return $this->formatStudentCertificate($certificate, 100);
     }

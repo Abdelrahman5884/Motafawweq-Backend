@@ -7,6 +7,7 @@ use App\Enums\AttendanceStatus;
 use App\Enums\EnrollmentStatus;
 use App\Enums\ExamSubmissionStatus;
 use App\Enums\JoinMethod;
+use App\Enums\StudentNotificationType;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Models\ExamSubmission;
@@ -22,6 +23,7 @@ use App\Services\BaseService;
 use App\Services\V1\Center\CenterBillingService;
 use App\Services\V1\Student\StudentAccessService;
 use App\Services\V1\Student\StudentActivityService;
+use App\Services\V1\Student\StudentNotificationService;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -197,7 +199,7 @@ class TeacherRosterService extends BaseService
         // Resolve target student user
         $studentUser = $this->resolveStudentUser($data);
 
-        return $this->transaction(function () use ($group, $studentUser, $data) {
+        $result = $this->transaction(function () use ($group, $studentUser, $data) {
             /** @var GroupEnrollment|null $existing */
             $existing = GroupEnrollment::withTrashed()
                 ->where('study_group_id', $group->id)
@@ -255,6 +257,18 @@ class TeacherRosterService extends BaseService
 
             return $enrollment->load('student');
         });
+
+        app(StudentNotificationService::class)->notify((int) $studentUser->id, StudentNotificationType::GROUP_INVITE, [
+            'title_ar' => 'دعوة للانضمام إلى مجموعة دراسية',
+            'title_en' => 'Study Group Invitation',
+            'body_ar' => "دعاك أ/ {$teacher->name} للانضمام إلى مجموعة «{$group->name_ar}» — يمكنك قبول الدعوة أو رفضها من صفحة المجموعات.",
+            'body_en' => "{$teacher->name} invited you to join \"{$group->name_ar}\". Review and accept from your groups page.",
+            'action_url' => '/student/groups',
+            'actor_name' => $teacher->name,
+            'metadata' => ['groupUuid' => $group->uuid, 'enrollmentUuid' => $result->uuid],
+        ]);
+
+        return $result;
     }
 
     /**
@@ -299,7 +313,7 @@ class TeacherRosterService extends BaseService
         // Check teacher plan quota
         $this->assertTeacherPlanStudentQuota($teacher);
 
-        return $this->transaction(function () use ($group, $enrollment) {
+        $accepted = $this->transaction(function () use ($group, $enrollment) {
             $barcode = $enrollment->student_barcode ?: GroupEnrollment::generateUniqueBarcode($group->id, $enrollment->student_id);
             $passcode = $enrollment->student_passcode ?: GroupEnrollment::generatePasscode();
 
@@ -322,6 +336,18 @@ class TeacherRosterService extends BaseService
 
             return $enrollment->load('student');
         });
+
+        app(StudentNotificationService::class)->notify((int) $accepted->student_id, StudentNotificationType::GROUP_ENROLLMENT_STATUS, [
+            'title_ar' => 'تم قبول طلب انضمامك للمجموعة',
+            'title_en' => 'Group Join Request Accepted',
+            'body_ar' => "وافق أ/ {$teacher->name} على انضمامك إلى مجموعة «{$group->name_ar}». أصبحت حصصك وبطاقة حضورك جاهزة الآن.",
+            'body_en' => "{$teacher->name} accepted your request to join \"{$group->name_ar}\". Your lessons and attendance pass are now ready.",
+            'action_url' => '/student/groups',
+            'actor_name' => $teacher->name,
+            'metadata' => ['groupUuid' => $group->uuid, 'status' => 'enrolled'],
+        ]);
+
+        return $accepted;
     }
 
     /**
@@ -343,7 +369,7 @@ class TeacherRosterService extends BaseService
             ]);
         }
 
-        return $this->transaction(function () use ($group, $enrollment) {
+        $rejected = $this->transaction(function () use ($group, $enrollment) {
             $enrollment->update([
                 'status' => EnrollmentStatus::REJECTED,
             ]);
@@ -355,6 +381,18 @@ class TeacherRosterService extends BaseService
 
             return $enrollment->load('student');
         });
+
+        app(StudentNotificationService::class)->notify((int) $rejected->student_id, StudentNotificationType::GROUP_ENROLLMENT_STATUS, [
+            'title_ar' => 'تم رفض طلب الانضمام للمجموعة',
+            'title_en' => 'Group Join Request Declined',
+            'body_ar' => "لم تتم الموافقة على طلب انضمامك إلى مجموعة «{$group->name_ar}» لدى أ/ {$teacher->name}.",
+            'body_en' => "Your request to join \"{$group->name_ar}\" with {$teacher->name} was declined.",
+            'action_url' => '/student/groups',
+            'actor_name' => $teacher->name,
+            'metadata' => ['groupUuid' => $group->uuid, 'status' => 'rejected'],
+        ]);
+
+        return $rejected;
     }
 
     /**

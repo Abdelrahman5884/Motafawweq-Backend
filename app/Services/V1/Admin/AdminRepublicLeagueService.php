@@ -7,6 +7,7 @@ use App\Enums\AnnouncementPriority;
 use App\Enums\ExamSubmissionStatus;
 use App\Enums\LeagueDuration;
 use App\Enums\LeagueTier;
+use App\Enums\StudentNotificationType;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Http\Requests\V1\Admin\SaveAdminChampionRequest;
@@ -16,6 +17,7 @@ use App\Models\User;
 use App\Services\BaseService;
 use App\Services\V1\LeagueRulesService;
 use App\Services\V1\Student\StudentActivityService;
+use App\Services\V1\Student\StudentNotificationService;
 use Carbon\Carbon;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
@@ -333,8 +335,28 @@ class AdminRepublicLeagueService extends BaseService
             'announcement_uuid' => $announcement['id'] ?? null,
         ], 'warning', $league);
 
+        $freshLeague = $league->fresh();
+        $topScoredIds = $this->buildStandingsBaseQuery($freshLeague?->grade_ar, $freshLeague, '', true)
+            ->limit(50)
+            ->pluck('student_id')
+            ->all();
+
+        if (! empty($topScoredIds)) {
+            app(StudentNotificationService::class)->notifyMany($topScoredIds, StudentNotificationType::LEAGUE_XP_AWARDED, [
+                'title_ar' => "تم إعلان النتائج النهائية — {$league->title_ar}",
+                'title_en' => "Republic League Results Announced — {$league->title_ar}",
+                'body_ar' => "انتهت جولة «{$league->title_ar}» وتم تثبيت الترتيب النهائي للأوائل. تحقق من مركزك وشهادتك الآن!",
+                'body_en' => "\"{$league->title_ar}\" has concluded with final standings locked. Check your rank and certificate!",
+                'action_url' => '/student/league',
+                'actor_name' => 'إدارة منصة متفوّق',
+                'priority' => 'high',
+                'metadata' => ['republicLeagueUuid' => $league->uuid],
+                'dedupe_key' => "n17:rep-end:{$league->id}",
+            ]);
+        }
+
         return [
-            'league' => $this->formatLeague($league->fresh()),
+            'league' => $this->formatLeague($freshLeague),
             'announcement' => $announcement,
             'endedEarly' => $endedEarly,
         ];

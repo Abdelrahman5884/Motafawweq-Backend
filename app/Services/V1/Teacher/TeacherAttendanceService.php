@@ -5,6 +5,7 @@ namespace App\Services\V1\Teacher;
 use App\Enums\AttendanceRecordMethod;
 use App\Enums\AttendanceStatus;
 use App\Enums\EnrollmentStatus;
+use App\Enums\StudentNotificationType;
 use App\Models\GroupAttendanceRecord;
 use App\Models\GroupAttendanceSession;
 use App\Models\GroupEnrollment;
@@ -12,6 +13,7 @@ use App\Models\StudyGroup;
 use App\Models\User;
 use App\Repositories\Contracts\StudyGroupRepositoryInterface;
 use App\Services\BaseService;
+use App\Services\V1\Student\StudentNotificationService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -132,7 +134,7 @@ class TeacherAttendanceService extends BaseService
         $targetDate = $date ? Carbon::parse($date)->toDateString() : now()->toDateString();
         $session = $this->getOrCreateSessionForGroup($group, $teacher, $targetDate);
 
-        return $this->transaction(function () use ($teacher, $group, $session, $enrollment, $status, $notes) {
+        $savedRecord = $this->transaction(function () use ($teacher, $group, $session, $enrollment, $status, $notes) {
             /** @var GroupAttendanceRecord|null $record */
             $record = GroupAttendanceRecord::where('attendance_session_id', $session->id)
                 ->where('group_enrollment_id', $enrollment->id)
@@ -180,6 +182,30 @@ class TeacherAttendanceService extends BaseService
 
             return $record->load('student', 'enrollment');
         });
+
+        $finalStatus = $savedRecord->status instanceof AttendanceStatus
+            ? $savedRecord->status
+            : AttendanceStatus::tryFrom((string) $savedRecord->status);
+
+        if ($savedRecord->student_id && in_array($finalStatus, [AttendanceStatus::ABSENT, AttendanceStatus::LATE], true)) {
+            $isLate = $finalStatus === AttendanceStatus::LATE;
+            app(StudentNotificationService::class)->notify((int) $savedRecord->student_id, StudentNotificationType::ATTENDANCE_ALERT, [
+                'title_ar' => $isLate ? 'تنبيه: تم تسجيلك متأخراً عن الحصة' : 'تنبيه غياب عن الحصة',
+                'title_en' => $isLate ? 'Late Attendance Recorded' : 'Session Absence Alert',
+                'body_ar' => $isLate
+                    ? "تم تسجيل حضورك متأخراً في مجموعة «{$group->name_ar}» بتاريخ {$targetDate}."
+                    : "تم تسجيلك غائباً عن حصة مجموعة «{$group->name_ar}» بتاريخ {$targetDate}. تابع التسجيلات والملخصات لتعويض ما فاتك.",
+                'body_en' => $isLate
+                    ? "You were marked late for \"{$group->name_ar}\" on {$targetDate}."
+                    : "You were marked absent from \"{$group->name_ar}\" on {$targetDate}.",
+                'action_url' => '/student/schedule',
+                'actor_name' => $teacher->name,
+                'metadata' => ['groupUuid' => $group->uuid, 'sessionDate' => $targetDate, 'status' => $finalStatus->value],
+                'dedupe_key' => "n14:att:{$session->id}:{$finalStatus->value}",
+            ]);
+        }
+
+        return $savedRecord;
     }
 
     /**

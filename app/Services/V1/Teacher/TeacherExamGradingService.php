@@ -4,6 +4,7 @@ namespace App\Services\V1\Teacher;
 
 use App\Enums\ExamQuestionType;
 use App\Enums\ExamSubmissionStatus;
+use App\Enums\StudentNotificationType;
 use App\Models\Exam;
 use App\Models\ExamSubmission;
 use App\Models\StudentXpLedger;
@@ -12,6 +13,7 @@ use App\Repositories\Contracts\ExamRepositoryInterface;
 use App\Repositories\Contracts\ExamSubmissionRepositoryInterface;
 use App\Services\BaseService;
 use App\Services\V1\LeagueRulesService;
+use App\Services\V1\Student\StudentNotificationService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
 
@@ -70,7 +72,7 @@ class TeacherExamGradingService extends BaseService
         $exam = $this->examRepository->findByUuidForTeacher($examUuid, $teacher);
         $submission = $this->submissionRepository->findByUuidForExam($submissionUuid, $exam->id);
 
-        return $this->transaction(function () use ($teacher, $exam, $submission, $data) {
+        $graded = $this->transaction(function () use ($teacher, $exam, $submission, $data) {
             $gradedAnswers = $data['answers'] ?? [];
 
             foreach ($gradedAnswers as $gradedItem) {
@@ -190,5 +192,27 @@ class TeacherExamGradingService extends BaseService
 
             return $fresh;
         });
+
+        if ($graded && $graded->student_id) {
+            $pct = round((float) $graded->percentage, 1);
+            $scoreText = "{$graded->score}/{$graded->full_mark} ({$pct}%)";
+            app(StudentNotificationService::class)->notify((int) $graded->student_id, StudentNotificationType::EXAM_RESULT_READY, [
+                'title_ar' => 'تم تصحيح امتحانك وإعلان النتيجة',
+                'title_en' => 'Your Exam Has Been Graded',
+                'body_ar' => "أنهى أ/ {$teacher->name} تصحيح امتحان «{$exam->title_ar}» — درجتك النهائية: {$scoreText}.",
+                'body_en' => "{$teacher->name} graded \"{$exam->title_en}\" — Final score: {$scoreText}.",
+                'action_url' => '/student/exam',
+                'actor_name' => $teacher->name,
+                'metadata' => [
+                    'examUuid' => $exam->uuid,
+                    'submissionUuid' => $graded->uuid,
+                    'score' => $graded->score,
+                    'percentage' => $pct,
+                ],
+                'dedupe_key' => "n9:sub:{$graded->id}:graded",
+            ]);
+        }
+
+        return $graded;
     }
 }

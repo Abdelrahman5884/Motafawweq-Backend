@@ -4,6 +4,7 @@ namespace App\Services\V1\Teacher;
 
 use App\Enums\CertificateStatus;
 use App\Enums\LessonStatus;
+use App\Enums\StudentNotificationType;
 use App\Models\Course;
 use App\Models\CourseCertificate;
 use App\Models\CourseLeague;
@@ -12,6 +13,7 @@ use App\Models\Lesson;
 use App\Models\StudentLessonProgress;
 use App\Models\User;
 use App\Repositories\Contracts\CourseCertificateRepositoryInterface;
+use App\Services\V1\Student\StudentNotificationService;
 use App\Traits\HasSecurityAudit;
 use Carbon\Carbon;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
@@ -394,6 +396,21 @@ class TeacherCertificateService
             'info',
             $certificate
         );
+
+        if ($certificate->student_id) {
+            DB::afterCommit(static function () use ($certificate, $teacher): void {
+                app(StudentNotificationService::class)->notify((int) $certificate->student_id, StudentNotificationType::CERTIFICATE_ISSUED, [
+                    'title_ar' => 'مبروك! تم إصدار شهادة معتمدة لك',
+                    'title_en' => 'Congratulations! New Verified Certificate Issued',
+                    'body_ar' => "أصدر أ/ {$teacher->name} لك «{$certificate->honors_title_ar}» في {$certificate->course_name_ar} برقم تسلسلي {$certificate->certificate_number}.",
+                    'body_en' => "{$teacher->name} issued \"{$certificate->honors_title_en}\" for {$certificate->course_name_ar} (#{$certificate->certificate_number}).",
+                    'action_url' => '/student/certificates',
+                    'actor_name' => $teacher->name,
+                    'metadata' => ['certificateUuid' => $certificate->uuid, 'certificateNumber' => $certificate->certificate_number],
+                    'dedupe_key' => "n18:cert:{$certificate->id}",
+                ]);
+            });
+        }
 
         return $certificate->load(['teacher.teacherProfile', 'student', 'course']);
     }

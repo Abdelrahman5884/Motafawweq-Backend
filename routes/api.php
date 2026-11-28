@@ -38,6 +38,7 @@ use App\Http\Controllers\Api\V1\Student\StudentGamificationController;
 use App\Http\Controllers\Api\V1\Student\StudentGroupScheduleController;
 use App\Http\Controllers\Api\V1\Student\StudentHomeworkController;
 use App\Http\Controllers\Api\V1\Student\StudentMinistryController;
+use App\Http\Controllers\Api\V1\Student\StudentNotificationController;
 use App\Http\Controllers\Api\V1\Student\StudentProfileController;
 use App\Http\Controllers\Api\V1\Teacher\LessonWorkspaceController;
 use App\Http\Controllers\Api\V1\Teacher\TeacherAnalyticsController;
@@ -414,6 +415,28 @@ Route::prefix('v1')->group(function () {
                     ->middleware(['throttle:student-read', 'student.plan:leagues']);
                 Route::get('/certificates/eligibility', [StudentGamificationController::class, 'certificateEligibility'])
                     ->middleware(['throttle:student-read', 'student.plan:certificates']);
+
+                // Student Notifications Center (Real-Time Unread Counter, Bulk Read, Preferences & Smart Reminders)
+                Route::prefix('notifications')->group(function () {
+                    Route::get('/', [StudentNotificationController::class, 'index'])
+                        ->middleware('throttle:student-read');
+                    Route::get('/unread-count', [StudentNotificationController::class, 'unreadCount'])
+                        ->middleware('throttle:student-read');
+                    Route::get('/preferences', [StudentNotificationController::class, 'preferences'])
+                        ->middleware('throttle:student-read');
+                    Route::put('/preferences', [StudentNotificationController::class, 'updatePreferences'])
+                        ->middleware('throttle:student-write');
+                    Route::post('/read-all', [StudentNotificationController::class, 'markAllRead'])
+                        ->middleware('throttle:student-write');
+                    Route::delete('/clear-read', [StudentNotificationController::class, 'clearRead'])
+                        ->middleware('throttle:student-write');
+                    Route::patch('/{uuid}/read', [StudentNotificationController::class, 'markRead'])
+                        ->whereUuid('uuid')
+                        ->middleware('throttle:student-write');
+                    Route::delete('/{uuid}', [StudentNotificationController::class, 'destroy'])
+                        ->whereUuid('uuid')
+                        ->middleware('throttle:student-write');
+                });
             });
 
             // Platform Admin Portal (strictly isolated to active, verified platform administrators)

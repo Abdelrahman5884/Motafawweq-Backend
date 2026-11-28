@@ -8,6 +8,7 @@ use App\Enums\DirectPaymentStatus;
 use App\Enums\InvoiceStatus;
 use App\Enums\PaymentMethod;
 use App\Enums\PayoutRequestStatus;
+use App\Enums\StudentNotificationType;
 use App\Enums\TeacherPlanTier;
 use App\Models\CenterInvoice;
 use App\Models\CenterProfile;
@@ -24,6 +25,7 @@ use App\Models\TeacherProfile;
 use App\Models\TeacherSubscription;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\V1\Student\StudentNotificationService;
 use App\Services\V1\SubscriptionReceiptService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -1076,7 +1078,9 @@ class AdminFinancialService extends BaseService
             throw ValidationException::withMessages(['role' => ['نوع الحساب غير صالح.']]);
         }
 
-        $result = $this->transaction(function () use ($admin, $role, $uuid): array {
+        $studentTargetId = null;
+
+        $result = $this->transaction(function () use ($admin, $role, $uuid, &$studentTargetId): array {
             $now = Carbon::now();
 
             if ($role === 'student') {
@@ -1109,6 +1113,7 @@ class AdminFinancialService extends BaseService
                 ]);
 
                 $userId = (int) $sub->student_id;
+                $studentTargetId = $userId;
             } elseif ($role === 'teacher') {
                 /** @var TeacherSubscription $sub */
                 $sub = TeacherSubscription::query()->where('uuid', $uuid)->lockForUpdate()->firstOrFail();
@@ -1212,6 +1217,20 @@ class AdminFinancialService extends BaseService
 
         $this->settingsService->bumpCacheEpoch();
 
+        if ($role === 'student' && $studentTargetId) {
+            $planNameAr = (string) ($result['planNameAr'] ?? 'باقتك الجديدة');
+            app(StudentNotificationService::class)->notify($studentTargetId, StudentNotificationType::SUBSCRIPTION_STATUS, [
+                'title_ar' => 'تم تفعيل اشتراك باقتك بنجاح!',
+                'title_en' => 'Your Subscription Is Now Active!',
+                'body_ar' => "تمت الموافقة على طلب اشتراكك وتفعيل «{$planNameAr}» — يمكنك الآن الاستمتاع بجميع المزايا.",
+                'body_en' => "Your subscription upgrade ({$planNameAr}) has been approved and activated!",
+                'action_url' => '/student/billing',
+                'actor_name' => 'إدارة منصة متفوّق',
+                'metadata' => ['subscriptionUuid' => $result['id'], 'status' => 'active', 'planTier' => $result['planTier']],
+                'dedupe_key' => "n22:sub-app:{$result['id']}",
+            ]);
+        }
+
         return $result;
     }
 
@@ -1232,7 +1251,9 @@ class AdminFinancialService extends BaseService
             throw ValidationException::withMessages(['reason' => ['يرجى توضيح سبب رفض طلب الاشتراك (3 أحرف على الأقل).']]);
         }
 
-        $result = $this->transaction(function () use ($admin, $role, $uuid, $cleanReason): array {
+        $studentTargetId = null;
+
+        $result = $this->transaction(function () use ($admin, $role, $uuid, $cleanReason, &$studentTargetId): array {
             $now = Carbon::now();
 
             if ($role === 'student') {
@@ -1252,6 +1273,7 @@ class AdminFinancialService extends BaseService
                     'rejection_reason' => $cleanReason,
                 ]);
                 $userId = (int) $sub->student_id;
+                $studentTargetId = $userId;
             } elseif ($role === 'teacher') {
                 /** @var TeacherSubscription $sub */
                 $sub = TeacherSubscription::query()->where('uuid', $uuid)->lockForUpdate()->firstOrFail();
@@ -1306,6 +1328,19 @@ class AdminFinancialService extends BaseService
         });
 
         $this->settingsService->bumpCacheEpoch();
+
+        if ($role === 'student' && $studentTargetId) {
+            app(StudentNotificationService::class)->notify($studentTargetId, StudentNotificationType::SUBSCRIPTION_STATUS, [
+                'title_ar' => 'لم تتم الموافقة على طلب الاشتراك',
+                'title_en' => 'Subscription Request Rejected',
+                'body_ar' => "تم رفض طلب ترقية الباقة. السبب: {$cleanReason}. يمكنك إعادة إرسال إيصال الدفع من صفحة الاشتراكات.",
+                'body_en' => "Your subscription request was declined. Reason: {$cleanReason}. You can resubmit from Billing.",
+                'action_url' => '/student/billing',
+                'actor_name' => 'إدارة منصة متفوّق',
+                'metadata' => ['subscriptionUuid' => $result['id'], 'status' => 'rejected', 'reason' => $cleanReason],
+                'dedupe_key' => "n22:sub-rej:{$result['id']}",
+            ]);
+        }
 
         return $result;
     }

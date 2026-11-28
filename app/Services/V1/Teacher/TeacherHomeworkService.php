@@ -4,6 +4,7 @@ namespace App\Services\V1\Teacher;
 
 use App\Enums\HomeworkSubmissionStatus;
 use App\Enums\HomeworkType;
+use App\Enums\StudentNotificationType;
 use App\Models\Course;
 use App\Models\GroupEnrollment;
 use App\Models\Homework;
@@ -14,6 +15,7 @@ use App\Repositories\Contracts\HomeworkRepositoryInterface;
 use App\Repositories\Contracts\HomeworkSubmissionRepositoryInterface;
 use App\Services\BaseService;
 use App\Services\V1\Storage\HomeworkAttachmentStorage;
+use App\Services\V1\Student\StudentNotificationService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\UploadedFile;
@@ -102,7 +104,7 @@ class TeacherHomeworkService extends BaseService
             $fileType = $stored['file_type'];
         }
 
-        return $this->transaction(function () use (
+        $created = $this->transaction(function () use (
             $teacher, $homeworkUuid, $data, $courseId, $courseTitle, $lessonId, $lessonTitle,
             $attachmentName, $attachmentPath, $attachmentDisk, $attachmentMime, $attachmentSize, $fileType
         ) {
@@ -163,6 +165,28 @@ class TeacherHomeworkService extends BaseService
 
             return $homework->load(['course', 'lesson']);
         });
+
+        $dueStr = $created->due_date ? $created->due_date->format('Y-m-d') : null;
+        $dueAr = $dueStr ? " • آخر موعد للتسليم {$dueStr}" : '';
+        $dueEn = $dueStr ? " • Due {$dueStr}" : '';
+
+        app(StudentNotificationService::class)->notifyTeacherAudience(
+            $teacher->id,
+            $created->course_id,
+            StudentNotificationType::HOMEWORK_ASSIGNED,
+            [
+                'title_ar' => 'تم إضافة واجب منزلي جديد',
+                'title_en' => 'New Homework Assigned',
+                'body_ar' => "أضاف أ/ {$teacher->name} واجب «{$created->title_ar}»{$dueAr}.",
+                'body_en' => "{$teacher->name} assigned new homework: \"{$created->title_ar}\"{$dueEn}.",
+                'action_url' => '/student/homework',
+                'actor_name' => $teacher->name,
+                'metadata' => ['homeworkUuid' => $created->uuid, 'dueDate' => $dueStr],
+                'dedupe_key' => "n11:hw:{$created->id}",
+            ]
+        );
+
+        return $created;
     }
 
     /**
@@ -384,7 +408,7 @@ class TeacherHomeworkService extends BaseService
         $homework = $this->homeworkRepository->findByUuidForTeacher($homeworkUuid, $teacher);
         $submission = $this->submissionRepository->findByUuidForHomework($submissionUuid, $homework->id);
 
-        return $this->transaction(function () use ($teacher, $homework, $submission, $data) {
+        $graded = $this->transaction(function () use ($teacher, $homework, $submission, $data) {
             $statusStr = strtolower(trim((string) ($data['status'] ?? 'graded')));
             $status = HomeworkSubmissionStatus::tryFrom($statusStr) ?? HomeworkSubmissionStatus::GRADED;
 
@@ -430,5 +454,33 @@ class TeacherHomeworkService extends BaseService
 
             return $submission->fresh(['student', 'grader', 'homework']);
         });
+
+        if ($graded && $graded->student_id) {
+            $isRejected = $graded->status === HomeworkSubmissionStatus::REJECTED;
+            $scoreStr = $graded->score !== null ? "{$graded->score}/{$graded->max_score}" : '';
+            $feedbackPart = $graded->feedback_ar ? " — ملاحظة المعلم: {$graded->feedback_ar}" : '';
+
+            app(StudentNotificationService::class)->notify((int) $graded->student_id, StudentNotificationType::HOMEWORK_GRADED, [
+                'title_ar' => $isRejected ? 'تمت مراجعة واجبك (يحتاج إعادة تسليم)' : 'تم تصحيح واجبك المنزلي',
+                'title_en' => $isRejected ? 'Homework Needs Resubmission' : 'Your Homework Has Been Graded',
+                'body_ar' => $isRejected
+                    ? "راجع أ/ {$teacher->name} تسليمك لواجب «{$homework->title_ar}» وطلب مراجعته{$feedbackPart}."
+                    : "قيّم أ/ {$teacher->name} واجب «{$homework->title_ar}» بدرجة {$scoreStr}{$feedbackPart}.",
+                'body_en' => $isRejected
+                    ? "{$teacher->name} reviewed \"{$homework->title_ar}\" and requested revisions."
+                    : "{$teacher->name} graded \"{$homework->title_ar}\" — Score: {$scoreStr}.",
+                'action_url' => '/student/homework',
+                'actor_name' => $teacher->name,
+                'metadata' => [
+                    'homeworkUuid' => $homework->uuid,
+                    'submissionUuid' => $graded->uuid,
+                    'status' => $graded->status instanceof HomeworkSubmissionStatus ? $graded->status->value : (string) $graded->status,
+                    'score' => $graded->score,
+                    'maxScore' => $graded->max_score,
+                ],
+            ]);
+        }
+
+        return $graded;
     }
 }

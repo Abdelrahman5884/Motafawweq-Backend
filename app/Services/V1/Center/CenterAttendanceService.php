@@ -6,6 +6,7 @@ use App\Enums\AttendanceRecordMethod;
 use App\Enums\AttendanceStatus;
 use App\Enums\DayOfWeek;
 use App\Enums\EnrollmentStatus;
+use App\Enums\StudentNotificationType;
 use App\Models\CenterAbsenceAlert;
 use App\Models\CenterProfile;
 use App\Models\GroupAttendanceRecord;
@@ -16,6 +17,7 @@ use App\Models\StudyGroup;
 use App\Models\User;
 use App\Services\BaseService;
 use App\Services\V1\Admin\PlatformSettingsService;
+use App\Services\V1\Student\StudentNotificationService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Validation\ValidationException;
@@ -84,7 +86,7 @@ class CenterAttendanceService extends BaseService
         $targetDate = $date ? Carbon::parse($date)->toDateString() : now()->toDateString();
         $session = $this->getOrCreateSession($center, $group, $targetDate);
 
-        return $this->transaction(function () use ($center, $group, $session, $enrollment, $status, $notes) {
+        $result = $this->transaction(function () use ($center, $group, $session, $enrollment, $status, $notes) {
             /** @var GroupAttendanceRecord|null $existing */
             $existing = GroupAttendanceRecord::where('attendance_session_id', $session->id)
                 ->where('group_enrollment_id', $enrollment->id)
@@ -140,6 +142,26 @@ class CenterAttendanceService extends BaseService
                 ],
             ];
         });
+
+        if ($enrollment->student_id && in_array($result['status'], [AttendanceStatus::ABSENT->value, AttendanceStatus::LATE->value], true)) {
+            $isLate = $result['status'] === AttendanceStatus::LATE->value;
+            app(StudentNotificationService::class)->notify((int) $enrollment->student_id, StudentNotificationType::ATTENDANCE_ALERT, [
+                'title_ar' => $isLate ? 'تنبيه تأخير في حضور السنتر' : 'تنبيه غياب عن حصة السنتر',
+                'title_en' => $isLate ? 'Center Late Attendance Notice' : 'Center Absence Alert',
+                'body_ar' => $isLate
+                    ? "تم تسجيل حضورك متأخراً في مجموعة «{$group->name_ar}» بسنتر «{$center->name}» بتاريخ {$targetDate}."
+                    : "تم تسجيل غيابك عن حصة مجموعة «{$group->name_ar}» بسنتر «{$center->name}» بتاريخ {$targetDate}.",
+                'body_en' => $isLate
+                    ? "You were marked late for \"{$group->name_ar}\" at {$center->name} on {$targetDate}."
+                    : "You were marked absent from \"{$group->name_ar}\" at {$center->name} on {$targetDate}.",
+                'action_url' => '/student/schedule',
+                'actor_name' => $center->name,
+                'metadata' => ['groupUuid' => $group->uuid, 'sessionDate' => $targetDate, 'status' => $result['status']],
+                'dedupe_key' => "n14:att:{$session->id}:{$result['status']}",
+            ]);
+        }
+
+        return $result;
     }
 
     /**
@@ -510,6 +532,19 @@ class CenterAttendanceService extends BaseService
             return $created;
         });
 
+        if ($enrollment->student_id) {
+            app(StudentNotificationService::class)->notify((int) $enrollment->student_id, StudentNotificationType::ATTENDANCE_ALERT, [
+                'title_ar' => 'إشعار غياب رسمي من السنتر',
+                'title_en' => 'Official Center Absence Notice',
+                'body_ar' => "تم تسجيل إشعار غياب لحصة «{$group->name_ar}» بتاريخ {$sessionDate} من إدارة «{$center->name}».",
+                'body_en' => "{$center->name} issued an absence notice for \"{$group->name_ar}\" on {$sessionDate}.",
+                'action_url' => '/student/schedule',
+                'actor_name' => $center->name,
+                'metadata' => ['groupUuid' => $group->uuid, 'sessionDate' => $sessionDate, 'alertUuid' => $alert->uuid],
+                'dedupe_key' => "n14:center-alert:{$alert->id}",
+            ]);
+        }
+
         return [
             'id' => $alert->uuid,
             'groupId' => $group->uuid,
@@ -575,7 +610,7 @@ class CenterAttendanceService extends BaseService
     ): array {
         $session = $this->getOrCreateSession($center, $group, $targetDate, $slot);
 
-        return $this->transaction(function () use ($center, $group, $session, $enrollment, $method, $notes, $status) {
+        $result = $this->transaction(function () use ($center, $group, $session, $enrollment, $method, $notes, $status) {
             /** @var GroupAttendanceRecord|null $existing */
             $existing = GroupAttendanceRecord::where('attendance_session_id', $session->id)
                 ->where('group_enrollment_id', $enrollment->id)
@@ -694,6 +729,25 @@ class CenterAttendanceService extends BaseService
                     : "تم تسجيل حضور «{$studentName}» بنجاح في «{$group->name_ar}» ({$group->hall_name}).",
             ];
         });
+
+        if (
+            $enrollment->student_id
+            && empty($result['alreadyRecorded'])
+            && ($result['status'] ?? null) === AttendanceStatus::LATE->value
+        ) {
+            app(StudentNotificationService::class)->notify((int) $enrollment->student_id, StudentNotificationType::ATTENDANCE_ALERT, [
+                'title_ar' => 'تنبيه: تسجيل دخول متأخر عبر البوابة الذكية',
+                'title_en' => 'Late Gate Check-In Recorded',
+                'body_ar' => "تم تسجيل دخولك متأخراً في مجموعة «{$group->name_ar}» بسنتر «{$center->name}» بتاريخ {$targetDate}.",
+                'body_en' => "You checked in late for \"{$group->name_ar}\" at {$center->name} on {$targetDate}.",
+                'action_url' => '/student/schedule',
+                'actor_name' => $center->name,
+                'metadata' => ['groupUuid' => $group->uuid, 'sessionDate' => $targetDate, 'status' => 'late'],
+                'dedupe_key' => "n14:att:{$session->id}:late",
+            ]);
+        }
+
+        return $result;
     }
 
     protected function getOrCreateSession(

@@ -5,13 +5,16 @@ namespace App\Services\V1\Teacher;
 use App\Enums\ExamQuestionType;
 use App\Enums\ExamStatus;
 use App\Enums\ExamSubmissionStatus;
+use App\Enums\StudentNotificationType;
 use App\Models\Course;
 use App\Models\Exam;
 use App\Models\ExamQuestion;
+use App\Models\ExamSubmission;
 use App\Models\ExamSubmissionAnswer;
 use App\Models\User;
 use App\Repositories\Contracts\ExamRepositoryInterface;
 use App\Services\BaseService;
+use App\Services\V1\Student\StudentNotificationService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Str;
@@ -71,7 +74,7 @@ class TeacherExamService extends BaseService
             }
         }
 
-        return $this->transaction(function () use ($teacher, $data, $rawQuestions, $courseId, $courseTitle) {
+        $created = $this->transaction(function () use ($teacher, $data, $rawQuestions, $courseId, $courseTitle) {
             $titleAr = trim(strip_tags((string) ($data['title_ar'] ?? $data['titleAr'] ?? 'امتحان جديد')));
             $titleEn = trim(strip_tags((string) ($data['title_en'] ?? $data['titleEn'] ?? $titleAr)));
             $durationMinutes = max(5, (int) ($data['duration_minutes'] ?? $data['durationMinutes'] ?? 60));
@@ -116,6 +119,12 @@ class TeacherExamService extends BaseService
 
             return $exam->load(['questions', 'course']);
         });
+
+        if ($created->status === ExamStatus::ACTIVE) {
+            $this->notifyExamPublished($teacher, $created);
+        }
+
+        return $created;
     }
 
     /**
@@ -125,8 +134,10 @@ class TeacherExamService extends BaseService
     {
         // Enforce ownership BEFORE opening transaction
         $exam = $this->examRepository->findByUuidForTeacher($uuid, $teacher);
+        $wasActive = $exam->status === ExamStatus::ACTIVE;
+        $wasShowingResults = (bool) $exam->show_results;
 
-        return $this->transaction(function () use ($teacher, $exam, $data) {
+        $updated = $this->transaction(function () use ($teacher, $exam, $data) {
             $fillable = [];
 
             if (isset($data['title_ar']) || isset($data['titleAr'])) {
@@ -195,6 +206,15 @@ class TeacherExamService extends BaseService
 
             return $this->loadExamWithMetrics($exam);
         });
+
+        if (! $wasActive && $updated->status === ExamStatus::ACTIVE) {
+            $this->notifyExamPublished($teacher, $updated);
+        }
+        if (! $wasShowingResults && (bool) $updated->show_results) {
+            $this->notifyExamResultsReleased($teacher, $updated);
+        }
+
+        return $updated;
     }
 
     /**
@@ -204,7 +224,7 @@ class TeacherExamService extends BaseService
     {
         $exam = $this->examRepository->findByUuidForTeacher($uuid, $teacher);
 
-        return $this->transaction(function () use ($exam) {
+        $updated = $this->transaction(function () use ($exam) {
             $newStatus = $exam->status === ExamStatus::ACTIVE ? ExamStatus::CLOSED : ExamStatus::ACTIVE;
             $exam->update(['status' => $newStatus]);
 
@@ -215,6 +235,12 @@ class TeacherExamService extends BaseService
 
             return $this->loadExamWithMetrics($exam);
         });
+
+        if ($updated->status === ExamStatus::ACTIVE) {
+            $this->notifyExamPublished($teacher, $updated);
+        }
+
+        return $updated;
     }
 
     /**
@@ -224,7 +250,7 @@ class TeacherExamService extends BaseService
     {
         $exam = $this->examRepository->findByUuidForTeacher($uuid, $teacher);
 
-        return $this->transaction(function () use ($exam) {
+        $updated = $this->transaction(function () use ($exam) {
             $newShowResults = ! $exam->show_results;
             $exam->update(['show_results' => $newShowResults]);
 
@@ -235,6 +261,12 @@ class TeacherExamService extends BaseService
 
             return $this->loadExamWithMetrics($exam);
         });
+
+        if ((bool) $updated->show_results) {
+            $this->notifyExamResultsReleased($teacher, $updated);
+        }
+
+        return $updated;
     }
 
     /**
@@ -451,5 +483,54 @@ class TeacherExamService extends BaseService
                 'questions' => [__('messages.quota_question_bank_exceeded', ['max' => $max])],
             ]);
         }
+    }
+
+    protected function notifyExamPublished(User $teacher, Exam $exam): void
+    {
+        $duePartAr = $exam->due_date ? ' • آخر موعد '.$exam->due_date->format('Y-m-d') : '';
+        $duePartEn = $exam->due_date ? ' • Due '.$exam->due_date->format('Y-m-d') : '';
+
+        app(StudentNotificationService::class)->notifyTeacherAudience(
+            $teacher->id,
+            $exam->course_id,
+            StudentNotificationType::EXAM_PUBLISHED,
+            [
+                'title_ar' => 'امتحان جديد متاح الآن',
+                'title_en' => 'New Exam Published',
+                'body_ar' => "نشر أ/ {$teacher->name} امتحان «{$exam->title_ar}» (المدة {$exam->duration_minutes} دقيقة{$duePartAr}).",
+                'body_en' => "{$teacher->name} published \"{$exam->title_en}\" ({$exam->duration_minutes} min{$duePartEn}).",
+                'action_url' => '/student/exam',
+                'actor_name' => $teacher->name,
+                'metadata' => ['examUuid' => $exam->uuid, 'courseId' => $exam->course_id],
+                'dedupe_key' => "n8:exam:{$exam->id}",
+            ]
+        );
+    }
+
+    protected function notifyExamResultsReleased(User $teacher, Exam $exam): void
+    {
+        $studentIds = ExamSubmission::query()
+            ->where('exam_id', $exam->id)
+            ->whereIn('status', [
+                ExamSubmissionStatus::SUBMITTED->value,
+                ExamSubmissionStatus::GRADED->value,
+            ])
+            ->pluck('student_id')
+            ->all();
+
+        if (empty($studentIds)) {
+            return;
+        }
+
+        app(StudentNotificationService::class)->notifyMany($studentIds, StudentNotificationType::EXAM_RESULT_READY, [
+            'title_ar' => 'تم إعلان نتائج الامتحان ونموذج الإجابة',
+            'title_en' => 'Exam Results & Model Answers Released',
+            'body_ar' => "أتاح أ/ {$teacher->name} نتائج ونموذج إجابة امتحان «{$exam->title_ar}» — راجع درجتك الآن.",
+            'body_en' => "{$teacher->name} released results and model answers for \"{$exam->title_en}\". Check your score now.",
+            'action_url' => '/student/exam',
+            'actor_name' => $teacher->name,
+            'metadata' => ['examUuid' => $exam->uuid],
+            'dedupe_key' => "n9:exam-release:{$exam->id}",
+        ]);
     }
 }
