@@ -34,8 +34,12 @@ class StudentNotificationController extends BaseApiController
 
     public function unreadCount(): JsonResponse
     {
+        $student = $this->authenticatedUser();
+        $count = $this->notificationService->unreadCount($student);
+
         return $this->success([
-            'unreadCount' => $this->notificationService->unreadCount($this->authenticatedUser()),
+            'unreadCount' => $count,
+            'hasUrgentUnread' => $count > 0 && $this->notificationService->hasUrgentUnread($student),
         ]);
     }
 

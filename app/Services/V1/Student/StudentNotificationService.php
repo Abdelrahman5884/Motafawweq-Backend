@@ -358,6 +358,22 @@ class StudentNotificationService extends BaseService
     }
 
     /**
+     * Cached indicator of whether the student currently has an unread urgent notification.
+     */
+    public function hasUrgentUnread(User $student): bool
+    {
+        return (bool) Cache::remember(
+            $this->urgentCacheKey($student->id),
+            now()->addSeconds(60),
+            fn () => StudentNotification::query()
+                ->forStudent($student)
+                ->unread()
+                ->where('priority', 'urgent')
+                ->exists()
+        );
+    }
+
+    /**
      * Mark a single notification as read (enforces strict student ownership).
      *
      * @return array<string, mixed>
@@ -662,11 +678,17 @@ class StudentNotificationService extends BaseService
     public function forgetUnreadCache(int $studentId): void
     {
         Cache::forget($this->unreadCacheKey($studentId));
+        Cache::forget($this->urgentCacheKey($studentId));
     }
 
     protected function unreadCacheKey(int $studentId): string
     {
         return "student_notifications:unread:{$studentId}";
+    }
+
+    protected function urgentCacheKey(int $studentId): string
+    {
+        return "student_notifications:urgent:{$studentId}";
     }
 
     /**
