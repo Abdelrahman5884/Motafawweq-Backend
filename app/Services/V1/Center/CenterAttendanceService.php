@@ -6,6 +6,7 @@ use App\Enums\AttendanceRecordMethod;
 use App\Enums\AttendanceStatus;
 use App\Enums\DayOfWeek;
 use App\Enums\EnrollmentStatus;
+use App\Enums\ParentNotificationType;
 use App\Enums\StudentNotificationType;
 use App\Models\CenterAbsenceAlert;
 use App\Models\CenterProfile;
@@ -17,6 +18,7 @@ use App\Models\StudyGroup;
 use App\Models\User;
 use App\Services\BaseService;
 use App\Services\V1\Admin\PlatformSettingsService;
+use App\Services\V1\Parent\ParentNotificationService;
 use App\Services\V1\Student\StudentNotificationService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -159,6 +161,27 @@ class CenterAttendanceService extends BaseService
                 'metadata' => ['groupUuid' => $group->uuid, 'sessionDate' => $targetDate, 'status' => $result['status']],
                 'dedupe_key' => "n14:att:{$session->id}:{$result['status']}",
             ]);
+
+            $childName = $enrollment->student?->name ?: ($enrollment->student_name_override ?: 'الطالب');
+            app(ParentNotificationService::class)->notifyParentsOfStudent(
+                (int) $enrollment->student_id,
+                $isLate ? ParentNotificationType::CHILD_LATE_ARRIVAL : ParentNotificationType::CHILD_ABSENCE_ALERT,
+                [
+                    'title_ar' => $isLate ? "تأخر {$childName} في حضور السنتر" : "تنبيه غياب: {$childName} لم يحضر الحصة",
+                    'title_en' => $isLate ? "{$childName} Arrived Late at Center" : "Absence Alert: {$childName} Missed Class",
+                    'body_ar' => $isLate
+                        ? "تم تسجيل حضور «{$childName}» متأخراً في مجموعة «{$group->name_ar}» بسنتر «{$center->name}» بتاريخ {$targetDate}."
+                        : "تم تسجيل غياب «{$childName}» عن حصة مجموعة «{$group->name_ar}» بسنتر «{$center->name}» بتاريخ {$targetDate}.",
+                    'body_en' => $isLate
+                        ? "{$childName} was marked late for \"{$group->name_ar}\" at {$center->name} on {$targetDate}."
+                        : "{$childName} was marked absent from \"{$group->name_ar}\" at {$center->name} on {$targetDate}.",
+                    'action_url' => '/parent/dashboard?tab=attendance',
+                    'actor_name' => $center->name,
+                    'priority' => 'urgent',
+                    'metadata' => ['childName' => $childName, 'groupUuid' => $group->uuid, 'sessionDate' => $targetDate, 'status' => $result['status']],
+                    'dedupe_key' => "p-att:{$session->id}:{$enrollment->student_id}:{$result['status']}",
+                ]
+            );
         }
 
         return $result;
@@ -543,6 +566,19 @@ class CenterAttendanceService extends BaseService
                 'metadata' => ['groupUuid' => $group->uuid, 'sessionDate' => $sessionDate, 'alertUuid' => $alert->uuid],
                 'dedupe_key' => "n14:center-alert:{$alert->id}",
             ]);
+
+            // P2: Urgent official center absence alert to linked parents
+            app(ParentNotificationService::class)->notifyParentsOfStudent((int) $enrollment->student_id, ParentNotificationType::CHILD_ABSENCE_ALERT, [
+                'title_ar' => "إشعار غياب رسمي من السنتر: {$studentName}",
+                'title_en' => "Official Center Absence Alert: {$studentName}",
+                'body_ar' => $alert->message_ar ?: "أرسلت إدارة «{$center->name}» إشعار غياب لـ «{$studentName}» عن حصة «{$group->name_ar}» بتاريخ {$sessionDate}.",
+                'body_en' => "{$center->name} issued an official absence notice for {$studentName} from \"{$group->name_ar}\" on {$sessionDate}.",
+                'action_url' => '/parent/dashboard?tab=attendance',
+                'actor_name' => $center->name,
+                'priority' => 'urgent',
+                'metadata' => ['childName' => $studentName, 'groupUuid' => $group->uuid, 'sessionDate' => $sessionDate, 'alertUuid' => $alert->uuid],
+                'dedupe_key' => "p2:center-alert:{$alert->id}",
+            ]);
         }
 
         return [
@@ -730,21 +766,47 @@ class CenterAttendanceService extends BaseService
             ];
         });
 
-        if (
-            $enrollment->student_id
-            && empty($result['alreadyRecorded'])
-            && ($result['status'] ?? null) === AttendanceStatus::LATE->value
-        ) {
-            app(StudentNotificationService::class)->notify((int) $enrollment->student_id, StudentNotificationType::ATTENDANCE_ALERT, [
-                'title_ar' => 'تنبيه: تسجيل دخول متأخر عبر البوابة الذكية',
-                'title_en' => 'Late Gate Check-In Recorded',
-                'body_ar' => "تم تسجيل دخولك متأخراً في مجموعة «{$group->name_ar}» بسنتر «{$center->name}» بتاريخ {$targetDate}.",
-                'body_en' => "You checked in late for \"{$group->name_ar}\" at {$center->name} on {$targetDate}.",
-                'action_url' => '/student/schedule',
-                'actor_name' => $center->name,
-                'metadata' => ['groupUuid' => $group->uuid, 'sessionDate' => $targetDate, 'status' => 'late'],
-                'dedupe_key' => "n14:att:{$session->id}:late",
-            ]);
+        if ($enrollment->student_id && empty($result['alreadyRecorded'])) {
+            $recordedStatus = $result['status'] ?? null;
+            $childName = (string) ($result['student']['nameAr'] ?? ($enrollment->student?->name ?: 'الطالب'));
+
+            if ($recordedStatus === AttendanceStatus::LATE->value) {
+                app(StudentNotificationService::class)->notify((int) $enrollment->student_id, StudentNotificationType::ATTENDANCE_ALERT, [
+                    'title_ar' => 'تنبيه: تسجيل دخول متأخر عبر البوابة الذكية',
+                    'title_en' => 'Late Gate Check-In Recorded',
+                    'body_ar' => "تم تسجيل دخولك متأخراً في مجموعة «{$group->name_ar}» بسنتر «{$center->name}» بتاريخ {$targetDate}.",
+                    'body_en' => "You checked in late for \"{$group->name_ar}\" at {$center->name} on {$targetDate}.",
+                    'action_url' => '/student/schedule',
+                    'actor_name' => $center->name,
+                    'metadata' => ['groupUuid' => $group->uuid, 'sessionDate' => $targetDate, 'status' => 'late'],
+                    'dedupe_key' => "n14:att:{$session->id}:late",
+                ]);
+
+                // P3: Notify linked parents of late gate arrival
+                app(ParentNotificationService::class)->notifyParentsOfStudent((int) $enrollment->student_id, ParentNotificationType::CHILD_LATE_ARRIVAL, [
+                    'title_ar' => "وصول متأخر للسنتر: {$childName}",
+                    'title_en' => "Late Center Arrival: {$childName}",
+                    'body_ar' => "وصل «{$childName}» متأخراً عبر البوابة الذكية لحصة مجموعة «{$group->name_ar}» بسنتر «{$center->name}».",
+                    'body_en' => "{$childName} checked in late for \"{$group->name_ar}\" at {$center->name}.",
+                    'action_url' => '/parent/dashboard?tab=attendance',
+                    'actor_name' => $center->name,
+                    'priority' => 'urgent',
+                    'metadata' => ['childName' => $childName, 'groupUuid' => $group->uuid, 'sessionDate' => $targetDate, 'status' => 'late'],
+                    'dedupe_key' => "p3:gate-late:{$session->id}:{$enrollment->student_id}",
+                ]);
+            } elseif ($recordedStatus === AttendanceStatus::PRESENT->value) {
+                // P1: Instant peace-of-mind check-in notification when child arrives at the center gate
+                app(ParentNotificationService::class)->notifyParentsOfStudent((int) $enrollment->student_id, ParentNotificationType::CHILD_CHECKED_IN, [
+                    'title_ar' => "وصل {$childName} إلى السنتر بأمان ✓",
+                    'title_en' => "{$childName} Checked In Safely ✓",
+                    'body_ar' => "تم تسجيل حضور «{$childName}» عبر بوابة سنتر «{$center->name}» في مجموعة «{$group->name_ar}».",
+                    'body_en' => "{$childName} checked in at {$center->name} for \"{$group->name_ar}\".",
+                    'action_url' => '/parent/dashboard?tab=attendance',
+                    'actor_name' => $center->name,
+                    'metadata' => ['childName' => $childName, 'groupUuid' => $group->uuid, 'sessionDate' => $targetDate, 'status' => 'present'],
+                    'dedupe_key' => "p1:gate-in:{$session->id}:{$enrollment->student_id}",
+                ]);
+            }
         }
 
         return $result;

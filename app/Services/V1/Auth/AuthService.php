@@ -5,6 +5,7 @@ namespace App\Services\V1\Auth;
 use App\Enums\AdminNotificationType;
 use App\Enums\CenterNotificationType;
 use App\Enums\LoginStatus;
+use App\Enums\ParentNotificationType;
 use App\Enums\StudentNotificationType;
 use App\Enums\TeacherNotificationType;
 use App\Enums\UserRole;
@@ -25,6 +26,7 @@ use App\Services\BaseService;
 use App\Services\V1\Admin\AdminNotificationService;
 use App\Services\V1\Admin\PlatformSettingsService;
 use App\Services\V1\Center\CenterNotificationService;
+use App\Services\V1\Parent\ParentNotificationService;
 use App\Services\V1\Student\StudentNotificationService;
 use App\Services\V1\Teacher\TeacherNotificationService;
 use Illuminate\Support\Facades\Hash;
@@ -281,6 +283,17 @@ class AuthService extends BaseService
                     'priority' => 'urgent',
                     'metadata' => ['event' => 'new_device_login', 'ip' => $safeIp],
                 ]);
+            } elseif ($user->isParent()) {
+                $safeIp = $ip ?: 'غير معروف';
+                app(ParentNotificationService::class)->notify((int) $user->id, ParentNotificationType::SECURITY_ALERT, [
+                    'title_ar' => 'تنبيه أمني: تسجيل دخول من جهاز جديد',
+                    'title_en' => 'Security Alert: New Device Sign-In',
+                    'body_ar' => "تم تسجيل الدخول إلى حساب ولي الأمر من جهاز أو متصفح جديد (IP: {$safeIp}). إذا لم تكن أنت، غيّر كلمة المرور فوراً.",
+                    'body_en' => "A new device signed in to your parent account (IP: {$safeIp}). Change your password immediately if unrecognized.",
+                    'action_url' => '/parent/dashboard?tab=settings',
+                    'priority' => 'urgent',
+                    'metadata' => ['event' => 'new_device_login', 'ip' => $safeIp],
+                ]);
             }
         }
 
@@ -390,6 +403,16 @@ class AuthService extends BaseService
                 'body_ar' => 'تم تحديث كلمة مرور حساب السوبر أدمن وإنهاء جميع الجلسات الأخرى لحماية لوحة الإدارة.',
                 'body_en' => 'Your Super Admin password was updated and all other active sessions were terminated.',
                 'action_url' => '/admin/dashboard?tab=system',
+                'priority' => 'urgent',
+                'metadata' => ['event' => 'password_changed', 'ip' => $ip],
+            ]);
+        } elseif ($user->isParent()) {
+            app(ParentNotificationService::class)->notify((int) $user->id, ParentNotificationType::SECURITY_ALERT, [
+                'title_ar' => 'تنبيه أمني: تم تغيير كلمة مرور ولي الأمر',
+                'title_en' => 'Security Alert: Parent Password Changed',
+                'body_ar' => 'تم تحديث كلمة مرور حساب ولي الأمر بنجاح وتسجيل الخروج من جميع الأجهزة الأخرى لحماية حسابك.',
+                'body_en' => 'Your parent account password was updated and all other active sessions were signed out.',
+                'action_url' => '/parent/dashboard?tab=settings',
                 'priority' => 'urgent',
                 'metadata' => ['event' => 'password_changed', 'ip' => $ip],
             ]);

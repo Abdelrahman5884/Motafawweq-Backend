@@ -5,6 +5,7 @@ namespace App\Services\V1\Teacher;
 use App\Enums\AttendanceRecordMethod;
 use App\Enums\AttendanceStatus;
 use App\Enums\EnrollmentStatus;
+use App\Enums\ParentNotificationType;
 use App\Enums\StudentNotificationType;
 use App\Models\GroupAttendanceRecord;
 use App\Models\GroupAttendanceSession;
@@ -13,6 +14,7 @@ use App\Models\StudyGroup;
 use App\Models\User;
 use App\Repositories\Contracts\StudyGroupRepositoryInterface;
 use App\Services\BaseService;
+use App\Services\V1\Parent\ParentNotificationService;
 use App\Services\V1\Student\StudentNotificationService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
@@ -203,6 +205,27 @@ class TeacherAttendanceService extends BaseService
                 'metadata' => ['groupUuid' => $group->uuid, 'sessionDate' => $targetDate, 'status' => $finalStatus->value],
                 'dedupe_key' => "n14:att:{$session->id}:{$finalStatus->value}",
             ]);
+
+            $childName = $savedRecord->student?->name ?: 'الطالب';
+            app(ParentNotificationService::class)->notifyParentsOfStudent(
+                (int) $savedRecord->student_id,
+                $isLate ? ParentNotificationType::CHILD_LATE_ARRIVAL : ParentNotificationType::CHILD_ABSENCE_ALERT,
+                [
+                    'title_ar' => $isLate ? "تأخر {$childName} عن حصة أ/ {$teacher->name}" : "تنبيه غياب: {$childName} عن حصة أ/ {$teacher->name}",
+                    'title_en' => $isLate ? "{$childName} Late for {$teacher->name}'s Class" : "Absence Alert: {$childName} Missed Class",
+                    'body_ar' => $isLate
+                        ? "تم تسجيل حضور «{$childName}» متأخراً في مجموعة «{$group->name_ar}» بتاريخ {$targetDate}."
+                        : "تم تسجيل غياب «{$childName}» عن حصة مجموعة «{$group->name_ar}» بتاريخ {$targetDate}.",
+                    'body_en' => $isLate
+                        ? "{$childName} was marked late for \"{$group->name_ar}\" on {$targetDate}."
+                        : "{$childName} was marked absent from \"{$group->name_ar}\" on {$targetDate}.",
+                    'action_url' => '/parent/dashboard?tab=attendance',
+                    'actor_name' => $teacher->name,
+                    'priority' => 'urgent',
+                    'metadata' => ['childName' => $childName, 'groupUuid' => $group->uuid, 'sessionDate' => $targetDate, 'status' => $finalStatus->value],
+                    'dedupe_key' => "p-tatt:{$session->id}:{$savedRecord->student_id}:{$finalStatus->value}",
+                ]
+            );
         }
 
         return $savedRecord;

@@ -12,6 +12,7 @@ use App\Enums\ExamSubmissionStatus;
 use App\Enums\HomeworkSubmissionStatus;
 use App\Enums\InvoiceStatus;
 use App\Enums\LessonStatus;
+use App\Enums\ParentNotificationType;
 use App\Enums\PaymentMethod;
 use App\Enums\StudentPlanTier;
 use App\Enums\TeacherNotificationType;
@@ -311,6 +312,17 @@ class ParentPortalService extends BaseService
             $student
         );
 
+        // P12: Confirm child link in parent's real-time inbox
+        app(ParentNotificationService::class)->notify((int) $parent->id, ParentNotificationType::CHILD_LINK_UPDATED, [
+            'student_id' => (int) $student->id,
+            'title_ar' => "تم ربط حساب الطالب «{$student->name}» بنجاح",
+            'title_en' => "Student \"{$student->name}\" Linked Successfully",
+            'body_ar' => "أصبح بإمكانك الآن استلام إشعارات الحضور والدرجات والواجبات والمصروفات الفورية للطالب «{$student->name}».",
+            'body_en' => "You will now receive real-time attendance, exam, homework, and tuition updates for {$student->name}.",
+            'action_url' => '/parent/dashboard?tab=overview',
+            'metadata' => ['childName' => $student->name, 'action' => 'linked'],
+        ]);
+
         $prefetched = $this->prefetchChildrenMetrics([(int) $student->id]);
 
         return $this->buildChildSummary($student, $prefetched);
@@ -336,6 +348,15 @@ class ParentPortalService extends BaseService
             'info',
             $child
         );
+
+        app(ParentNotificationService::class)->notify((int) $parent->id, ParentNotificationType::CHILD_LINK_UPDATED, [
+            'title_ar' => "تم إلغاء ربط حساب الطالب «{$child->name}»",
+            'title_en' => "Student \"{$child->name}\" Unlinked",
+            'body_ar' => "تم فصل حساب الطالب «{$child->name}» من بوابة ولي الأمر ولن تصلك تنبيهاته مستقبلاً.",
+            'body_en' => "{$child->name} has been unlinked from your parent portal.",
+            'action_url' => '/parent/dashboard?tab=settings',
+            'metadata' => ['childName' => $child->name, 'action' => 'unlinked'],
+        ]);
     }
 
     /**
@@ -559,6 +580,18 @@ class ParentPortalService extends BaseService
 
         $parent->refresh();
         $profile->refresh();
+
+        // Keep new category preferences table synced when legacy profile switches change
+        if (array_key_exists('notify_tuition_renewal', $data) || array_key_exists('notify_achievements_certificates', $data)) {
+            $prefSync = [];
+            if (array_key_exists('notify_tuition_renewal', $data)) {
+                $prefSync['financials'] = (bool) $profile->notify_tuition_renewal;
+            }
+            if (array_key_exists('notify_achievements_certificates', $data)) {
+                $prefSync['achievements'] = (bool) $profile->notify_achievements_certificates;
+            }
+            app(ParentNotificationService::class)->updatePreferences($parent, $prefSync);
+        }
 
         if ($changedFields !== []) {
             $this->logSecurityEvent(

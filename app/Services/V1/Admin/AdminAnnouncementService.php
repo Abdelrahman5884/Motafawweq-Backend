@@ -5,11 +5,13 @@ namespace App\Services\V1\Admin;
 use App\Enums\AnnouncementAudience;
 use App\Enums\AnnouncementPriority;
 use App\Enums\CenterNotificationType;
+use App\Enums\ParentNotificationType;
 use App\Enums\TeacherNotificationType;
 use App\Models\PlatformAnnouncement;
 use App\Models\User;
 use App\Services\BaseService;
 use App\Services\V1\Center\CenterNotificationService;
+use App\Services\V1\Parent\ParentNotificationService;
 use App\Services\V1\Teacher\TeacherNotificationService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -173,6 +175,21 @@ class AdminAnnouncementService extends BaseService
                 'priority' => $priorityVal === AnnouncementPriority::URGENT->value ? 'urgent' : 'normal',
                 'metadata' => ['announcementUuid' => $announcement->uuid],
                 'dedupe_key' => "c17:ann:{$announcement->id}",
+            ]);
+        }
+
+        // P13: Broadcast active platform announcement to all active parents when audience targets parents or all
+        if ($announcement->is_active && in_array($audienceVal, [AnnouncementAudience::ALL->value, AnnouncementAudience::PARENTS->value], true)) {
+            app(ParentNotificationService::class)->notifyAllActiveParents(ParentNotificationType::PLATFORM_ANNOUNCEMENT, [
+                'title_ar' => $announcement->title_ar,
+                'title_en' => $announcement->title_en ?: $announcement->title_ar,
+                'body_ar' => $announcement->content_ar,
+                'body_en' => $announcement->content_en ?: $announcement->content_ar,
+                'action_url' => '/parent/dashboard?tab=overview',
+                'actor_name' => 'إدارة منصة متفوّق',
+                'priority' => $priorityVal === AnnouncementPriority::URGENT->value ? 'urgent' : 'normal',
+                'metadata' => ['announcementUuid' => $announcement->uuid],
+                'dedupe_key' => "p13:ann:{$announcement->id}",
             ]);
         }
 

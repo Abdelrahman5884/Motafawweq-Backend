@@ -4,6 +4,7 @@ namespace App\Services\V1\Teacher;
 
 use App\Enums\CertificateStatus;
 use App\Enums\LessonStatus;
+use App\Enums\ParentNotificationType;
 use App\Enums\StudentNotificationType;
 use App\Models\Course;
 use App\Models\CourseCertificate;
@@ -13,6 +14,7 @@ use App\Models\Lesson;
 use App\Models\StudentLessonProgress;
 use App\Models\User;
 use App\Repositories\Contracts\CourseCertificateRepositoryInterface;
+use App\Services\V1\Parent\ParentNotificationService;
 use App\Services\V1\Student\StudentNotificationService;
 use App\Traits\HasSecurityAudit;
 use Carbon\Carbon;
@@ -408,6 +410,19 @@ class TeacherCertificateService
                     'actor_name' => $teacher->name,
                     'metadata' => ['certificateUuid' => $certificate->uuid, 'certificateNumber' => $certificate->certificate_number],
                     'dedupe_key' => "n18:cert:{$certificate->id}",
+                ]);
+
+                // P8: Notify linked parents when their child receives an official verified certificate
+                $childName = $certificate->student_name_ar ?: 'الطالب';
+                app(ParentNotificationService::class)->notifyParentsOfStudent((int) $certificate->student_id, ParentNotificationType::CHILD_CERTIFICATE_ISSUED, [
+                    'title_ar' => "🏆 مبروك! شهادة تقدير جديدة لـ {$childName}",
+                    'title_en' => "🏆 New Verified Certificate Awarded to {$childName}",
+                    'body_ar' => "أصدر أ/ {$teacher->name} شهادة «{$certificate->honors_title_ar}» للطالب «{$childName}» في {$certificate->course_name_ar} (#{$certificate->certificate_number}).",
+                    'body_en' => "{$teacher->name} awarded \"{$certificate->honors_title_en}\" to {$childName} (#{$certificate->certificate_number}).",
+                    'action_url' => '/parent/dashboard?tab=overview',
+                    'actor_name' => $teacher->name,
+                    'metadata' => ['childName' => $childName, 'certificateUuid' => $certificate->uuid, 'certificateNumber' => $certificate->certificate_number],
+                    'dedupe_key' => "p8:cert:{$certificate->id}",
                 ]);
             });
         }

@@ -4,6 +4,7 @@ namespace App\Services\V1\Center;
 
 use App\Enums\CenterExpenseCategory;
 use App\Enums\EnrollmentStatus;
+use App\Enums\ParentNotificationType;
 use App\Enums\TeacherNotificationType;
 use App\Models\CenterBranch;
 use App\Models\CenterExpense;
@@ -14,6 +15,7 @@ use App\Models\GroupEnrollment;
 use App\Models\StudyGroup;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\V1\Parent\ParentNotificationService;
 use App\Services\V1\Teacher\TeacherNotificationService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -478,6 +480,23 @@ class CenterFinancialService extends BaseService
             'due_amount_egp' => (float) $enrollment->due_amount_egp,
         ], 'info', $enrollment);
 
+        // P9: Notify linked parents of center tuition reminder
+        if ($enrollment->student_id) {
+            $childName = $enrollment->student_name_override ?: ($enrollment->student?->name ?? 'الطالب');
+            $dueFmt = number_format((float) $enrollment->due_amount_egp, 0);
+            $groupName = $enrollment->group?->name_ar ?: 'المجموعة الدراسية';
+            app(ParentNotificationService::class)->notifyParentsOfStudent((int) $enrollment->student_id, ParentNotificationType::TUITION_DUE_REMINDER, [
+                'title_ar' => "تذكير مصروفات مستحقة لـ {$childName} ({$dueFmt} ج.م)",
+                'title_en' => "Tuition Reminder for {$childName} ({$dueFmt} EGP)",
+                'body_ar' => "أرسلت إدارة «{$center->name}» تذكيراً بسداد مستحقات مجموعة «{$groupName}» بقيمة {$dueFmt} ج.م.",
+                'body_en' => "{$center->name} sent a tuition due reminder of {$dueFmt} EGP for \"{$groupName}\".",
+                'action_url' => '/parent/dashboard?tab=financials',
+                'actor_name' => $center->name,
+                'priority' => 'urgent',
+                'metadata' => ['childName' => $childName, 'enrollmentUuid' => $enrollment->uuid, 'dueAmountEgp' => (float) $enrollment->due_amount_egp],
+            ]);
+        }
+
         return [
             'enrollmentId' => $enrollment->uuid,
             'studentNameAr' => $enrollment->student_name_override ?: ($enrollment->student?->name ?? 'طالب'),
@@ -507,6 +526,22 @@ class CenterFinancialService extends BaseService
             'group_uuid' => $enrollment->group?->uuid,
             'settled_amount_egp' => $previousDue,
         ], 'info', $enrollment);
+
+        // P10: Confirm tuition payment to linked parents
+        if ($enrollment->student_id) {
+            $childName = $enrollment->student_name_override ?: ($enrollment->student?->name ?? 'الطالب');
+            $paidFmt = number_format($previousDue, 0);
+            $groupName = $enrollment->group?->name_ar ?: 'المجموعة الدراسية';
+            app(ParentNotificationService::class)->notifyParentsOfStudent((int) $enrollment->student_id, ParentNotificationType::TUITION_PAID_CONFIRMED, [
+                'title_ar' => "تم تأكيد سداد مصروفات {$childName} ✓",
+                'title_en' => "Tuition Payment Confirmed for {$childName} ✓",
+                'body_ar' => "أكدت إدارة «{$center->name}» سداد مبلغ {$paidFmt} ج.م لمجموعة «{$groupName}» بالكامل.",
+                'body_en' => "{$center->name} confirmed full tuition payment of {$paidFmt} EGP for \"{$groupName}\".",
+                'action_url' => '/parent/dashboard?tab=financials',
+                'actor_name' => $center->name,
+                'metadata' => ['childName' => $childName, 'enrollmentUuid' => $enrollment->uuid, 'settledAmountEgp' => $previousDue],
+            ]);
+        }
 
         return [
             'enrollmentId' => $enrollment->uuid,

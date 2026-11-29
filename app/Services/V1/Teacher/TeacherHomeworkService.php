@@ -4,6 +4,7 @@ namespace App\Services\V1\Teacher;
 
 use App\Enums\HomeworkSubmissionStatus;
 use App\Enums\HomeworkType;
+use App\Enums\ParentNotificationType;
 use App\Enums\StudentNotificationType;
 use App\Models\Course;
 use App\Models\GroupEnrollment;
@@ -14,6 +15,7 @@ use App\Models\User;
 use App\Repositories\Contracts\HomeworkRepositoryInterface;
 use App\Repositories\Contracts\HomeworkSubmissionRepositoryInterface;
 use App\Services\BaseService;
+use App\Services\V1\Parent\ParentNotificationService;
 use App\Services\V1\Storage\HomeworkAttachmentStorage;
 use App\Services\V1\Student\StudentNotificationService;
 use Carbon\Carbon;
@@ -478,6 +480,28 @@ class TeacherHomeworkService extends BaseService
                     'score' => $graded->score,
                     'maxScore' => $graded->max_score,
                 ],
+            ]);
+
+            // P5: Notify linked parents when child's homework is graded or rejected
+            $childName = $graded->student?->name ?: 'الطالب';
+            app(ParentNotificationService::class)->notifyParentsOfStudent((int) $graded->student_id, ParentNotificationType::CHILD_HOMEWORK_GRADED, [
+                'title_ar' => $isRejected
+                    ? "ملاحظة واجب لـ {$childName} (يحتاج إعادة تسليم)"
+                    : "تقييم واجب {$childName}: {$scoreStr}",
+                'title_en' => $isRejected
+                    ? "{$childName}'s Homework Needs Revision"
+                    : "{$childName}'s Homework Graded: {$scoreStr}",
+                'body_ar' => $isRejected
+                    ? "راجع أ/ {$teacher->name} واجب «{$homework->title_ar}» للطالب «{$childName}» وطلب إعادة التسليم{$feedbackPart}."
+                    : "قيّم أ/ {$teacher->name} واجب «{$homework->title_ar}» للطالب «{$childName}» بدرجة {$scoreStr}{$feedbackPart}.",
+                'body_en' => $isRejected
+                    ? "{$teacher->name} requested revision on {$childName}'s \"{$homework->title_ar}\"."
+                    : "{$teacher->name} graded {$childName}'s \"{$homework->title_ar}\" — Score: {$scoreStr}.",
+                'action_url' => '/parent/dashboard?tab=homework',
+                'actor_name' => $teacher->name,
+                'priority' => $isRejected ? 'urgent' : 'normal',
+                'metadata' => ['childName' => $childName, 'homeworkUuid' => $homework->uuid, 'submissionUuid' => $graded->uuid, 'score' => $graded->score],
+                'dedupe_key' => "p5:hw:{$graded->id}:".($isRejected ? 'rej' : 'ok'),
             ]);
         }
 

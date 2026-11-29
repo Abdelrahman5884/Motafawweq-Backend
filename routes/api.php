@@ -26,6 +26,7 @@ use App\Http\Controllers\Api\V1\Center\CenterRoomController;
 use App\Http\Controllers\Api\V1\Center\CenterSettingsController;
 use App\Http\Controllers\Api\V1\Center\CenterStaffController;
 use App\Http\Controllers\Api\V1\Center\CenterTeacherController;
+use App\Http\Controllers\Api\V1\Parent\ParentNotificationController;
 use App\Http\Controllers\Api\V1\Parent\ParentPortalController;
 use App\Http\Controllers\Api\V1\Public\CertificateVerificationController;
 use App\Http\Controllers\Api\V1\Public\PlatformPublicController;
@@ -753,6 +754,30 @@ Route::prefix('v1')->group(function () {
 
             // Parent Portal area (strictly isolated to active, verified parents with zero-IDOR child guards)
             Route::prefix('parent')->middleware('role:parent')->group(function () {
+                // Parent Notifications Center (Real-Time Child Alerts, Unread Counter & Preferences)
+                Route::prefix('notifications')->group(function () {
+                    Route::get('/', [ParentNotificationController::class, 'index'])
+                        ->middleware('throttle:parent-read');
+                    Route::get('/unread-count', [ParentNotificationController::class, 'unreadCount'])
+                        ->middleware('throttle:parent-read');
+                    Route::get('/live', [ParentNotificationController::class, 'live'])
+                        ->middleware('throttle:notif-live');
+                    Route::get('/preferences', [ParentNotificationController::class, 'preferences'])
+                        ->middleware('throttle:parent-read');
+                    Route::put('/preferences', [ParentNotificationController::class, 'updatePreferences'])
+                        ->middleware('throttle:parent-write');
+                    Route::post('/read-all', [ParentNotificationController::class, 'markAllRead'])
+                        ->middleware('throttle:parent-write');
+                    Route::delete('/clear-read', [ParentNotificationController::class, 'clearRead'])
+                        ->middleware('throttle:parent-write');
+                    Route::patch('/{uuid}/read', [ParentNotificationController::class, 'markRead'])
+                        ->whereUuid('uuid')
+                        ->middleware('throttle:parent-write');
+                    Route::delete('/{uuid}', [ParentNotificationController::class, 'destroy'])
+                        ->whereUuid('uuid')
+                        ->middleware('throttle:parent-write');
+                });
+
                 Route::get('/overview', [ParentPortalController::class, 'overview'])
                     ->middleware('throttle:parent-read');
 

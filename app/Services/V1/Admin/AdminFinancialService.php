@@ -7,6 +7,7 @@ use App\Enums\CenterNotificationType;
 use App\Enums\CenterPlanTier;
 use App\Enums\DirectPaymentStatus;
 use App\Enums\InvoiceStatus;
+use App\Enums\ParentNotificationType;
 use App\Enums\PaymentMethod;
 use App\Enums\PayoutRequestStatus;
 use App\Enums\StudentNotificationType;
@@ -28,6 +29,7 @@ use App\Models\TeacherSubscription;
 use App\Models\User;
 use App\Services\BaseService;
 use App\Services\V1\Center\CenterNotificationService;
+use App\Services\V1\Parent\ParentNotificationService;
 use App\Services\V1\Student\StudentNotificationService;
 use App\Services\V1\SubscriptionReceiptService;
 use App\Services\V1\Teacher\TeacherNotificationService;
@@ -1238,6 +1240,18 @@ class AdminFinancialService extends BaseService
                 'metadata' => ['subscriptionUuid' => $result['id'], 'status' => 'active', 'planTier' => $result['planTier']],
                 'dedupe_key' => "n22:sub-app:{$result['id']}",
             ]);
+
+            // P11: Notify linked parents that their child's subscription is now active
+            app(ParentNotificationService::class)->notifyParentsOfStudent($studentTargetId, ParentNotificationType::CHILD_SUBSCRIPTION_UPDATED, [
+                'title_ar' => 'تم تفعيل اشتراك باقة الطالب بنجاح ✓',
+                'title_en' => 'Student Subscription Activated ✓',
+                'body_ar' => "تمت الموافقة على اشتراك الطالب وتفعيل «{$planNameAr}» بنجاح.",
+                'body_en' => "Your child's subscription ({$planNameAr}) has been approved and activated.",
+                'action_url' => '/parent/dashboard?tab=financials',
+                'actor_name' => 'إدارة منصة متفوّق',
+                'metadata' => ['subscriptionUuid' => $result['id'], 'status' => 'active', 'planTier' => $result['planTier']],
+                'dedupe_key' => "p11:sub-app:{$result['id']}",
+            ]);
         } elseif ($role === 'teacher' && $teacherTargetId) {
             // T17: Notify teacher when their subscription upgrade is approved and activated
             $planNameAr = (string) ($result['planNameAr'] ?? 'باقتك الجديدة');
@@ -1381,6 +1395,19 @@ class AdminFinancialService extends BaseService
                 'actor_name' => 'إدارة منصة متفوّق',
                 'metadata' => ['subscriptionUuid' => $result['id'], 'status' => 'rejected', 'reason' => $cleanReason],
                 'dedupe_key' => "n22:sub-rej:{$result['id']}",
+            ]);
+
+            // P11: Notify linked parents if child's subscription request was declined
+            app(ParentNotificationService::class)->notifyParentsOfStudent($studentTargetId, ParentNotificationType::CHILD_SUBSCRIPTION_UPDATED, [
+                'title_ar' => 'لم يتم اعتماد طلب اشتراك الطالب',
+                'title_en' => 'Student Subscription Request Declined',
+                'body_ar' => "تم رفض طلب ترقية باقة الطالب. السبب: {$cleanReason}.",
+                'body_en' => "Your child's subscription upgrade was declined. Reason: {$cleanReason}.",
+                'action_url' => '/parent/dashboard?tab=financials',
+                'actor_name' => 'إدارة منصة متفوّق',
+                'priority' => 'urgent',
+                'metadata' => ['subscriptionUuid' => $result['id'], 'status' => 'rejected', 'reason' => $cleanReason],
+                'dedupe_key' => "p11:sub-rej:{$result['id']}",
             ]);
         } elseif ($role === 'teacher' && $teacherTargetId) {
             // T17: Notify teacher when their subscription upgrade request is rejected

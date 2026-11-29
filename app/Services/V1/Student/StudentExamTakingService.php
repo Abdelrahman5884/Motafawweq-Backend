@@ -5,6 +5,7 @@ namespace App\Services\V1\Student;
 use App\Enums\ExamQuestionType;
 use App\Enums\ExamStatus;
 use App\Enums\ExamSubmissionStatus;
+use App\Enums\ParentNotificationType;
 use App\Enums\RiskLevel;
 use App\Enums\RiskSignalStatus;
 use App\Enums\TeacherNotificationType;
@@ -18,6 +19,7 @@ use App\Models\StudentXpLedger;
 use App\Models\User;
 use App\Services\BaseService;
 use App\Services\V1\LeagueRulesService;
+use App\Services\V1\Parent\ParentNotificationService;
 use App\Services\V1\Teacher\TeacherNotificationService;
 use App\Support\MinistryCurriculumCatalog;
 use Carbon\Carbon;
@@ -550,6 +552,42 @@ class StudentExamTakingService extends BaseService
                     'dedupe_key' => "t21:cheat:{$submitted->id}",
                 ]);
             }
+        }
+
+        // P4 & P7: Notify linked parents on auto-graded exam score & proctoring alerts
+        $parentNotifier = app(ParentNotificationService::class);
+        if ($submitted->status === ExamSubmissionStatus::GRADED) {
+            $pct = round((float) $submitted->percentage, 1);
+            $scoreText = "{$submitted->score}/{$submitted->full_mark} ({$pct}%)";
+            $isUrgent = ! (bool) $submitted->is_passed || (bool) $submitted->is_full_mark;
+            $parentNotifier->notifyParentsOfStudent((int) $student->id, ParentNotificationType::CHILD_EXAM_RESULT, [
+                'title_ar' => $submitted->is_full_mark
+                    ? "🎉 درجة نهائية لـ {$student->name} في «{$exam->title_ar}»!"
+                    : "نتيجة امتحان {$student->name}: {$scoreText}",
+                'title_en' => $submitted->is_full_mark
+                    ? "🎉 Full Mark for {$student->name} in \"{$exam->title_en}\"!"
+                    : "{$student->name}'s Exam Result: {$scoreText}",
+                'body_ar' => "أنهى «{$student->name}» امتحان «{$exam->title_ar}» وحصل على {$scoreText}.",
+                'body_en' => "{$student->name} completed \"{$exam->title_en}\" and scored {$scoreText}.",
+                'action_url' => '/parent/dashboard?tab=exams',
+                'actor_name' => $exam->teacher?->name,
+                'priority' => $isUrgent ? 'urgent' : 'normal',
+                'metadata' => ['childName' => $student->name, 'examUuid' => $exam->uuid, 'submissionUuid' => $submitted->uuid, 'score' => $submitted->score, 'percentage' => $pct],
+                'dedupe_key' => "p4:exam:{$submitted->id}:auto",
+            ]);
+        }
+
+        if ((int) $submitted->tab_switches_count >= 5) {
+            $parentNotifier->notifyParentsOfStudent((int) $student->id, ParentNotificationType::CHILD_RISK_ALERT, [
+                'title_ar' => "تنبيه مراقبة امتحان: {$student->name}",
+                'title_en' => "Exam Proctoring Alert: {$student->name}",
+                'body_ar' => "رصد النظام تبديل نافذة الامتحان {$submitted->tab_switches_count} مرات أثناء أداء «{$student->name}» لامتحان «{$exam->title_ar}».",
+                'body_en' => "System detected {$submitted->tab_switches_count} tab switches by {$student->name} during \"{$exam->title_en}\".",
+                'action_url' => '/parent/dashboard?tab=exams',
+                'priority' => 'urgent',
+                'metadata' => ['childName' => $student->name, 'examUuid' => $exam->uuid, 'submissionUuid' => $submitted->uuid, 'tabSwitches' => $submitted->tab_switches_count],
+                'dedupe_key' => "p7:cheat:{$submitted->id}",
+            ]);
         }
 
         return $submitted;

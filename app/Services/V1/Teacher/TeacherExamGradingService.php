@@ -4,6 +4,7 @@ namespace App\Services\V1\Teacher;
 
 use App\Enums\ExamQuestionType;
 use App\Enums\ExamSubmissionStatus;
+use App\Enums\ParentNotificationType;
 use App\Enums\StudentNotificationType;
 use App\Models\Exam;
 use App\Models\ExamSubmission;
@@ -13,6 +14,7 @@ use App\Repositories\Contracts\ExamRepositoryInterface;
 use App\Repositories\Contracts\ExamSubmissionRepositoryInterface;
 use App\Services\BaseService;
 use App\Services\V1\LeagueRulesService;
+use App\Services\V1\Parent\ParentNotificationService;
 use App\Services\V1\Student\StudentNotificationService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Collection;
@@ -210,6 +212,20 @@ class TeacherExamGradingService extends BaseService
                     'percentage' => $pct,
                 ],
                 'dedupe_key' => "n9:sub:{$graded->id}:graded",
+            ]);
+
+            // P4: Notify linked parents once manual exam grading is finalized
+            $childName = $graded->student?->name ?: 'الطالب';
+            app(ParentNotificationService::class)->notifyParentsOfStudent((int) $graded->student_id, ParentNotificationType::CHILD_EXAM_RESULT, [
+                'title_ar' => "ظهور نتيجة امتحان {$childName}: {$scoreText}",
+                'title_en' => "{$childName}'s Graded Exam Result: {$scoreText}",
+                'body_ar' => "أنهى أ/ {$teacher->name} تصحيح امتحان «{$exam->title_ar}» للطالب «{$childName}» بدرجة {$scoreText}.",
+                'body_en' => "{$teacher->name} graded \"{$exam->title_en}\" for {$childName} — Score: {$scoreText}.",
+                'action_url' => '/parent/dashboard?tab=exams',
+                'actor_name' => $teacher->name,
+                'priority' => ! (bool) $graded->is_passed ? 'urgent' : 'normal',
+                'metadata' => ['childName' => $childName, 'examUuid' => $exam->uuid, 'submissionUuid' => $graded->uuid, 'score' => $graded->score, 'percentage' => $pct],
+                'dedupe_key' => "p4:exam:{$graded->id}:graded",
             ]);
         }
 
