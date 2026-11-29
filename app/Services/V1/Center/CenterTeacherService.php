@@ -2,6 +2,7 @@
 
 namespace App\Services\V1\Center;
 
+use App\Enums\TeacherNotificationType;
 use App\Enums\UserRole;
 use App\Models\CenterBranch;
 use App\Models\CenterConnectedUser;
@@ -10,6 +11,7 @@ use App\Models\CenterTeacher;
 use App\Models\StudyGroup;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\V1\Teacher\TeacherNotificationService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Validation\ValidationException;
 
@@ -173,6 +175,24 @@ class CenterTeacherService extends BaseService
 
         $formatted = $this->formatTeacher($teacher);
         $formatted['activationLink'] = $this->buildActivationUrl($tokenPair['plain']);
+
+        // T12: Notify platform teacher when an educational center sends a collaboration invite
+        if ($teacher->teacher_user_id) {
+            $centerProfile = CenterProfile::where('user_id', $center->id)->first();
+            $centerNameAr = $centerProfile?->name_ar ?: $center->name;
+            $centerNameEn = $centerProfile?->name_en ?: $center->name;
+            app(TeacherNotificationService::class)->notify((int) $teacher->teacher_user_id, TeacherNotificationType::CENTER_INVITATION_RECEIVED, [
+                'title_ar' => 'دعوة انضمام جديدة من سنتر تعليمي',
+                'title_en' => 'New Educational Center Invitation',
+                'body_ar' => "دعاك سنتر «{$centerNameAr}» للانضمام والتدريس عبر مجموعاته (نسبة التسوية {$teacher->settlement_rate}%). يمكنك القبول أو الرفض من لوحتك.",
+                'body_en' => "\"{$centerNameEn}\" invited you to teach on their center schedule ({$teacher->settlement_rate}% share). Review and respond now.",
+                'action_url' => '/teacher/classes',
+                'actor_name' => $centerNameAr,
+                'priority' => 'urgent',
+                'metadata' => ['centerTeacherUuid' => $teacher->uuid, 'centerId' => $center->id],
+                'dedupe_key' => "t12:cinv:{$teacher->id}",
+            ]);
+        }
 
         return $formatted;
     }
@@ -340,6 +360,23 @@ class CenterTeacherService extends BaseService
             'center_teacher_uuid' => $teacher->uuid,
             'email' => $teacher->email,
         ], 'info', $teacher);
+
+        // T12: Notify platform teacher when a center resends an invitation
+        if ($teacher->teacher_user_id) {
+            $centerProfile = CenterProfile::where('user_id', $center->id)->first();
+            $centerNameAr = $centerProfile?->name_ar ?: $center->name;
+            $centerNameEn = $centerProfile?->name_en ?: $center->name;
+            app(TeacherNotificationService::class)->notify((int) $teacher->teacher_user_id, TeacherNotificationType::CENTER_INVITATION_RECEIVED, [
+                'title_ar' => 'تذكير بدعوة انضمام من سنتر تعليمي',
+                'title_en' => 'Educational Center Invitation Resent',
+                'body_ar' => "أعاد سنتر «{$centerNameAr}» إرسال دعوتك للانضمام إلى هيئة التدريس. راجع الدعوة للقبول أو الاعتذار.",
+                'body_en' => "\"{$centerNameEn}\" resent your invitation to join their teaching roster.",
+                'action_url' => '/teacher/classes',
+                'actor_name' => $centerNameAr,
+                'priority' => 'urgent',
+                'metadata' => ['centerTeacherUuid' => $teacher->uuid, 'centerId' => $center->id, 'resent' => true],
+            ]);
+        }
 
         return [
             'teacherId' => $teacher->uuid,

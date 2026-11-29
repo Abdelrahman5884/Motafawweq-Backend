@@ -7,6 +7,7 @@ use App\Enums\ExamStatus;
 use App\Enums\ExamSubmissionStatus;
 use App\Enums\RiskLevel;
 use App\Enums\RiskSignalStatus;
+use App\Enums\TeacherNotificationType;
 use App\Models\Exam;
 use App\Models\ExamQuestion;
 use App\Models\ExamSubmission;
@@ -17,6 +18,7 @@ use App\Models\StudentXpLedger;
 use App\Models\User;
 use App\Services\BaseService;
 use App\Services\V1\LeagueRulesService;
+use App\Services\V1\Teacher\TeacherNotificationService;
 use App\Support\MinistryCurriculumCatalog;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -328,7 +330,7 @@ class StudentExamTakingService extends BaseService
             ]);
         }
 
-        return $this->transaction(function () use ($student, $exam, $data) {
+        $submitted = $this->transaction(function () use ($student, $exam, $data) {
             /** @var ExamSubmission|null $existing */
             $existing = ExamSubmission::where('exam_id', $exam->id)
                 ->where('student_id', $student->id)
@@ -502,6 +504,55 @@ class StudentExamTakingService extends BaseService
 
             return $fresh;
         });
+
+        // T5 / T6: Notify teacher of student exam submission (essay awaiting grading vs auto-graded)
+        if ($exam->teacher_id) {
+            $teacherNotifier = app(TeacherNotificationService::class);
+            $needsManualGrading = $submitted->status === ExamSubmissionStatus::SUBMITTED;
+
+            if ($needsManualGrading) {
+                $teacherNotifier->notify((int) $exam->teacher_id, TeacherNotificationType::EXAM_ESSAY_SUBMITTED, [
+                    'title_ar' => 'تسليم امتحان يحتاج تصحيحاً مقالياً',
+                    'title_en' => 'Exam Submission Awaiting Essay Grading',
+                    'body_ar' => "سلّم الطالب «{$student->name}» إجابات امتحان «{$exam->title_ar}» وبها أسئلة مقالية بانتظار التصحيح.",
+                    'body_en' => "{$student->name} submitted \"{$exam->title_en}\" with essay answers pending manual grading.",
+                    'action_url' => '/teacher/exams',
+                    'actor_name' => $student->name,
+                    'priority' => 'urgent',
+                    'metadata' => ['examUuid' => $exam->uuid, 'submissionUuid' => $submitted->uuid],
+                    'dedupe_key' => "t5:exam-sub:{$submitted->id}",
+                ]);
+            } else {
+                $scoreLabel = "{$submitted->score}/{$submitted->full_mark}";
+                $teacherNotifier->notify((int) $exam->teacher_id, TeacherNotificationType::EXAM_SUBMITTED_AUTO, [
+                    'title_ar' => 'إتمام طالب لامتحان إلكتروني',
+                    'title_en' => 'Student Completed Auto-Graded Exam',
+                    'body_ar' => "أنهى الطالب «{$student->name}» امتحان «{$exam->title_ar}» وحصل على {$scoreLabel} ({$submitted->percentage}%).",
+                    'body_en' => "{$student->name} finished \"{$exam->title_en}\" and scored {$scoreLabel} ({$submitted->percentage}%).",
+                    'action_url' => '/teacher/exams',
+                    'actor_name' => $student->name,
+                    'metadata' => ['examUuid' => $exam->uuid, 'submissionUuid' => $submitted->uuid, 'percentage' => $submitted->percentage],
+                    'dedupe_key' => "t6:exam-sub:{$submitted->id}",
+                ]);
+            }
+
+            // T21: Immediate anti-cheat risk alert when abnormal tab-switching occurred
+            if ((int) $submitted->tab_switches_count >= 5) {
+                $teacherNotifier->notify((int) $exam->teacher_id, TeacherNotificationType::AT_RISK_STUDENT_ALERT, [
+                    'title_ar' => 'تنبيه مراقبة: تبديل نوافذ متكرر أثناء الامتحان',
+                    'title_en' => 'Proctoring Alert: Repeated Tab Switching',
+                    'body_ar' => "رصد النظام تبديل نافذة الامتحان {$submitted->tab_switches_count} مرات من الطالب «{$student->name}» أثناء أداء «{$exam->title_ar}».",
+                    'body_en' => "{$student->name} switched tabs {$submitted->tab_switches_count} times during \"{$exam->title_en}\".",
+                    'action_url' => '/teacher/exams',
+                    'actor_name' => $student->name,
+                    'priority' => 'urgent',
+                    'metadata' => ['examUuid' => $exam->uuid, 'submissionUuid' => $submitted->uuid, 'tabSwitches' => $submitted->tab_switches_count],
+                    'dedupe_key' => "t21:cheat:{$submitted->id}",
+                ]);
+            }
+        }
+
+        return $submitted;
     }
 
     /**

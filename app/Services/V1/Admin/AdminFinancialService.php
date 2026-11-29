@@ -9,6 +9,7 @@ use App\Enums\InvoiceStatus;
 use App\Enums\PaymentMethod;
 use App\Enums\PayoutRequestStatus;
 use App\Enums\StudentNotificationType;
+use App\Enums\TeacherNotificationType;
 use App\Enums\TeacherPlanTier;
 use App\Models\CenterInvoice;
 use App\Models\CenterProfile;
@@ -27,6 +28,7 @@ use App\Models\User;
 use App\Services\BaseService;
 use App\Services\V1\Student\StudentNotificationService;
 use App\Services\V1\SubscriptionReceiptService;
+use App\Services\V1\Teacher\TeacherNotificationService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -1079,8 +1081,9 @@ class AdminFinancialService extends BaseService
         }
 
         $studentTargetId = null;
+        $teacherTargetId = null;
 
-        $result = $this->transaction(function () use ($admin, $role, $uuid, &$studentTargetId): array {
+        $result = $this->transaction(function () use ($admin, $role, $uuid, &$studentTargetId, &$teacherTargetId): array {
             $now = Carbon::now();
 
             if ($role === 'student') {
@@ -1152,6 +1155,7 @@ class AdminFinancialService extends BaseService
                 ]);
 
                 $userId = (int) $sub->teacher_id;
+                $teacherTargetId = $userId;
             } else {
                 /** @var CenterSubscription $sub */
                 $sub = CenterSubscription::query()->where('uuid', $uuid)->lockForUpdate()->firstOrFail();
@@ -1229,6 +1233,20 @@ class AdminFinancialService extends BaseService
                 'metadata' => ['subscriptionUuid' => $result['id'], 'status' => 'active', 'planTier' => $result['planTier']],
                 'dedupe_key' => "n22:sub-app:{$result['id']}",
             ]);
+        } elseif ($role === 'teacher' && $teacherTargetId) {
+            // T17: Notify teacher when their subscription upgrade is approved and activated
+            $planNameAr = (string) ($result['planNameAr'] ?? 'باقتك الجديدة');
+            app(TeacherNotificationService::class)->notify($teacherTargetId, TeacherNotificationType::SUBSCRIPTION_STATUS_UPDATED, [
+                'title_ar' => 'تم تفعيل اشتراك باقتك بنجاح! 🚀',
+                'title_en' => 'Your Teacher Subscription Is Active! 🚀',
+                'body_ar' => "وافقت الإدارة على طلب اشتراكك وتم تفعيل «{$planNameAr}» وفتح جميع الصلاحيات والحدود الجديدة.",
+                'body_en' => "Your subscription upgrade ({$planNameAr}) has been approved and activated!",
+                'action_url' => '/teacher/billing',
+                'actor_name' => 'إدارة منصة متفوّق',
+                'priority' => 'urgent',
+                'metadata' => ['subscriptionUuid' => $result['id'], 'status' => 'active', 'planTier' => $result['planTier']],
+                'dedupe_key' => "t17:sub-app:{$result['id']}",
+            ]);
         }
 
         return $result;
@@ -1252,8 +1270,9 @@ class AdminFinancialService extends BaseService
         }
 
         $studentTargetId = null;
+        $teacherTargetId = null;
 
-        $result = $this->transaction(function () use ($admin, $role, $uuid, $cleanReason, &$studentTargetId): array {
+        $result = $this->transaction(function () use ($admin, $role, $uuid, $cleanReason, &$studentTargetId, &$teacherTargetId): array {
             $now = Carbon::now();
 
             if ($role === 'student') {
@@ -1291,6 +1310,7 @@ class AdminFinancialService extends BaseService
                     'rejection_reason' => $cleanReason,
                 ]);
                 $userId = (int) $sub->teacher_id;
+                $teacherTargetId = $userId;
             } else {
                 /** @var CenterSubscription $sub */
                 $sub = CenterSubscription::query()->where('uuid', $uuid)->lockForUpdate()->firstOrFail();
@@ -1339,6 +1359,19 @@ class AdminFinancialService extends BaseService
                 'actor_name' => 'إدارة منصة متفوّق',
                 'metadata' => ['subscriptionUuid' => $result['id'], 'status' => 'rejected', 'reason' => $cleanReason],
                 'dedupe_key' => "n22:sub-rej:{$result['id']}",
+            ]);
+        } elseif ($role === 'teacher' && $teacherTargetId) {
+            // T17: Notify teacher when their subscription upgrade request is rejected
+            app(TeacherNotificationService::class)->notify($teacherTargetId, TeacherNotificationType::SUBSCRIPTION_STATUS_UPDATED, [
+                'title_ar' => 'لم تتم الموافقة على طلب ترقية الباقة',
+                'title_en' => 'Teacher Subscription Request Rejected',
+                'body_ar' => "تم رفض طلب ترقية باقتك. السبب: {$cleanReason}. يمكنك إعادة رفع الإيصال من صفحة الفواتير والاشتراك.",
+                'body_en' => "Your subscription upgrade was declined. Reason: {$cleanReason}. You can resubmit from Billing.",
+                'action_url' => '/teacher/billing',
+                'actor_name' => 'إدارة منصة متفوّق',
+                'priority' => 'urgent',
+                'metadata' => ['subscriptionUuid' => $result['id'], 'status' => 'rejected', 'reason' => $cleanReason],
+                'dedupe_key' => "t17:sub-rej:{$result['id']}",
             ]);
         }
 
@@ -1495,6 +1528,22 @@ class AdminFinancialService extends BaseService
             'transfer_reference' => $payout->transfer_reference,
         ], 'warning', $payout);
 
+        // T16: Notify teacher when admin approves and executes their payout request
+        if ($payout->recipient_type === 'teacher' && $payout->recipient_user_id) {
+            $amountFmt = number_format((float) $payout->amount_egp, 0);
+            app(TeacherNotificationService::class)->notify((int) $payout->recipient_user_id, TeacherNotificationType::PAYOUT_STATUS_UPDATED, [
+                'title_ar' => 'تم تحويل مستحقاتك المالية بنجاح 💸',
+                'title_en' => 'Your Payout Request Was Completed 💸',
+                'body_ar' => "تمت الموافقة وتحويل مبلغ {$amountFmt} ج.م بنجاح (مرجع التحويل: {$payout->transfer_reference}).",
+                'body_en' => "Your payout of {$amountFmt} EGP was completed (Ref: {$payout->transfer_reference}).",
+                'action_url' => '/teacher/financials',
+                'actor_name' => 'إدارة منصة متفوّق',
+                'priority' => 'urgent',
+                'metadata' => ['payoutUuid' => $payout->uuid, 'status' => 'completed', 'amountEgp' => (float) $payout->amount_egp],
+                'dedupe_key' => "t16:pay-ok:{$payout->id}",
+            ]);
+        }
+
         return $payout->fresh()->toFrontendArray();
     }
 
@@ -1537,6 +1586,22 @@ class AdminFinancialService extends BaseService
             'payout_uuid' => $payout->uuid,
             'reason' => $payout->rejection_reason,
         ], 'warning', $payout);
+
+        // T16: Notify teacher when admin rejects their payout request
+        if ($payout->recipient_type === 'teacher' && $payout->recipient_user_id) {
+            $amountFmt = number_format((float) $payout->amount_egp, 0);
+            app(TeacherNotificationService::class)->notify((int) $payout->recipient_user_id, TeacherNotificationType::PAYOUT_STATUS_UPDATED, [
+                'title_ar' => 'تم رفض طلب سحب المستحقات',
+                'title_en' => 'Payout Request Declined',
+                'body_ar' => "تعذّر تنفيذ طلب سحب مبلغ {$amountFmt} ج.م. السبب: {$payout->rejection_reason}.",
+                'body_en' => "Your payout request of {$amountFmt} EGP was declined. Reason: {$payout->rejection_reason}.",
+                'action_url' => '/teacher/financials',
+                'actor_name' => 'إدارة منصة متفوّق',
+                'priority' => 'urgent',
+                'metadata' => ['payoutUuid' => $payout->uuid, 'status' => 'rejected', 'reason' => $payout->rejection_reason],
+                'dedupe_key' => "t16:pay-rej:{$payout->id}",
+            ]);
+        }
 
         return $payout->fresh()->toFrontendArray();
     }

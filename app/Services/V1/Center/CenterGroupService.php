@@ -8,6 +8,7 @@ use App\Enums\DayOfWeek;
 use App\Enums\EnrollmentStatus;
 use App\Enums\JoinMethod;
 use App\Enums\StudentNotificationType;
+use App\Enums\TeacherNotificationType;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Models\CenterBranch;
@@ -23,6 +24,7 @@ use App\Models\StudyGroup;
 use App\Models\User;
 use App\Services\BaseService;
 use App\Services\V1\Student\StudentNotificationService;
+use App\Services\V1\Teacher\TeacherNotificationService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -257,6 +259,21 @@ class CenterGroupService extends BaseService
             ]);
         });
 
+        // T13: Notify linked platform teacher when a center assigns a new group / schedule to them
+        if ($centerTeacher?->teacher_user_id) {
+            $summary = $group->schedule_ar ?: 'مجموعة جديدة بجدول السنتر';
+            app(TeacherNotificationService::class)->notify((int) $centerTeacher->teacher_user_id, TeacherNotificationType::CENTER_SCHEDULE_UPDATED, [
+                'title_ar' => 'إضافة مجموعة جديدة بجدول السنتر',
+                'title_en' => 'New Center Group Assigned to Your Schedule',
+                'body_ar' => "أضاف «{$centerName}» مجموعة «{$group->name_ar}» إلى جدولك (القاعة: {$hallName} — {$summary}).",
+                'body_en' => "\"{$centerName}\" assigned group \"{$group->name_en}\" to your schedule ({$hallName}).",
+                'action_url' => '/teacher/schedule',
+                'actor_name' => $centerName,
+                'metadata' => ['groupUuid' => $group->uuid, 'centerId' => $center->id],
+                'dedupe_key' => "t13:cgrp-new:{$group->id}",
+            ]);
+        }
+
         return $this->formatGroup($group);
     }
 
@@ -393,6 +410,20 @@ class CenterGroupService extends BaseService
                 'actor_name' => $center->name,
                 'metadata' => ['groupUuid' => $updated->uuid],
             ]);
+
+            // T13: Notify linked platform teacher when their center group schedule or hall changes
+            $linkedTeacherUserId = $centerTeacher?->teacher_user_id;
+            if ($linkedTeacherUserId) {
+                app(TeacherNotificationService::class)->notify((int) $linkedTeacherUserId, TeacherNotificationType::CENTER_SCHEDULE_UPDATED, [
+                    'title_ar' => 'تعديل جدول أو قاعة مجموعة بالسنتر',
+                    'title_en' => 'Center Group Schedule Updated',
+                    'body_ar' => "حدّث «{$center->name}» مواعيد أو قاعة مجموعة «{$updated->name_ar}»: {$summary}.",
+                    'body_en' => "\"{$center->name}\" updated the schedule or hall for \"{$updated->name_en}\".",
+                    'action_url' => '/teacher/schedule',
+                    'actor_name' => $center->name,
+                    'metadata' => ['groupUuid' => $updated->uuid, 'centerId' => $center->id],
+                ]);
+            }
         }
 
         return $this->formatGroup($updated);

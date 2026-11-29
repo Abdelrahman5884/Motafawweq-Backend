@@ -2,6 +2,7 @@
 
 namespace App\Services\V1\AI;
 
+use App\Enums\TeacherNotificationType;
 use App\Http\Resources\V1\Teacher\LessonTranscriptResource;
 use App\Models\AiProcessingJob;
 use App\Models\Lesson;
@@ -9,6 +10,7 @@ use App\Models\LessonTranscript;
 use App\Models\User;
 use App\Repositories\Contracts\LessonRepositoryInterface;
 use App\Services\BaseService;
+use App\Services\V1\Teacher\TeacherNotificationService;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -257,6 +259,20 @@ class LessonSpeechToTextService extends BaseService
 
             $this->aiClient->deleteTranscriptionJob($job->remote_job_id);
 
+            // T10: Notify teacher when standalone STT completes (if analysis is chained, pipeline notifies at final step)
+            $jobMeta = is_array($persistedJob->meta) ? $persistedJob->meta : [];
+            if (empty($jobMeta['pendingAnalysisTasks'])) {
+                app(TeacherNotificationService::class)->notify((int) $teacher->id, TeacherNotificationType::LESSON_AI_PROCESSED, [
+                    'title_ar' => 'اكتمل التفريغ الصوتي للحصة ✨',
+                    'title_en' => 'Lesson Transcription Completed ✨',
+                    'body_ar' => "تم تفريغ الصوت النصي لحصة «{$lesson->title_ar}» بنجاح وأصبح متاحاً في مساحة العمل.",
+                    'body_en' => "Speech-to-text transcription for \"{$lesson->title_en}\" is complete and ready in your workspace.",
+                    'action_url' => '/teacher/workspace',
+                    'metadata' => ['lessonUuid' => $lesson->uuid, 'aiJobUuid' => $persistedJob->uuid, 'status' => 'completed'],
+                    'dedupe_key' => "t10:stt-ok:{$persistedJob->id}",
+                ]);
+            }
+
             return $persistedJob;
         }
 
@@ -274,6 +290,17 @@ class LessonSpeechToTextService extends BaseService
             ]);
 
             $this->aiClient->deleteTranscriptionJob($job->remote_job_id);
+
+            // T10: Notify teacher when STT fails
+            app(TeacherNotificationService::class)->notify((int) $teacher->id, TeacherNotificationType::LESSON_AI_PROCESSED, [
+                'title_ar' => 'تعذّر إكمال التفريغ الصوتي للحصة',
+                'title_en' => 'Lesson Transcription Failed',
+                'body_ar' => "فشل التفريغ الصوتي لحصة «{$lesson->title_ar}». يمكنك إعادة المحاولة من مساحة العمل.",
+                'body_en' => "Transcription failed for \"{$lesson->title_en}\". You can retry from your workspace.",
+                'action_url' => '/teacher/workspace',
+                'metadata' => ['lessonUuid' => $lesson->uuid, 'aiJobUuid' => $job->uuid, 'status' => 'failed'],
+                'dedupe_key' => "t10:stt-fail:{$job->id}",
+            ]);
 
             return $job->fresh();
         }

@@ -4,9 +4,11 @@ namespace App\Services\V1\Admin;
 
 use App\Enums\AnnouncementAudience;
 use App\Enums\AnnouncementPriority;
+use App\Enums\TeacherNotificationType;
 use App\Models\PlatformAnnouncement;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\V1\Teacher\TeacherNotificationService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\Cache;
@@ -134,6 +136,28 @@ class AdminAnnouncementService extends BaseService
             'audience' => $announcement->audience?->value,
             'priority' => $announcement->priority?->value,
         ], 'info', $announcement);
+
+        // T25: Broadcast active platform announcement to all active teachers when audience targets teachers or all
+        $audienceVal = $announcement->audience instanceof AnnouncementAudience
+            ? $announcement->audience->value
+            : (string) $announcement->audience;
+        $priorityVal = $announcement->priority instanceof AnnouncementPriority
+            ? $announcement->priority->value
+            : (string) $announcement->priority;
+
+        if ($announcement->is_active && in_array($audienceVal, [AnnouncementAudience::ALL->value, AnnouncementAudience::TEACHERS->value], true)) {
+            app(TeacherNotificationService::class)->notifyAllActiveTeachers(TeacherNotificationType::PLATFORM_ANNOUNCEMENT, [
+                'title_ar' => $announcement->title_ar,
+                'title_en' => $announcement->title_en ?: $announcement->title_ar,
+                'body_ar' => $announcement->content_ar,
+                'body_en' => $announcement->content_en ?: $announcement->content_ar,
+                'action_url' => '/teacher/dashboard',
+                'actor_name' => 'إدارة منصة متفوّق',
+                'priority' => $priorityVal === AnnouncementPriority::URGENT->value ? 'urgent' : 'normal',
+                'metadata' => ['announcementUuid' => $announcement->uuid],
+                'dedupe_key' => "t25:ann:{$announcement->id}",
+            ]);
+        }
 
         return $announcement->toFrontendArray();
     }

@@ -5,6 +5,7 @@ namespace App\Services\V1\Student;
 use App\Enums\EnrollmentStatus;
 use App\Enums\HomeworkSubmissionStatus;
 use App\Enums\HomeworkType;
+use App\Enums\TeacherNotificationType;
 use App\Models\GroupEnrollment;
 use App\Models\Homework;
 use App\Models\HomeworkSubmission;
@@ -12,6 +13,7 @@ use App\Models\StudentXpLedger;
 use App\Models\User;
 use App\Services\BaseService;
 use App\Services\V1\Storage\HomeworkAttachmentStorage;
+use App\Services\V1\Teacher\TeacherNotificationService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\UploadedFile;
@@ -205,13 +207,16 @@ class StudentHomeworkService extends BaseService
             ->first();
 
         $locationAr = $enrollment?->group?->center_name ?: 'أكاديمية المتفوق الإلكترونية (أونلاين)';
+        $wasResubmission = false;
 
-        return $this->transaction(function () use ($student, $homework, $data, $file, $solutionText, $removeAttachment, $locationAr) {
+        $savedSubmission = $this->transaction(function () use ($student, $homework, $data, $file, $solutionText, $removeAttachment, $locationAr, &$wasResubmission) {
             /** @var HomeworkSubmission|null $existing */
             $existing = HomeworkSubmission::where('homework_id', $homework->id)
                 ->where('student_id', $student->id)
                 ->lockForUpdate()
                 ->first();
+
+            $wasResubmission = $existing !== null;
 
             if ($existing && $existing->status === HomeworkSubmissionStatus::GRADED) {
                 throw ValidationException::withMessages([
@@ -331,5 +336,28 @@ class StudentHomeworkService extends BaseService
 
             return $submission;
         });
+
+        // T8: Notify teacher when student submits or resubmits a homework solution
+        if ($homework->teacher_id) {
+            app(TeacherNotificationService::class)->notify((int) $homework->teacher_id, TeacherNotificationType::HOMEWORK_SUBMITTED, [
+                'title_ar' => $wasResubmission ? 'إعادة تسليم واجب منزلي' : 'تسليم واجب منزلي جديد',
+                'title_en' => $wasResubmission ? 'Homework Resubmitted' : 'New Homework Submission',
+                'body_ar' => $wasResubmission
+                    ? "أعاد الطالب «{$student->name}» رفع حل واجب «{$homework->title_ar}» للمراجعة والتصحيح."
+                    : "سلّم الطالب «{$student->name}» حل واجب «{$homework->title_ar}» وهو جاهز للتصحيح.",
+                'body_en' => $wasResubmission
+                    ? "{$student->name} resubmitted homework \"{$homework->title_en}\" for review."
+                    : "{$student->name} submitted homework \"{$homework->title_en}\" for grading.",
+                'action_url' => '/teacher/homework',
+                'actor_name' => $student->name,
+                'metadata' => [
+                    'homeworkUuid' => $homework->uuid,
+                    'submissionUuid' => $savedSubmission->uuid,
+                    'resubmission' => $wasResubmission,
+                ],
+            ]);
+        }
+
+        return $savedSubmission;
     }
 }

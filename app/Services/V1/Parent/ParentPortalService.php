@@ -13,6 +13,7 @@ use App\Enums\InvoiceStatus;
 use App\Enums\LessonStatus;
 use App\Enums\PaymentMethod;
 use App\Enums\StudentPlanTier;
+use App\Enums\TeacherNotificationType;
 use App\Enums\UserRole;
 use App\Models\CenterAbsenceAlert;
 use App\Models\CenterProfile;
@@ -35,6 +36,7 @@ use App\Services\BaseService;
 use App\Services\V1\Student\StudentAccessService;
 use App\Services\V1\Student\StudentActivityService;
 use App\Services\V1\Student\StudentBillingService;
+use App\Services\V1\Teacher\TeacherNotificationService;
 use Carbon\Carbon;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Support\Collection;
@@ -460,6 +462,22 @@ class ParentPortalService extends BaseService
             'info',
             $inquiry
         );
+
+        // T20: Notify teacher when a parent submits an inquiry addressed to them
+        if ($teacherId) {
+            $childPart = $child ? " بخصوص الطالب «{$child->name}»" : '';
+            $childPartEn = $child ? " regarding {$child->name}" : '';
+            app(TeacherNotificationService::class)->notify((int) $teacherId, TeacherNotificationType::PARENT_INQUIRY_RECEIVED, [
+                'title_ar' => 'رسالة جديدة من ولي أمر طالب',
+                'title_en' => 'New Parent Inquiry Received',
+                'body_ar' => "أرسل ولي الأمر «{$parent->name}» استفساراً{$childPart}: «{$inquiry->subject}».",
+                'body_en' => "Parent {$parent->name} sent an inquiry{$childPartEn}: \"{$inquiry->subject}\".",
+                'action_url' => '/teacher/students',
+                'actor_name' => $parent->name,
+                'metadata' => ['inquiryUuid' => $inquiry->uuid, 'studentId' => $child?->id],
+                'dedupe_key' => "t20:inq:{$inquiry->id}",
+            ]);
+        }
 
         return $this->formatInquiry($inquiry);
     }

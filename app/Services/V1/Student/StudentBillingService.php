@@ -8,6 +8,7 @@ use App\Enums\DirectPaymentStatus;
 use App\Enums\InvoiceStatus;
 use App\Enums\PaymentMethod;
 use App\Enums\StudentPlanTier;
+use App\Enums\TeacherNotificationType;
 use App\Models\Course;
 use App\Models\DiscountCoupon;
 use App\Models\PlatformSubscriptionPlan;
@@ -19,6 +20,7 @@ use App\Models\TeacherPayoutAccount;
 use App\Models\User;
 use App\Services\BaseService;
 use App\Services\V1\SubscriptionReceiptService;
+use App\Services\V1\Teacher\TeacherNotificationService;
 use Carbon\Carbon;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\UploadedFile;
@@ -929,7 +931,7 @@ class StudentBillingService extends BaseService
      */
     public function createDirectPayment(User $student, array $data): StudentDirectPayment
     {
-        return $this->transaction(function () use ($student, $data) {
+        $createdPayment = $this->transaction(function () use ($student, $data) {
             $group = null;
             $course = null;
             $teacherId = null;
@@ -1053,5 +1055,24 @@ class StudentBillingService extends BaseService
 
             return $payment;
         });
+
+        // T15: Notify teacher of newly submitted direct payment receipt awaiting confirmation
+        if ($createdPayment->wasRecentlyCreated && $createdPayment->teacher_id) {
+            $amountFmt = number_format((float) $createdPayment->amount_egp, 0);
+            $itemTitle = $createdPayment->course_name_ar ?: 'الاشتراك الدراسي';
+            app(TeacherNotificationService::class)->notify((int) $createdPayment->teacher_id, TeacherNotificationType::DIRECT_PAYMENT_RECEIVED, [
+                'title_ar' => 'إيصال دفع جديد بانتظار التأكيد',
+                'title_en' => 'New Direct Payment Awaiting Confirmation',
+                'body_ar' => "أرسل الطالب «{$student->name}» إيصال تحويل بمبلغ {$amountFmt} ج.م عن «{$itemTitle}» وبانتظار مراجعتك.",
+                'body_en' => "{$student->name} submitted a {$amountFmt} EGP payment receipt for \"{$itemTitle}\" awaiting confirmation.",
+                'action_url' => '/teacher/financials',
+                'actor_name' => $student->name,
+                'priority' => 'urgent',
+                'metadata' => ['paymentUuid' => $createdPayment->uuid, 'amountEgp' => (float) $createdPayment->amount_egp],
+                'dedupe_key' => "t15:pay:{$createdPayment->id}",
+            ]);
+        }
+
+        return $createdPayment;
     }
 }

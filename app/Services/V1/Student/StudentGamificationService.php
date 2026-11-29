@@ -8,6 +8,7 @@ use App\Enums\LeagueDuration;
 use App\Enums\LeagueTier;
 use App\Enums\LessonStatus;
 use App\Enums\StudentNotificationType;
+use App\Enums\TeacherNotificationType;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Models\Course;
@@ -26,6 +27,7 @@ use App\Models\StudentXpLedger;
 use App\Models\User;
 use App\Services\BaseService;
 use App\Services\V1\LeagueRulesService;
+use App\Services\V1\Teacher\TeacherNotificationService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
@@ -1203,6 +1205,20 @@ class StudentGamificationService extends BaseService
             'metadata' => ['certificateUuid' => $certificate->uuid, 'certificateNumber' => $certificate->certificate_number],
             'dedupe_key' => "n18:cert:{$certificate->id}",
         ]);
+
+        // T23: Notify teacher when a student completes 100% of their course and claims the certificate
+        if ($course->teacher_id) {
+            app(TeacherNotificationService::class)->notify((int) $course->teacher_id, TeacherNotificationType::COURSE_CERTIFICATE_CLAIMED, [
+                'title_ar' => 'طالب أتمّ كورسك وحصل على الشهادة 🎓',
+                'title_en' => 'Student Earned Course Certificate 🎓',
+                'body_ar' => "أتمّ الطالب «{$student->name}» جميع حصص مقرر «{$certificate->course_name_ar}» بنجاح وحصل على شهادة الإتمام الموثّقة.",
+                'body_en' => "{$student->name} completed 100% of \"{$certificate->course_name_en}\" and claimed the verified certificate.",
+                'action_url' => '/teacher/certificates',
+                'actor_name' => $student->name,
+                'metadata' => ['certificateUuid' => $certificate->uuid, 'courseUuid' => $course->uuid],
+                'dedupe_key' => "t23:cert:{$certificate->id}",
+            ]);
+        }
 
         return $this->formatStudentCertificate($certificate, 100);
     }

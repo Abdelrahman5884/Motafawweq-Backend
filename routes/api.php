@@ -53,6 +53,7 @@ use App\Http\Controllers\Api\V1\Teacher\TeacherFinancialController;
 use App\Http\Controllers\Api\V1\Teacher\TeacherHomeworkController;
 use App\Http\Controllers\Api\V1\Teacher\TeacherLeagueController;
 use App\Http\Controllers\Api\V1\Teacher\TeacherLessonAiController;
+use App\Http\Controllers\Api\V1\Teacher\TeacherNotificationController;
 use App\Http\Controllers\Api\V1\Teacher\TeacherPayoutAccountController;
 use App\Http\Controllers\Api\V1\Teacher\TeacherRosterController;
 use App\Http\Controllers\Api\V1\Teacher\TeacherScheduleController;
@@ -775,6 +776,20 @@ Route::prefix('v1')->group(function () {
 
             // Teacher Portal area (strictly isolated to active, verified teachers)
             Route::prefix('teacher')->middleware('role:teacher')->group(function () {
+                // Teacher Notifications Center (Inbox, Live Badge Counter & Category Preferences)
+                Route::prefix('notifications')->group(function () {
+                    Route::get('/', [TeacherNotificationController::class, 'index']);
+                    Route::get('/unread-count', [TeacherNotificationController::class, 'unreadCount']);
+                    Route::get('/preferences', [TeacherNotificationController::class, 'preferences']);
+                    Route::put('/preferences', [TeacherNotificationController::class, 'updatePreferences']);
+                    Route::patch('/read-all', [TeacherNotificationController::class, 'markAllRead']);
+                    Route::patch('/{uuid}/read', [TeacherNotificationController::class, 'markRead'])
+                        ->whereUuid('uuid');
+                    Route::delete('/clear-read', [TeacherNotificationController::class, 'clearRead']);
+                    Route::delete('/{uuid}', [TeacherNotificationController::class, 'destroy'])
+                        ->whereUuid('uuid');
+                });
+
                 // Stage 2: Academic Profile, Stages & Preferences Settings
                 Route::prefix('settings')->group(function () {
                     Route::get('/', [TeacherSettingsController::class, 'show']);

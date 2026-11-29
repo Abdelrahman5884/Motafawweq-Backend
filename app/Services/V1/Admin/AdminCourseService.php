@@ -3,9 +3,11 @@
 namespace App\Services\V1\Admin;
 
 use App\Enums\CourseStatus;
+use App\Enums\TeacherNotificationType;
 use App\Models\Course;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\V1\Teacher\TeacherNotificationService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
 use Illuminate\Support\Facades\DB;
@@ -170,6 +172,25 @@ class AdminCourseService extends BaseService
             'new_status' => $nextStatus->value,
         ], 'info', $course);
 
+        // T11: Notify teacher when admin publishes or returns a course to draft
+        if ($course->teacher_id) {
+            $isPublished = $nextStatus === CourseStatus::PUBLISHED;
+            $noteSuffix = $notes ? " — ملاحظات الإدارة: {$notes}" : '';
+            app(TeacherNotificationService::class)->notify((int) $course->teacher_id, TeacherNotificationType::COURSE_MODERATION_UPDATED, [
+                'title_ar' => $isPublished ? 'تم اعتماد ونشر كورسك على المنصة' : 'تم تحويل كورسك إلى مسودة للمراجعة',
+                'title_en' => $isPublished ? 'Your Course Was Published' : 'Your Course Was Moved to Draft',
+                'body_ar' => $isPublished
+                    ? "وافقت إدارة المنصة على نشر كورس «{$course->title_ar}» وأصبح متاحاً للطلاب."
+                    : "قامت إدارة المنصة بتحويل كورس «{$course->title_ar}» إلى وضع المسودة{$noteSuffix}.",
+                'body_en' => $isPublished
+                    ? "Platform administration approved and published \"{$course->title_en}\"."
+                    : "Platform administration moved \"{$course->title_en}\" to draft for review.",
+                'action_url' => '/teacher/courses',
+                'actor_name' => 'إدارة منصة متفوّق',
+                'metadata' => ['courseUuid' => $course->uuid, 'status' => $nextStatus->value],
+            ]);
+        }
+
         return $this->formatCourse($course->fresh(['teacher:id,name,email,avatar', 'teacher.teacherProfile:id,user_id,name_ar,name_en,rating'])->loadCount(['lessons', 'studyGroups']));
     }
 
@@ -197,6 +218,23 @@ class AdminCourseService extends BaseService
             'course_uuid' => $course->uuid,
             'is_featured' => $nextFeatured,
         ], 'info', $course);
+
+        // T11: Notify teacher when admin features or unfeatures their course
+        if ($course->teacher_id) {
+            app(TeacherNotificationService::class)->notify((int) $course->teacher_id, TeacherNotificationType::COURSE_MODERATION_UPDATED, [
+                'title_ar' => $nextFeatured ? 'تم تمييز كورسك في الواجهة الرئيسية ⭐' : 'تم تحديث حالة تمييز الكورس',
+                'title_en' => $nextFeatured ? 'Your Course Is Now Featured ⭐' : 'Course Featured Status Updated',
+                'body_ar' => $nextFeatured
+                    ? "تهانينا! تم اختيار كورس «{$course->title_ar}» ضمن الكورسات المميزة على منصة متفوّق."
+                    : "تم إلغاء تمييز كورس «{$course->title_ar}» من القائمة المميزة.",
+                'body_en' => $nextFeatured
+                    ? "Congrats! Your course \"{$course->title_en}\" is now featured on Motafawweq."
+                    : "Your course \"{$course->title_en}\" is no longer marked as featured.",
+                'action_url' => '/teacher/courses',
+                'actor_name' => 'إدارة منصة متفوّق',
+                'metadata' => ['courseUuid' => $course->uuid, 'isFeatured' => $nextFeatured],
+            ]);
+        }
 
         return $this->formatCourse($course->fresh(['teacher:id,name,email,avatar', 'teacher.teacherProfile:id,user_id,name_ar,name_en,rating'])->loadCount(['lessons', 'studyGroups']));
     }

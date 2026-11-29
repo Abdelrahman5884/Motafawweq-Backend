@@ -6,6 +6,7 @@ use App\Enums\AttendanceStatus;
 use App\Enums\DayOfWeek;
 use App\Enums\EnrollmentStatus;
 use App\Enums\JoinMethod;
+use App\Enums\TeacherNotificationType;
 use App\Models\GroupAttendanceRecord;
 use App\Models\GroupEnrollment;
 use App\Models\GroupScheduleSlot;
@@ -15,6 +16,7 @@ use App\Models\StudentStudySession;
 use App\Models\StudyGroup;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\V1\Teacher\TeacherNotificationService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Validation\ValidationException;
 
@@ -138,7 +140,9 @@ class StudentGroupScheduleService extends BaseService
             throw (new ModelNotFoundException)->setModel(GroupEnrollment::class, [$groupUuid]);
         }
 
-        return $this->transaction(function () use ($student, $group, $enrollment) {
+        $wasEnrolled = $enrollment->status === EnrollmentStatus::ENROLLED;
+
+        $left = $this->transaction(function () use ($student, $group, $enrollment) {
             $enrollment->update(['status' => EnrollmentStatus::REMOVED]);
             $enrollment->delete();
 
@@ -156,6 +160,21 @@ class StudentGroupScheduleService extends BaseService
 
             return true;
         });
+
+        // T3: Notify teacher when an enrolled student leaves their study group
+        if ($wasEnrolled && $group->center_id === null && $group->teacher_id) {
+            app(TeacherNotificationService::class)->notify((int) $group->teacher_id, TeacherNotificationType::STUDENT_LEFT_GROUP, [
+                'title_ar' => 'مغادرة طالب لمجموعة دراسية',
+                'title_en' => 'Student Left Study Group',
+                'body_ar' => "غادر الطالب «{$student->name}» مجموعة «{$group->name_ar}».",
+                'body_en' => "{$student->name} left study group \"{$group->name_en}\".",
+                'action_url' => '/teacher/students',
+                'actor_name' => $student->name,
+                'metadata' => ['groupUuid' => $group->uuid, 'studentId' => $student->id],
+            ]);
+        }
+
+        return $left;
     }
 
     /**

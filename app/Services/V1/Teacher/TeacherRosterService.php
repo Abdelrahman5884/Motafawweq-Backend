@@ -8,6 +8,7 @@ use App\Enums\EnrollmentStatus;
 use App\Enums\ExamSubmissionStatus;
 use App\Enums\JoinMethod;
 use App\Enums\StudentNotificationType;
+use App\Enums\TeacherNotificationType;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Models\ExamSubmission;
@@ -442,7 +443,7 @@ class TeacherRosterService extends BaseService
             ]);
         }
 
-        return $this->transaction(function () use ($student, $group, $extraData) {
+        $created = $this->transaction(function () use ($student, $group, $extraData) {
             /** @var GroupEnrollment|null $existing */
             $existing = GroupEnrollment::withTrashed()
                 ->where('study_group_id', $group->id)
@@ -525,6 +526,21 @@ class TeacherRosterService extends BaseService
 
             return $enrollment->load(['student', 'group']);
         });
+
+        // T1: Notify teacher when a student requests to join their group via join code / QR
+        if ($group->center_id === null && $group->teacher_id) {
+            app(TeacherNotificationService::class)->notify((int) $group->teacher_id, TeacherNotificationType::STUDENT_JOIN_REQUEST, [
+                'title_ar' => 'طلب انضمام جديد لمجموعتك',
+                'title_en' => 'New Group Join Request',
+                'body_ar' => "طلب الطالب «{$student->name}» الانضمام إلى مجموعة «{$group->name_ar}» عبر كود المجموعة وبانتظار موافقتك.",
+                'body_en' => "{$student->name} requested to join \"{$group->name_en}\" using the group code and awaits your approval.",
+                'action_url' => '/teacher/students',
+                'actor_name' => $student->name,
+                'metadata' => ['groupUuid' => $group->uuid, 'enrollmentUuid' => $created->uuid, 'studentCode' => $student->student_code],
+            ]);
+        }
+
+        return $created;
     }
 
     /**
@@ -598,7 +614,7 @@ class TeacherRosterService extends BaseService
             }
         }
 
-        return $this->transaction(function () use ($student, $group, $enrollment) {
+        $accepted = $this->transaction(function () use ($student, $group, $enrollment) {
             $barcode = $enrollment->student_barcode ?: GroupEnrollment::generateUniqueBarcode($group->id, $enrollment->student_id);
             $passcode = $enrollment->student_passcode ?: GroupEnrollment::generatePasscode();
 
@@ -623,6 +639,22 @@ class TeacherRosterService extends BaseService
 
             return $enrollment->fresh(['student', 'group']);
         });
+
+        // T2: Notify teacher when invited student accepts the group invitation
+        if ($group->center_id === null && $group->teacher_id) {
+            app(TeacherNotificationService::class)->notify((int) $group->teacher_id, TeacherNotificationType::INVITATION_RESPONSE, [
+                'title_ar' => 'قبول دعوة انضمام للمجموعة',
+                'title_en' => 'Group Invitation Accepted',
+                'body_ar' => "وافق الطالب «{$student->name}» على دعوتك وأصبح عضواً نشطاً في مجموعة «{$group->name_ar}».",
+                'body_en' => "{$student->name} accepted your invitation and joined \"{$group->name_en}\".",
+                'action_url' => '/teacher/students',
+                'actor_name' => $student->name,
+                'metadata' => ['groupUuid' => $group->uuid, 'enrollmentUuid' => $accepted->uuid, 'response' => 'accepted'],
+                'dedupe_key' => "t2:inv-acc:{$accepted->id}",
+            ]);
+        }
+
+        return $accepted;
     }
 
     /**
@@ -657,7 +689,7 @@ class TeacherRosterService extends BaseService
             ]);
         }
 
-        return $this->transaction(function () use ($student, $enrollment) {
+        $declined = $this->transaction(function () use ($student, $enrollment) {
             $enrollment->update([
                 'status' => EnrollmentStatus::REJECTED,
             ]);
@@ -671,6 +703,23 @@ class TeacherRosterService extends BaseService
 
             return $enrollment->fresh(['student', 'group']);
         });
+
+        // T2: Notify teacher when invited student declines the group invitation
+        $declinedGroup = $declined->group;
+        if ($declinedGroup && $declinedGroup->center_id === null && $declinedGroup->teacher_id) {
+            app(TeacherNotificationService::class)->notify((int) $declinedGroup->teacher_id, TeacherNotificationType::INVITATION_RESPONSE, [
+                'title_ar' => 'اعتذار طالب عن دعوة المجموعة',
+                'title_en' => 'Group Invitation Declined',
+                'body_ar' => "رفض الطالب «{$student->name}» دعوتك للانضمام إلى مجموعة «{$declinedGroup->name_ar}».",
+                'body_en' => "{$student->name} declined your invitation to join \"{$declinedGroup->name_en}\".",
+                'action_url' => '/teacher/students',
+                'actor_name' => $student->name,
+                'metadata' => ['groupUuid' => $declinedGroup->uuid, 'enrollmentUuid' => $declined->uuid, 'response' => 'declined'],
+                'dedupe_key' => "t2:inv-dec:{$declined->id}",
+            ]);
+        }
+
+        return $declined;
     }
 
     /**

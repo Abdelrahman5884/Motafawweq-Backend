@@ -2,6 +2,7 @@
 
 namespace App\Services\V1\AI;
 
+use App\Enums\TeacherNotificationType;
 use App\Http\Resources\V1\Teacher\LessonChapterResource;
 use App\Http\Resources\V1\Teacher\LessonTranscriptResource;
 use App\Models\AiProcessingJob;
@@ -12,6 +13,7 @@ use App\Models\LessonTranscript;
 use App\Models\User;
 use App\Repositories\Contracts\LessonRepositoryInterface;
 use App\Services\BaseService;
+use App\Services\V1\Teacher\TeacherNotificationService;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
@@ -305,7 +307,7 @@ class LessonAiPipelineService extends BaseService
                 'explanation' => AiProcessingJob::TASK_EXPLANATION,
                 default => AiProcessingJob::TASK_LESSON_ANALYSIS,
             }
-            : AiProcessingJob::TASK_LESSON_ANALYSIS;
+        : AiProcessingJob::TASK_LESSON_ANALYSIS;
 
         $job = AiProcessingJob::create([
             'user_id' => $teacher->id,
@@ -601,6 +603,17 @@ class LessonAiPipelineService extends BaseService
 
             $this->aiClient->deleteAnalysisJob($job->remote_job_id);
 
+            // T10: Notify teacher that AI lesson analysis (chapters/mind map/explanation) completed
+            app(TeacherNotificationService::class)->notify((int) $teacher->id, TeacherNotificationType::LESSON_AI_PROCESSED, [
+                'title_ar' => 'اكتملت المعالجة الذكية للحصة ✨',
+                'title_en' => 'Lesson AI Processing Completed ✨',
+                'body_ar' => "أصبح الشرح الذكي والفصول وخريطة المفاهيم لحصة «{$lesson->title_ar}» جاهزة الآن في مساحة العمل.",
+                'body_en' => "Smart explanation, chapters, and concept map for \"{$lesson->title_en}\" are ready in your workspace.",
+                'action_url' => '/teacher/workspace',
+                'metadata' => ['lessonUuid' => $lesson->uuid, 'aiJobUuid' => $persisted->uuid, 'status' => 'completed'],
+                'dedupe_key' => "t10:ai-ok:{$persisted->id}",
+            ]);
+
             return $persisted;
         }
 
@@ -618,6 +631,17 @@ class LessonAiPipelineService extends BaseService
             ]);
 
             $this->aiClient->deleteAnalysisJob($job->remote_job_id);
+
+            // T10: Notify teacher if AI lesson analysis failed
+            app(TeacherNotificationService::class)->notify((int) $teacher->id, TeacherNotificationType::LESSON_AI_PROCESSED, [
+                'title_ar' => 'تعذّر إكمال المعالجة الذكية للحصة',
+                'title_en' => 'Lesson AI Processing Failed',
+                'body_ar' => "لم تكتمل المعالجة الذكية لحصة «{$lesson->title_ar}». يمكنك إعادة المحاولة من مساحة العمل.",
+                'body_en' => "AI processing for \"{$lesson->title_en}\" could not be completed. You can retry from your workspace.",
+                'action_url' => '/teacher/workspace',
+                'metadata' => ['lessonUuid' => $lesson->uuid, 'aiJobUuid' => $job->uuid, 'status' => 'failed'],
+                'dedupe_key' => "t10:ai-fail:{$job->id}",
+            ]);
 
             return $job->fresh();
         }

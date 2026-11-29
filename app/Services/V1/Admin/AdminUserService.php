@@ -3,6 +3,7 @@
 namespace App\Services\V1\Admin;
 
 use App\Enums\BillingPeriod;
+use App\Enums\TeacherNotificationType;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Enums\VerificationCodeType;
@@ -21,6 +22,7 @@ use App\Repositories\Contracts\UserRepositoryInterface;
 use App\Services\BaseService;
 use App\Services\V1\Auth\OtpService;
 use App\Services\V1\Auth\TokenService;
+use App\Services\V1\Teacher\TeacherNotificationService;
 use App\Support\ExcelWorkbookBuilder;
 use Carbon\Carbon;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -581,6 +583,20 @@ class AdminUserService extends BaseService
             'target_role' => $target->role?->value,
         ], 'info', $target);
 
+        // T24: Notify teacher when admin verifies their educator accreditation (KYC)
+        if ($target->isTeacher()) {
+            app(TeacherNotificationService::class)->notify((int) $target->id, TeacherNotificationType::KYC_VERIFICATION_STATUS, [
+                'title_ar' => 'تم اعتماد وتوثيق حسابك كمعلم موثّق ✅',
+                'title_en' => 'Your Educator Account Is Verified ✅',
+                'body_ar' => 'تهانينا! اعتمدت إدارة منصة متفوّق بياناتك وأصبحت شارة «المعلم الموثّق» مفعّلة على حسابك.',
+                'body_en' => 'Congratulations! Platform administration verified your educator credentials and activated your verified badge.',
+                'action_url' => '/teacher/settings',
+                'actor_name' => 'إدارة منصة متفوّق',
+                'priority' => 'urgent',
+                'metadata' => ['status' => 'verified'],
+            ]);
+        }
+
         $target->refresh()
             ->load(['studentProfile', 'teacherProfile', 'centerProfile'])
             ->loadCount(['courses', 'groupEnrollments', 'children', 'centerRooms']);
@@ -637,6 +653,21 @@ class AdminUserService extends BaseService
             'target_user_id' => $target->id,
             'reason' => $reason,
         ], 'warning', $target);
+
+        // T24: Notify teacher when KYC accreditation is rejected
+        if ($target->isTeacher()) {
+            $reasonSuffix = $reason ? " السبب: {$reason}." : '';
+            app(TeacherNotificationService::class)->notify((int) $target->id, TeacherNotificationType::KYC_VERIFICATION_STATUS, [
+                'title_ar' => 'تحديث حول طلب توثيق الحساب',
+                'title_en' => 'Educator Verification Status Update',
+                'body_ar' => "لم تتم الموافقة على طلب توثيق حسابك حالياً.{$reasonSuffix} يرجى مراجعة البيانات والتواصل مع الإدارة.",
+                'body_en' => 'Your educator verification request was not approved. Please review the feedback and contact support.',
+                'action_url' => '/teacher/settings',
+                'actor_name' => 'إدارة منصة متفوّق',
+                'priority' => 'urgent',
+                'metadata' => ['status' => 'rejected', 'reason' => $reason],
+            ]);
+        }
 
         $target->refresh()
             ->load(['studentProfile', 'teacherProfile', 'centerProfile'])

@@ -4,6 +4,7 @@ namespace App\Services\V1\Center;
 
 use App\Enums\CenterExpenseCategory;
 use App\Enums\EnrollmentStatus;
+use App\Enums\TeacherNotificationType;
 use App\Models\CenterBranch;
 use App\Models\CenterExpense;
 use App\Models\CenterProfile;
@@ -13,6 +14,7 @@ use App\Models\GroupEnrollment;
 use App\Models\StudyGroup;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\V1\Teacher\TeacherNotificationService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Validation\ValidationException;
@@ -365,6 +367,29 @@ class CenterFinancialService extends BaseService
 
             return $record;
         });
+
+        // T14: Notify platform teacher when a center approves and pays their commission settlement
+        if ($teacher->teacher_user_id) {
+            $centerProfile = CenterProfile::where('user_id', $center->id)->first();
+            $centerNameAr = $centerProfile?->name_ar ?: $center->name;
+            $centerNameEn = $centerProfile?->name_en ?: $center->name;
+            $shareFmt = number_format((float) $settlement->teacher_share_egp, 0);
+
+            app(TeacherNotificationService::class)->notify((int) $teacher->teacher_user_id, TeacherNotificationType::CENTER_SETTLEMENT_APPROVED, [
+                'title_ar' => 'اعتماد وصرف تسوية مالية من السنتر 💰',
+                'title_en' => 'Center Commission Settlement Approved 💰',
+                'body_ar' => "اعتمد سنتر «{$centerNameAr}» تسوية فترة {$settlement->period_key} بقيمة مستحقاتك {$shareFmt} ج.م.",
+                'body_en' => "\"{$centerNameEn}\" approved your {$settlement->period_key} settlement of {$shareFmt} EGP.",
+                'action_url' => '/teacher/financials',
+                'actor_name' => $centerNameAr,
+                'metadata' => [
+                    'settlementUuid' => $settlement->uuid,
+                    'periodKey' => $settlement->period_key,
+                    'teacherShareEgp' => (float) $settlement->teacher_share_egp,
+                ],
+                'dedupe_key' => "t14:settle:{$settlement->id}",
+            ]);
+        }
 
         return [
             'id' => $settlement->uuid,
