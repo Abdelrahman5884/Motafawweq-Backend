@@ -20,6 +20,7 @@ use App\Http\Controllers\Api\V1\Center\CenterBranchController;
 use App\Http\Controllers\Api\V1\Center\CenterDashboardController;
 use App\Http\Controllers\Api\V1\Center\CenterFinancialController;
 use App\Http\Controllers\Api\V1\Center\CenterGroupController;
+use App\Http\Controllers\Api\V1\Center\CenterNotificationController;
 use App\Http\Controllers\Api\V1\Center\CenterRoomController;
 use App\Http\Controllers\Api\V1\Center\CenterSettingsController;
 use App\Http\Controllers\Api\V1\Center\CenterStaffController;
@@ -423,6 +424,8 @@ Route::prefix('v1')->group(function () {
                         ->middleware('throttle:student-read');
                     Route::get('/unread-count', [StudentNotificationController::class, 'unreadCount'])
                         ->middleware('throttle:student-read');
+                    Route::get('/live', [StudentNotificationController::class, 'live'])
+                        ->middleware('throttle:notif-live');
                     Route::get('/preferences', [StudentNotificationController::class, 'preferences'])
                         ->middleware('throttle:student-read');
                     Route::put('/preferences', [StudentNotificationController::class, 'updatePreferences'])
@@ -780,6 +783,8 @@ Route::prefix('v1')->group(function () {
                 Route::prefix('notifications')->group(function () {
                     Route::get('/', [TeacherNotificationController::class, 'index']);
                     Route::get('/unread-count', [TeacherNotificationController::class, 'unreadCount']);
+                    Route::get('/live', [TeacherNotificationController::class, 'live'])
+                        ->middleware('throttle:notif-live');
                     Route::get('/preferences', [TeacherNotificationController::class, 'preferences']);
                     Route::put('/preferences', [TeacherNotificationController::class, 'updatePreferences']);
                     Route::patch('/read-all', [TeacherNotificationController::class, 'markAllRead']);
@@ -1074,6 +1079,30 @@ Route::prefix('v1')->group(function () {
 
             // Educational Center Portal area (strictly isolated to active, verified centers)
             Route::prefix('center')->middleware('role:center')->group(function () {
+                // Center Notifications Center (Realtime Live Delta, Unread Badge & Category Preferences)
+                Route::prefix('notifications')->group(function () {
+                    Route::get('/', [CenterNotificationController::class, 'index'])
+                        ->middleware('throttle:center-read');
+                    Route::get('/unread-count', [CenterNotificationController::class, 'unreadCount'])
+                        ->middleware('throttle:center-read');
+                    Route::get('/live', [CenterNotificationController::class, 'live'])
+                        ->middleware('throttle:notif-live');
+                    Route::get('/preferences', [CenterNotificationController::class, 'preferences'])
+                        ->middleware('throttle:center-read');
+                    Route::put('/preferences', [CenterNotificationController::class, 'updatePreferences'])
+                        ->middleware('throttle:center-write');
+                    Route::patch('/read-all', [CenterNotificationController::class, 'markAllRead'])
+                        ->middleware('throttle:center-write');
+                    Route::patch('/{uuid}/read', [CenterNotificationController::class, 'markRead'])
+                        ->whereUuid('uuid')
+                        ->middleware('throttle:center-write');
+                    Route::delete('/clear-read', [CenterNotificationController::class, 'clearRead'])
+                        ->middleware('throttle:center-write');
+                    Route::delete('/{uuid}', [CenterNotificationController::class, 'destroy'])
+                        ->whereUuid('uuid')
+                        ->middleware('throttle:center-write');
+                });
+
                 // Dashboard, Live Daily Queue & Administrative Executive Report
                 Route::get('/dashboard', [CenterDashboardController::class, 'index'])
                     ->middleware('throttle:center-read');

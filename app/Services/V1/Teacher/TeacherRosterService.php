@@ -4,6 +4,7 @@ namespace App\Services\V1\Teacher;
 
 use App\Enums\AcademicStatus;
 use App\Enums\AttendanceStatus;
+use App\Enums\CenterNotificationType;
 use App\Enums\EnrollmentStatus;
 use App\Enums\ExamSubmissionStatus;
 use App\Enums\JoinMethod;
@@ -22,6 +23,7 @@ use App\Repositories\Contracts\GroupEnrollmentRepositoryInterface;
 use App\Repositories\Contracts\StudyGroupRepositoryInterface;
 use App\Services\BaseService;
 use App\Services\V1\Center\CenterBillingService;
+use App\Services\V1\Center\CenterNotificationService;
 use App\Services\V1\Student\StudentAccessService;
 use App\Services\V1\Student\StudentActivityService;
 use App\Services\V1\Student\StudentNotificationService;
@@ -527,8 +529,18 @@ class TeacherRosterService extends BaseService
             return $enrollment->load(['student', 'group']);
         });
 
-        // T1: Notify teacher when a student requests to join their group via join code / QR
-        if ($group->center_id === null && $group->teacher_id) {
+        // T1 / C1: Notify teacher OR educational center when a student requests to join via code / QR
+        if ($group->center_id !== null) {
+            app(CenterNotificationService::class)->notify((int) $group->center_id, CenterNotificationType::STUDENT_JOIN_REQUEST, [
+                'title_ar' => 'طلب انضمام طالب لمجموعة بالسنتر',
+                'title_en' => 'New Student Cohort Join Request',
+                'body_ar' => "طلب الطالب «{$student->name}» الانضمام إلى مجموعة «{$group->name_ar}» عبر كود المجموعة وبانتظار الموافقة.",
+                'body_en' => "{$student->name} requested to join center cohort \"{$group->name_en}\" and awaits approval.",
+                'action_url' => '/center/groups',
+                'actor_name' => $student->name,
+                'metadata' => ['groupUuid' => $group->uuid, 'enrollmentUuid' => $created->uuid, 'studentCode' => $student->student_code],
+            ]);
+        } elseif ($group->teacher_id) {
             app(TeacherNotificationService::class)->notify((int) $group->teacher_id, TeacherNotificationType::STUDENT_JOIN_REQUEST, [
                 'title_ar' => 'طلب انضمام جديد لمجموعتك',
                 'title_en' => 'New Group Join Request',
@@ -640,8 +652,19 @@ class TeacherRosterService extends BaseService
             return $enrollment->fresh(['student', 'group']);
         });
 
-        // T2: Notify teacher when invited student accepts the group invitation
-        if ($group->center_id === null && $group->teacher_id) {
+        // T2 / C2: Notify teacher OR educational center when invited student accepts the group invitation
+        if ($group->center_id !== null) {
+            app(CenterNotificationService::class)->notify((int) $group->center_id, CenterNotificationType::STUDENT_INVITATION_RESPONSE, [
+                'title_ar' => 'قبول طالب دعوة انضمام بالسنتر',
+                'title_en' => 'Student Accepted Cohort Invitation',
+                'body_ar' => "قبل الطالب «{$student->name}» الدعوة وأصبح مسجلاً بنشاط في مجموعة «{$group->name_ar}».",
+                'body_en' => "{$student->name} accepted the invitation and enrolled in \"{$group->name_en}\".",
+                'action_url' => '/center/groups',
+                'actor_name' => $student->name,
+                'metadata' => ['groupUuid' => $group->uuid, 'enrollmentUuid' => $accepted->uuid, 'response' => 'accepted'],
+                'dedupe_key' => "c2:inv-acc:{$accepted->id}",
+            ]);
+        } elseif ($group->teacher_id) {
             app(TeacherNotificationService::class)->notify((int) $group->teacher_id, TeacherNotificationType::INVITATION_RESPONSE, [
                 'title_ar' => 'قبول دعوة انضمام للمجموعة',
                 'title_en' => 'Group Invitation Accepted',
@@ -704,9 +727,20 @@ class TeacherRosterService extends BaseService
             return $enrollment->fresh(['student', 'group']);
         });
 
-        // T2: Notify teacher when invited student declines the group invitation
+        // T2 / C2: Notify teacher OR educational center when invited student declines the group invitation
         $declinedGroup = $declined->group;
-        if ($declinedGroup && $declinedGroup->center_id === null && $declinedGroup->teacher_id) {
+        if ($declinedGroup && $declinedGroup->center_id !== null) {
+            app(CenterNotificationService::class)->notify((int) $declinedGroup->center_id, CenterNotificationType::STUDENT_INVITATION_RESPONSE, [
+                'title_ar' => 'اعتذار طالب عن دعوة مجموعة بالسنتر',
+                'title_en' => 'Student Declined Cohort Invitation',
+                'body_ar' => "رفض الطالب «{$student->name}» دعوة الانضمام إلى مجموعة «{$declinedGroup->name_ar}».",
+                'body_en' => "{$student->name} declined the invitation to join \"{$declinedGroup->name_en}\".",
+                'action_url' => '/center/groups',
+                'actor_name' => $student->name,
+                'metadata' => ['groupUuid' => $declinedGroup->uuid, 'enrollmentUuid' => $declined->uuid, 'response' => 'declined'],
+                'dedupe_key' => "c2:inv-dec:{$declined->id}",
+            ]);
+        } elseif ($declinedGroup && $declinedGroup->teacher_id) {
             app(TeacherNotificationService::class)->notify((int) $declinedGroup->teacher_id, TeacherNotificationType::INVITATION_RESPONSE, [
                 'title_ar' => 'اعتذار طالب عن دعوة المجموعة',
                 'title_en' => 'Group Invitation Declined',

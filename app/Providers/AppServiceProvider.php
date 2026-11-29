@@ -293,5 +293,12 @@ class AppServiceProvider extends ServiceProvider
                 ->by('ai-stt:'.($request->user()?->id ?: $request->ip()))
                 ->response($tooMany('messages.ai.rate_limit_stt'));
         });
+
+        // Realtime notification delta stream (0-SQL cache fast-path): 120 per minute per user
+        RateLimiter::for('notif-live', function (Request $request) use ($tooMany) {
+            return Limit::perMinute(120)
+                ->by('notif-live:'.($request->user()?->id ?: $request->ip()))
+                ->response($tooMany('messages.rate_limit_api'));
+        });
     }
 }

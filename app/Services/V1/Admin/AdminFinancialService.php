@@ -3,6 +3,7 @@
 namespace App\Services\V1\Admin;
 
 use App\Enums\BillingPeriod;
+use App\Enums\CenterNotificationType;
 use App\Enums\CenterPlanTier;
 use App\Enums\DirectPaymentStatus;
 use App\Enums\InvoiceStatus;
@@ -26,6 +27,7 @@ use App\Models\TeacherProfile;
 use App\Models\TeacherSubscription;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\V1\Center\CenterNotificationService;
 use App\Services\V1\Student\StudentNotificationService;
 use App\Services\V1\SubscriptionReceiptService;
 use App\Services\V1\Teacher\TeacherNotificationService;
@@ -1082,8 +1084,9 @@ class AdminFinancialService extends BaseService
 
         $studentTargetId = null;
         $teacherTargetId = null;
+        $centerTargetId = null;
 
-        $result = $this->transaction(function () use ($admin, $role, $uuid, &$studentTargetId, &$teacherTargetId): array {
+        $result = $this->transaction(function () use ($admin, $role, $uuid, &$studentTargetId, &$teacherTargetId, &$centerTargetId): array {
             $now = Carbon::now();
 
             if ($role === 'student') {
@@ -1194,6 +1197,7 @@ class AdminFinancialService extends BaseService
                 ]);
 
                 $userId = (int) $sub->center_id;
+                $centerTargetId = $userId;
             }
 
             $this->logSecurityEvent('admin.subscription.approved', [
@@ -1247,6 +1251,20 @@ class AdminFinancialService extends BaseService
                 'metadata' => ['subscriptionUuid' => $result['id'], 'status' => 'active', 'planTier' => $result['planTier']],
                 'dedupe_key' => "t17:sub-app:{$result['id']}",
             ]);
+        } elseif ($role === 'center' && $centerTargetId) {
+            // C13: Notify educational center when their subscription upgrade is approved and activated
+            $planNameAr = (string) ($result['planNameAr'] ?? 'باقة السنتر الجديدة');
+            app(CenterNotificationService::class)->notify($centerTargetId, CenterNotificationType::SUBSCRIPTION_STATUS_UPDATED, [
+                'title_ar' => 'تم تفعيل اشتراك باقة السنتر بنجاح! 🚀',
+                'title_en' => 'Center Subscription Activated! 🚀',
+                'body_ar' => "وافقت الإدارة على طلب الاشتراك وتم تفعيل «{$planNameAr}» وفتح جميع صلاحيات الفروع والقاعات والماسح.",
+                'body_en' => "Your center subscription ({$planNameAr}) has been approved and activated!",
+                'action_url' => '/center/billing',
+                'actor_name' => 'إدارة منصة متفوّق',
+                'priority' => 'urgent',
+                'metadata' => ['subscriptionUuid' => $result['id'], 'status' => 'active', 'planTier' => $result['planTier']],
+                'dedupe_key' => "c13:sub-app:{$result['id']}",
+            ]);
         }
 
         return $result;
@@ -1271,8 +1289,9 @@ class AdminFinancialService extends BaseService
 
         $studentTargetId = null;
         $teacherTargetId = null;
+        $centerTargetId = null;
 
-        $result = $this->transaction(function () use ($admin, $role, $uuid, $cleanReason, &$studentTargetId, &$teacherTargetId): array {
+        $result = $this->transaction(function () use ($admin, $role, $uuid, $cleanReason, &$studentTargetId, &$teacherTargetId, &$centerTargetId): array {
             $now = Carbon::now();
 
             if ($role === 'student') {
@@ -1328,6 +1347,7 @@ class AdminFinancialService extends BaseService
                     'rejection_reason' => $cleanReason,
                 ]);
                 $userId = (int) $sub->center_id;
+                $centerTargetId = $userId;
             }
 
             $this->logSecurityEvent('admin.subscription.rejected', [
@@ -1372,6 +1392,19 @@ class AdminFinancialService extends BaseService
                 'priority' => 'urgent',
                 'metadata' => ['subscriptionUuid' => $result['id'], 'status' => 'rejected', 'reason' => $cleanReason],
                 'dedupe_key' => "t17:sub-rej:{$result['id']}",
+            ]);
+        } elseif ($role === 'center' && $centerTargetId) {
+            // C13: Notify educational center when their subscription upgrade request is rejected
+            app(CenterNotificationService::class)->notify($centerTargetId, CenterNotificationType::SUBSCRIPTION_STATUS_UPDATED, [
+                'title_ar' => 'لم تتم الموافقة على طلب ترقية باقة السنتر',
+                'title_en' => 'Center Subscription Request Rejected',
+                'body_ar' => "تم رفض طلب ترقية باقة السنتر. السبب: {$cleanReason}. يمكنك إعادة رفع إيصال الدفع من صفحة الاشتراكات.",
+                'body_en' => "Your center subscription request was declined. Reason: {$cleanReason}. You can resubmit from Billing.",
+                'action_url' => '/center/billing',
+                'actor_name' => 'إدارة منصة متفوّق',
+                'priority' => 'urgent',
+                'metadata' => ['subscriptionUuid' => $result['id'], 'status' => 'rejected', 'reason' => $cleanReason],
+                'dedupe_key' => "c13:sub-rej:{$result['id']}",
             ]);
         }
 
@@ -1528,7 +1561,7 @@ class AdminFinancialService extends BaseService
             'transfer_reference' => $payout->transfer_reference,
         ], 'warning', $payout);
 
-        // T16: Notify teacher when admin approves and executes their payout request
+        // T16 / C12: Notify teacher or educational center when admin approves their payout request
         if ($payout->recipient_type === 'teacher' && $payout->recipient_user_id) {
             $amountFmt = number_format((float) $payout->amount_egp, 0);
             app(TeacherNotificationService::class)->notify((int) $payout->recipient_user_id, TeacherNotificationType::PAYOUT_STATUS_UPDATED, [
@@ -1541,6 +1574,19 @@ class AdminFinancialService extends BaseService
                 'priority' => 'urgent',
                 'metadata' => ['payoutUuid' => $payout->uuid, 'status' => 'completed', 'amountEgp' => (float) $payout->amount_egp],
                 'dedupe_key' => "t16:pay-ok:{$payout->id}",
+            ]);
+        } elseif ($payout->recipient_type === 'center' && $payout->recipient_user_id) {
+            $amountFmt = number_format((float) $payout->amount_egp, 0);
+            app(CenterNotificationService::class)->notify((int) $payout->recipient_user_id, CenterNotificationType::PAYOUT_STATUS_UPDATED, [
+                'title_ar' => 'تم تحويل مستحقات السنتر المالية بنجاح 💸',
+                'title_en' => 'Center Payout Request Completed 💸',
+                'body_ar' => "تمت الموافقة وتحويل مبلغ {$amountFmt} ج.م لحساب السنتر (مرجع التحويل: {$payout->transfer_reference}).",
+                'body_en' => "Your center payout of {$amountFmt} EGP was completed (Ref: {$payout->transfer_reference}).",
+                'action_url' => '/center/operations',
+                'actor_name' => 'إدارة منصة متفوّق',
+                'priority' => 'urgent',
+                'metadata' => ['payoutUuid' => $payout->uuid, 'status' => 'completed', 'amountEgp' => (float) $payout->amount_egp],
+                'dedupe_key' => "c12:pay-ok:{$payout->id}",
             ]);
         }
 
@@ -1587,7 +1633,7 @@ class AdminFinancialService extends BaseService
             'reason' => $payout->rejection_reason,
         ], 'warning', $payout);
 
-        // T16: Notify teacher when admin rejects their payout request
+        // T16 / C12: Notify teacher or educational center when admin rejects their payout request
         if ($payout->recipient_type === 'teacher' && $payout->recipient_user_id) {
             $amountFmt = number_format((float) $payout->amount_egp, 0);
             app(TeacherNotificationService::class)->notify((int) $payout->recipient_user_id, TeacherNotificationType::PAYOUT_STATUS_UPDATED, [
@@ -1600,6 +1646,19 @@ class AdminFinancialService extends BaseService
                 'priority' => 'urgent',
                 'metadata' => ['payoutUuid' => $payout->uuid, 'status' => 'rejected', 'reason' => $payout->rejection_reason],
                 'dedupe_key' => "t16:pay-rej:{$payout->id}",
+            ]);
+        } elseif ($payout->recipient_type === 'center' && $payout->recipient_user_id) {
+            $amountFmt = number_format((float) $payout->amount_egp, 0);
+            app(CenterNotificationService::class)->notify((int) $payout->recipient_user_id, CenterNotificationType::PAYOUT_STATUS_UPDATED, [
+                'title_ar' => 'تم رفض طلب سحب مستحقات السنتر',
+                'title_en' => 'Center Payout Request Declined',
+                'body_ar' => "تعذّر تنفيذ طلب سحب مبلغ {$amountFmt} ج.م للسنتر. السبب: {$payout->rejection_reason}.",
+                'body_en' => "Your center payout request of {$amountFmt} EGP was declined. Reason: {$payout->rejection_reason}.",
+                'action_url' => '/center/operations',
+                'actor_name' => 'إدارة منصة متفوّق',
+                'priority' => 'urgent',
+                'metadata' => ['payoutUuid' => $payout->uuid, 'status' => 'rejected', 'reason' => $payout->rejection_reason],
+                'dedupe_key' => "c12:pay-rej:{$payout->id}",
             ]);
         }
 

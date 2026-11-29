@@ -3,6 +3,7 @@
 namespace App\Services\V1\Student;
 
 use App\Enums\AttendanceStatus;
+use App\Enums\CenterNotificationType;
 use App\Enums\DayOfWeek;
 use App\Enums\EnrollmentStatus;
 use App\Enums\JoinMethod;
@@ -16,6 +17,7 @@ use App\Models\StudentStudySession;
 use App\Models\StudyGroup;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\V1\Center\CenterNotificationService;
 use App\Services\V1\Teacher\TeacherNotificationService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Validation\ValidationException;
@@ -161,8 +163,18 @@ class StudentGroupScheduleService extends BaseService
             return true;
         });
 
-        // T3: Notify teacher when an enrolled student leaves their study group
-        if ($wasEnrolled && $group->center_id === null && $group->teacher_id) {
+        // T3 / C3: Notify teacher OR educational center when an enrolled student leaves their study group
+        if ($wasEnrolled && $group->center_id !== null) {
+            app(CenterNotificationService::class)->notify((int) $group->center_id, CenterNotificationType::STUDENT_LEFT_GROUP, [
+                'title_ar' => 'مغادرة طالب لمجموعة بالسنتر',
+                'title_en' => 'Student Left Center Cohort',
+                'body_ar' => "غادر الطالب «{$student->name}» مجموعة «{$group->name_ar}» بالسنتر.",
+                'body_en' => "{$student->name} left center cohort \"{$group->name_en}\".",
+                'action_url' => '/center/groups',
+                'actor_name' => $student->name,
+                'metadata' => ['groupUuid' => $group->uuid, 'studentId' => $student->id],
+            ]);
+        } elseif ($wasEnrolled && $group->teacher_id) {
             app(TeacherNotificationService::class)->notify((int) $group->teacher_id, TeacherNotificationType::STUDENT_LEFT_GROUP, [
                 'title_ar' => 'مغادرة طالب لمجموعة دراسية',
                 'title_en' => 'Student Left Study Group',

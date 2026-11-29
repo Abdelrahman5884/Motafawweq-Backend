@@ -2,12 +2,14 @@
 
 namespace App\Services\V1\Teacher;
 
+use App\Enums\CenterNotificationType;
 use App\Enums\UserRole;
 use App\Models\CenterConnectedUser;
 use App\Models\CenterProfile;
 use App\Models\CenterTeacher;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\V1\Center\CenterNotificationService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Validation\ValidationException;
 
@@ -110,6 +112,19 @@ class TeacherCenterInvitationService extends BaseService
             return $record->fresh(['branch:id,uuid,name_ar,name_en']);
         });
 
+        // C5: Notify educational center when invited platform teacher accepts the collaboration invite
+        app(CenterNotificationService::class)->notify((int) $updated->center_id, CenterNotificationType::TEACHER_INVITATION_RESPONSE, [
+            'title_ar' => 'قبول معلم لدعوة الانضمام للسنتر ✅',
+            'title_en' => 'Teacher Accepted Center Invitation ✅',
+            'body_ar' => "وافق أ/ {$teacher->name} على دعوة الانضمام وأصبح الآن معلماً نشطاً ومعتمداً في شبكة السنتر.",
+            'body_en' => "{$teacher->name} accepted your invitation and is now an active teacher in your center.",
+            'action_url' => '/center/operations',
+            'actor_name' => $teacher->name,
+            'priority' => 'urgent',
+            'metadata' => ['centerTeacherUuid' => $updated->uuid, 'response' => 'accepted'],
+            'dedupe_key' => "c5:tchr-acc:{$updated->id}",
+        ]);
+
         return $this->loadAndFormat($updated);
     }
 
@@ -150,6 +165,19 @@ class TeacherCenterInvitationService extends BaseService
 
             return $record->fresh(['branch:id,uuid,name_ar,name_en']);
         });
+
+        // C5: Notify educational center when invited platform teacher declines the invitation
+        app(CenterNotificationService::class)->notify((int) $updated->center_id, CenterNotificationType::TEACHER_INVITATION_RESPONSE, [
+            'title_ar' => 'اعتذار معلم عن دعوة الانضمام للسنتر',
+            'title_en' => 'Teacher Declined Center Invitation',
+            'body_ar' => "اعتذر أ/ {$teacher->name} عن دعوة الانضمام إلى هيئة التدريس بالسنتر. يمكنك إعادة التواصل لاحقاً.",
+            'body_en' => "{$teacher->name} declined your invitation to join your center faculty.",
+            'action_url' => '/center/operations',
+            'actor_name' => $teacher->name,
+            'priority' => 'urgent',
+            'metadata' => ['centerTeacherUuid' => $updated->uuid, 'response' => 'declined'],
+            'dedupe_key' => "c5:tchr-dec:{$updated->id}",
+        ]);
 
         return $this->loadAndFormat($updated);
     }

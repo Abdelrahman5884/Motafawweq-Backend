@@ -2,6 +2,7 @@
 
 namespace App\Services\V1\Auth;
 
+use App\Enums\CenterNotificationType;
 use App\Enums\LoginStatus;
 use App\Enums\StudentNotificationType;
 use App\Enums\TeacherNotificationType;
@@ -21,6 +22,7 @@ use App\Repositories\Contracts\LoginHistoryRepositoryInterface;
 use App\Repositories\Contracts\UserRepositoryInterface;
 use App\Services\BaseService;
 use App\Services\V1\Admin\PlatformSettingsService;
+use App\Services\V1\Center\CenterNotificationService;
 use App\Services\V1\Student\StudentNotificationService;
 use App\Services\V1\Teacher\TeacherNotificationService;
 use Illuminate\Support\Facades\Hash;
@@ -239,6 +241,17 @@ class AuthService extends BaseService
                     'priority' => 'urgent',
                     'metadata' => ['event' => 'new_device_login', 'ip' => $safeIp],
                 ]);
+            } elseif ($user->isCenter()) {
+                $safeIp = $ip ?: 'غير معروف';
+                app(CenterNotificationService::class)->notify((int) $user->id, CenterNotificationType::SECURITY_ALERT, [
+                    'title_ar' => 'تنبيه أمني: تسجيل دخول من جهاز جديد',
+                    'title_en' => 'Security Alert: New Device Sign-In',
+                    'body_ar' => "تم تسجيل الدخول إلى حساب السنتر من جهاز أو متصفح جديد (IP: {$safeIp}). إذا لم تكن أنت، غيّر كلمة المرور فوراً.",
+                    'body_en' => "A new device signed in to your center account (IP: {$safeIp}). If this wasn't you, change your password immediately.",
+                    'action_url' => '/center/settings?tab=security',
+                    'priority' => 'urgent',
+                    'metadata' => ['event' => 'new_device_login', 'ip' => $safeIp],
+                ]);
             }
         }
 
@@ -328,6 +341,16 @@ class AuthService extends BaseService
                 'body_ar' => 'تم تحديث كلمة مرور حسابك بنجاح وتم تسجيل الخروج من جميع الأجهزة الأخرى لحماية حسابك.',
                 'body_en' => 'Your password was updated and all other active sessions were signed out to protect your account.',
                 'action_url' => '/teacher/settings?tab=security',
+                'priority' => 'urgent',
+                'metadata' => ['event' => 'password_changed', 'ip' => $ip],
+            ]);
+        } elseif ($user->isCenter()) {
+            app(CenterNotificationService::class)->notify((int) $user->id, CenterNotificationType::SECURITY_ALERT, [
+                'title_ar' => 'تنبيه أمني: تم تغيير كلمة مرور السنتر',
+                'title_en' => 'Security Alert: Center Password Changed',
+                'body_ar' => 'تم تحديث كلمة مرور حساب السنتر بنجاح وتم تسجيل الخروج من جميع الأجهزة الأخرى لحماية حسابكم.',
+                'body_en' => 'Your center password was updated and all other active sessions were signed out for protection.',
+                'action_url' => '/center/settings?tab=security',
                 'priority' => 'urgent',
                 'metadata' => ['event' => 'password_changed', 'ip' => $ip],
             ]);

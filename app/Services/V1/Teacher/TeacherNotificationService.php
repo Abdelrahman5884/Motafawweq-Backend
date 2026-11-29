@@ -25,6 +25,7 @@ use App\Models\TeacherSubscription;
 use App\Models\User;
 use App\Repositories\Contracts\TeacherProfileRepositoryInterface;
 use App\Services\BaseService;
+use App\Services\V1\NotificationRealtimeBroker;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -59,6 +60,7 @@ class TeacherNotificationService extends BaseService
     public function __construct(
         protected TeacherProfileRepositoryInterface $profileRepository,
         protected TeacherBillingService $billingService,
+        protected NotificationRealtimeBroker $realtimeBroker,
     ) {}
 
     /**
@@ -180,10 +182,14 @@ class TeacherNotificationService extends BaseService
                     ];
                 }
 
-                $inserted += (int) DB::table('teacher_notifications')->insertOrIgnore($rows);
+                $chunkInserted = (int) DB::table('teacher_notifications')->insertOrIgnore($rows);
+                $inserted += $chunkInserted;
 
-                foreach ($chunk as $tid) {
-                    $this->forgetUnreadCache($tid);
+                if ($chunkInserted > 0) {
+                    foreach ($chunk as $tid) {
+                        $this->forgetUnreadCache($tid);
+                        $this->realtimeBroker->publish('teacher', $tid);
+                    }
                 }
             }
 
@@ -226,6 +232,79 @@ class TeacherNotificationService extends BaseService
 
             return 0;
         }
+    }
+
+    /**
+     * Ultra-fast realtime delta sync (0-SQL fast-path when unchanged).
+     *
+     * @return array<string, mixed>
+     */
+    public function liveDelta(User $teacher, int $afterId = 0, int $clientRev = 0): array
+    {
+        $this->syncDynamicReminders($teacher);
+
+        $state = $this->realtimeBroker->readState('teacher', $teacher->id);
+        if ($state === null || $state['unreadCount'] === null || $state['hasUrgentUnread'] === null) {
+            $latestId = (int) (TeacherNotification::query()->forTeacher($teacher)->max('id') ?? 0);
+            $unreadCount = (int) TeacherNotification::query()->forTeacher($teacher)->unread()->count();
+            $hasUrgent = $unreadCount > 0 && TeacherNotification::query()
+                ->forTeacher($teacher)
+                ->unread()
+                ->where('priority', 'urgent')
+                ->exists();
+
+            $state = $this->realtimeBroker->primeState('teacher', $teacher->id, $latestId, $unreadCount, $hasUrgent);
+            Cache::put($this->unreadCacheKey($teacher->id), $unreadCount, now()->addSeconds(60));
+            Cache::put($this->urgentCacheKey($teacher->id), $hasUrgent, now()->addSeconds(60));
+        }
+
+        if ($clientRev > 0 && $state['rev'] === $clientRev && ($afterId <= 0 || $state['latestId'] <= $afterId)) {
+            return [
+                'changed' => false,
+                'rev' => $state['rev'],
+                'latestId' => $state['latestId'],
+                'unreadCount' => $state['unreadCount'],
+                'hasUrgentUnread' => $state['hasUrgentUnread'],
+                'items' => [],
+            ];
+        }
+
+        if ($afterId <= 0 && $clientRev <= 0) {
+            return [
+                'changed' => false,
+                'rev' => $state['rev'],
+                'latestId' => $state['latestId'],
+                'unreadCount' => $state['unreadCount'],
+                'hasUrgentUnread' => $state['hasUrgentUnread'],
+                'items' => [],
+            ];
+        }
+
+        $items = [];
+        $resolvedLatestId = $state['latestId'];
+
+        if (($afterId > 0 || $clientRev > 0) && $state['latestId'] > $afterId) {
+            $newRows = TeacherNotification::query()
+                ->forTeacher($teacher)
+                ->where('id', '>', $afterId)
+                ->orderBy('id')
+                ->limit(10)
+                ->get();
+
+            if ($newRows->isNotEmpty()) {
+                $resolvedLatestId = max($resolvedLatestId, (int) $newRows->last()->id);
+                $items = TeacherNotificationResource::collection($newRows)->resolve();
+            }
+        }
+
+        return [
+            'changed' => true,
+            'rev' => $state['rev'],
+            'latestId' => $resolvedLatestId,
+            'unreadCount' => $state['unreadCount'],
+            'hasUrgentUnread' => $state['hasUrgentUnread'],
+            'items' => $items,
+        ];
     }
 
     /**
@@ -329,6 +408,7 @@ class TeacherNotificationService extends BaseService
         if ($notification->read_at === null) {
             $notification->forceFill(['read_at' => now()])->save();
             $this->forgetUnreadCache($teacher->id);
+            $this->realtimeBroker->publish('teacher', $teacher->id);
         }
 
         return [
@@ -356,6 +436,7 @@ class TeacherNotificationService extends BaseService
         ]);
 
         $this->forgetUnreadCache($teacher->id);
+        $this->realtimeBroker->publish('teacher', $teacher->id);
 
         return [
             'markedCount' => (int) $marked,
@@ -377,6 +458,7 @@ class TeacherNotificationService extends BaseService
 
         $notification->delete();
         $this->forgetUnreadCache($teacher->id);
+        $this->realtimeBroker->publish('teacher', $teacher->id);
 
         return [
             'deleted' => true,
@@ -397,6 +479,7 @@ class TeacherNotificationService extends BaseService
             ->delete();
 
         $this->forgetUnreadCache($teacher->id);
+        $this->realtimeBroker->publish('teacher', $teacher->id);
 
         return [
             'deletedCount' => (int) $deleted,

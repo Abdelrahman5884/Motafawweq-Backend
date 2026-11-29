@@ -20,6 +20,7 @@ use App\Models\StudentSubscription;
 use App\Models\StudyGroup;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\V1\NotificationRealtimeBroker;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -52,6 +53,7 @@ class StudentNotificationService extends BaseService
 
     public function __construct(
         protected StudentAccessService $accessService,
+        protected NotificationRealtimeBroker $realtimeBroker,
     ) {}
 
     /**
@@ -173,10 +175,14 @@ class StudentNotificationService extends BaseService
                     ];
                 }
 
-                $inserted += (int) DB::table('student_notifications')->insertOrIgnore($rows);
+                $chunkInserted = (int) DB::table('student_notifications')->insertOrIgnore($rows);
+                $inserted += $chunkInserted;
 
-                foreach ($chunk as $sid) {
-                    $this->forgetUnreadCache($sid);
+                if ($chunkInserted > 0) {
+                    foreach ($chunk as $sid) {
+                        $this->forgetUnreadCache($sid);
+                        $this->realtimeBroker->publish('student', $sid);
+                    }
                 }
             }
 
@@ -288,6 +294,79 @@ class StudentNotificationService extends BaseService
     }
 
     /**
+     * Ultra-fast realtime delta sync (0-SQL fast-path when unchanged).
+     *
+     * @return array<string, mixed>
+     */
+    public function liveDelta(User $student, int $afterId = 0, int $clientRev = 0): array
+    {
+        $this->syncDynamicReminders($student);
+
+        $state = $this->realtimeBroker->readState('student', $student->id);
+        if ($state === null || $state['unreadCount'] === null || $state['hasUrgentUnread'] === null) {
+            $latestId = (int) (StudentNotification::query()->forStudent($student)->max('id') ?? 0);
+            $unreadCount = (int) StudentNotification::query()->forStudent($student)->unread()->count();
+            $hasUrgent = $unreadCount > 0 && StudentNotification::query()
+                ->forStudent($student)
+                ->unread()
+                ->where('priority', 'urgent')
+                ->exists();
+
+            $state = $this->realtimeBroker->primeState('student', $student->id, $latestId, $unreadCount, $hasUrgent);
+            Cache::put($this->unreadCacheKey($student->id), $unreadCount, now()->addSeconds(60));
+            Cache::put($this->urgentCacheKey($student->id), $hasUrgent, now()->addSeconds(60));
+        }
+
+        if ($clientRev > 0 && $state['rev'] === $clientRev && ($afterId <= 0 || $state['latestId'] <= $afterId)) {
+            return [
+                'changed' => false,
+                'rev' => $state['rev'],
+                'latestId' => $state['latestId'],
+                'unreadCount' => $state['unreadCount'],
+                'hasUrgentUnread' => $state['hasUrgentUnread'],
+                'items' => [],
+            ];
+        }
+
+        if ($afterId <= 0 && $clientRev <= 0) {
+            return [
+                'changed' => false,
+                'rev' => $state['rev'],
+                'latestId' => $state['latestId'],
+                'unreadCount' => $state['unreadCount'],
+                'hasUrgentUnread' => $state['hasUrgentUnread'],
+                'items' => [],
+            ];
+        }
+
+        $items = [];
+        $resolvedLatestId = $state['latestId'];
+
+        if (($afterId > 0 || $clientRev > 0) && $state['latestId'] > $afterId) {
+            $newRows = StudentNotification::query()
+                ->forStudent($student)
+                ->where('id', '>', $afterId)
+                ->orderBy('id')
+                ->limit(10)
+                ->get();
+
+            if ($newRows->isNotEmpty()) {
+                $resolvedLatestId = max($resolvedLatestId, (int) $newRows->last()->id);
+                $items = StudentNotificationResource::collection($newRows)->resolve();
+            }
+        }
+
+        return [
+            'changed' => true,
+            'rev' => $state['rev'],
+            'latestId' => $resolvedLatestId,
+            'unreadCount' => $state['unreadCount'],
+            'hasUrgentUnread' => $state['hasUrgentUnread'],
+            'items' => $items,
+        ];
+    }
+
+    /**
      * Paginated student inbox with unread counts, category counts, and preference metadata.
      *
      * @param  array{category?: ?string, unread_only?: bool, per_page?: int, page?: int}  $filters
@@ -388,6 +467,7 @@ class StudentNotificationService extends BaseService
         if ($notification->read_at === null) {
             $notification->forceFill(['read_at' => now()])->save();
             $this->forgetUnreadCache($student->id);
+            $this->realtimeBroker->publish('student', $student->id);
         }
 
         return [
@@ -415,6 +495,7 @@ class StudentNotificationService extends BaseService
         ]);
 
         $this->forgetUnreadCache($student->id);
+        $this->realtimeBroker->publish('student', $student->id);
 
         return [
             'markedCount' => (int) $marked,
@@ -436,6 +517,7 @@ class StudentNotificationService extends BaseService
 
         $notification->delete();
         $this->forgetUnreadCache($student->id);
+        $this->realtimeBroker->publish('student', $student->id);
 
         return [
             'deleted' => true,
@@ -456,6 +538,7 @@ class StudentNotificationService extends BaseService
             ->delete();
 
         $this->forgetUnreadCache($student->id);
+        $this->realtimeBroker->publish('student', $student->id);
 
         return [
             'deletedCount' => (int) $deleted,

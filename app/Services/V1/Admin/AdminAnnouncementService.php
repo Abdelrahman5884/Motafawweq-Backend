@@ -4,10 +4,12 @@ namespace App\Services\V1\Admin;
 
 use App\Enums\AnnouncementAudience;
 use App\Enums\AnnouncementPriority;
+use App\Enums\CenterNotificationType;
 use App\Enums\TeacherNotificationType;
 use App\Models\PlatformAnnouncement;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\V1\Center\CenterNotificationService;
 use App\Services\V1\Teacher\TeacherNotificationService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -156,6 +158,21 @@ class AdminAnnouncementService extends BaseService
                 'priority' => $priorityVal === AnnouncementPriority::URGENT->value ? 'urgent' : 'normal',
                 'metadata' => ['announcementUuid' => $announcement->uuid],
                 'dedupe_key' => "t25:ann:{$announcement->id}",
+            ]);
+        }
+
+        // C17: Broadcast active platform announcement to all active centers when audience targets centers or all
+        if ($announcement->is_active && in_array($audienceVal, [AnnouncementAudience::ALL->value, AnnouncementAudience::CENTERS->value], true)) {
+            app(CenterNotificationService::class)->notifyAllActiveCenters(CenterNotificationType::PLATFORM_ANNOUNCEMENT, [
+                'title_ar' => $announcement->title_ar,
+                'title_en' => $announcement->title_en ?: $announcement->title_ar,
+                'body_ar' => $announcement->content_ar,
+                'body_en' => $announcement->content_en ?: $announcement->content_ar,
+                'action_url' => '/center/dashboard',
+                'actor_name' => 'إدارة منصة متفوّق',
+                'priority' => $priorityVal === AnnouncementPriority::URGENT->value ? 'urgent' : 'normal',
+                'metadata' => ['announcementUuid' => $announcement->uuid],
+                'dedupe_key' => "c17:ann:{$announcement->id}",
             ]);
         }
 

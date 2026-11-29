@@ -3,6 +3,7 @@
 namespace App\Services\V1\Student;
 
 use App\Enums\BillingPeriod;
+use App\Enums\CenterNotificationType;
 use App\Enums\CourseStatus;
 use App\Enums\DirectPaymentStatus;
 use App\Enums\InvoiceStatus;
@@ -19,6 +20,7 @@ use App\Models\StudyGroup;
 use App\Models\TeacherPayoutAccount;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\V1\Center\CenterNotificationService;
 use App\Services\V1\SubscriptionReceiptService;
 use App\Services\V1\Teacher\TeacherNotificationService;
 use Carbon\Carbon;
@@ -1056,21 +1058,39 @@ class StudentBillingService extends BaseService
             return $payment;
         });
 
-        // T15: Notify teacher of newly submitted direct payment receipt awaiting confirmation
-        if ($createdPayment->wasRecentlyCreated && $createdPayment->teacher_id) {
+        // T15 / C10: Notify teacher OR educational center of newly submitted direct payment receipt
+        if ($createdPayment->wasRecentlyCreated) {
             $amountFmt = number_format((float) $createdPayment->amount_egp, 0);
             $itemTitle = $createdPayment->course_name_ar ?: 'الاشتراك الدراسي';
-            app(TeacherNotificationService::class)->notify((int) $createdPayment->teacher_id, TeacherNotificationType::DIRECT_PAYMENT_RECEIVED, [
-                'title_ar' => 'إيصال دفع جديد بانتظار التأكيد',
-                'title_en' => 'New Direct Payment Awaiting Confirmation',
-                'body_ar' => "أرسل الطالب «{$student->name}» إيصال تحويل بمبلغ {$amountFmt} ج.م عن «{$itemTitle}» وبانتظار مراجعتك.",
-                'body_en' => "{$student->name} submitted a {$amountFmt} EGP payment receipt for \"{$itemTitle}\" awaiting confirmation.",
-                'action_url' => '/teacher/financials',
-                'actor_name' => $student->name,
-                'priority' => 'urgent',
-                'metadata' => ['paymentUuid' => $createdPayment->uuid, 'amountEgp' => (float) $createdPayment->amount_egp],
-                'dedupe_key' => "t15:pay:{$createdPayment->id}",
-            ]);
+            $targetGroup = $createdPayment->study_group_id
+                ? StudyGroup::find($createdPayment->study_group_id, ['id', 'center_id'])
+                : null;
+
+            if ($targetGroup?->center_id) {
+                app(CenterNotificationService::class)->notify((int) $targetGroup->center_id, CenterNotificationType::STUDENT_PAYMENT_RECEIVED, [
+                    'title_ar' => 'إيصال سداد مصروفات جديد بانتظار التأكيد',
+                    'title_en' => 'New Student Payment Receipt Received',
+                    'body_ar' => "أرسل الطالب «{$student->name}» إيصال سداد بمبلغ {$amountFmt} ج.م عن «{$itemTitle}» وبانتظار المراجعة.",
+                    'body_en' => "{$student->name} submitted a {$amountFmt} EGP payment receipt for \"{$itemTitle}\".",
+                    'action_url' => '/center/operations',
+                    'actor_name' => $student->name,
+                    'priority' => 'urgent',
+                    'metadata' => ['paymentUuid' => $createdPayment->uuid, 'amountEgp' => (float) $createdPayment->amount_egp],
+                    'dedupe_key' => "c10:pay:{$createdPayment->id}",
+                ]);
+            } elseif ($createdPayment->teacher_id) {
+                app(TeacherNotificationService::class)->notify((int) $createdPayment->teacher_id, TeacherNotificationType::DIRECT_PAYMENT_RECEIVED, [
+                    'title_ar' => 'إيصال دفع جديد بانتظار التأكيد',
+                    'title_en' => 'New Direct Payment Awaiting Confirmation',
+                    'body_ar' => "أرسل الطالب «{$student->name}» إيصال تحويل بمبلغ {$amountFmt} ج.م عن «{$itemTitle}» وبانتظار مراجعتك.",
+                    'body_en' => "{$student->name} submitted a {$amountFmt} EGP payment receipt for \"{$itemTitle}\" awaiting confirmation.",
+                    'action_url' => '/teacher/financials',
+                    'actor_name' => $student->name,
+                    'priority' => 'urgent',
+                    'metadata' => ['paymentUuid' => $createdPayment->uuid, 'amountEgp' => (float) $createdPayment->amount_egp],
+                    'dedupe_key' => "t15:pay:{$createdPayment->id}",
+                ]);
+            }
         }
 
         return $createdPayment;

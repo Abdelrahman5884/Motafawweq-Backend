@@ -19,6 +19,7 @@ class TeacherNotificationResource extends JsonResource
 
         return [
             'id' => $this->uuid,
+            'seqId' => (int) $this->id,
             'type' => $typeValue,
             'category' => (string) $this->category,
             'priority' => (string) ($this->priority ?? 'normal'),

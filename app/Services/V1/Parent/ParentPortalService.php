@@ -3,6 +3,7 @@
 namespace App\Services\V1\Parent;
 
 use App\Enums\AttendanceStatus;
+use App\Enums\CenterNotificationType;
 use App\Enums\CourseStatus;
 use App\Enums\DayOfWeek;
 use App\Enums\DirectPaymentStatus;
@@ -33,6 +34,7 @@ use App\Models\StudentRiskSignal;
 use App\Models\StudentSubscription;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\V1\Center\CenterNotificationService;
 use App\Services\V1\Student\StudentAccessService;
 use App\Services\V1\Student\StudentActivityService;
 use App\Services\V1\Student\StudentBillingService;
@@ -476,6 +478,23 @@ class ParentPortalService extends BaseService
                 'actor_name' => $parent->name,
                 'metadata' => ['inquiryUuid' => $inquiry->uuid, 'studentId' => $child?->id],
                 'dedupe_key' => "t20:inq:{$inquiry->id}",
+            ]);
+        }
+
+        // C9: Notify educational center when a parent submits an inquiry addressed to the center
+        if ($centerId) {
+            $childPart = $child ? " بخصوص الطالب «{$child->name}»" : '';
+            $childPartEn = $child ? " regarding {$child->name}" : '';
+            app(CenterNotificationService::class)->notify((int) $centerId, CenterNotificationType::PARENT_INQUIRY_RECEIVED, [
+                'title_ar' => 'رسالة واستفسار جديد من ولي أمر',
+                'title_en' => 'New Parent Inquiry for Your Center',
+                'body_ar' => "أرسل ولي الأمر «{$parent->name}» استفساراً{$childPart}: «{$inquiry->subject}».",
+                'body_en' => "Parent {$parent->name} submitted an inquiry{$childPartEn}: \"{$inquiry->subject}\".",
+                'action_url' => '/center/dashboard',
+                'actor_name' => $parent->name,
+                'priority' => 'urgent',
+                'metadata' => ['inquiryUuid' => $inquiry->uuid, 'studentId' => $child?->id],
+                'dedupe_key' => "c9:inq:{$inquiry->id}",
             ]);
         }
 

@@ -43,6 +43,22 @@ class TeacherNotificationController extends BaseApiController
         ]);
     }
 
+    public function live(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'after_id' => ['nullable', 'integer', 'min:0'],
+            'rev' => ['nullable', 'integer', 'min:0'],
+        ]);
+
+        $data = $this->notificationService->liveDelta(
+            $this->authenticatedUser(),
+            (int) ($validated['after_id'] ?? 0),
+            (int) ($validated['rev'] ?? 0)
+        );
+
+        return $this->success($data);
+    }
+
     public function markRead(string $uuid): JsonResponse
     {
         $data = $this->notificationService->markRead($this->authenticatedUser(), $uuid);

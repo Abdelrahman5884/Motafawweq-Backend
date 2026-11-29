@@ -3,6 +3,7 @@
 namespace App\Services\V1\Admin;
 
 use App\Enums\BillingPeriod;
+use App\Enums\CenterNotificationType;
 use App\Enums\TeacherNotificationType;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
@@ -22,6 +23,7 @@ use App\Repositories\Contracts\UserRepositoryInterface;
 use App\Services\BaseService;
 use App\Services\V1\Auth\OtpService;
 use App\Services\V1\Auth\TokenService;
+use App\Services\V1\Center\CenterNotificationService;
 use App\Services\V1\Teacher\TeacherNotificationService;
 use App\Support\ExcelWorkbookBuilder;
 use Carbon\Carbon;
@@ -583,7 +585,7 @@ class AdminUserService extends BaseService
             'target_role' => $target->role?->value,
         ], 'info', $target);
 
-        // T24: Notify teacher when admin verifies their educator accreditation (KYC)
+        // T24 / C16: Notify teacher or educational center when admin verifies their accreditation (KYC)
         if ($target->isTeacher()) {
             app(TeacherNotificationService::class)->notify((int) $target->id, TeacherNotificationType::KYC_VERIFICATION_STATUS, [
                 'title_ar' => 'تم اعتماد وتوثيق حسابك كمعلم موثّق ✅',
@@ -591,6 +593,17 @@ class AdminUserService extends BaseService
                 'body_ar' => 'تهانينا! اعتمدت إدارة منصة متفوّق بياناتك وأصبحت شارة «المعلم الموثّق» مفعّلة على حسابك.',
                 'body_en' => 'Congratulations! Platform administration verified your educator credentials and activated your verified badge.',
                 'action_url' => '/teacher/settings',
+                'actor_name' => 'إدارة منصة متفوّق',
+                'priority' => 'urgent',
+                'metadata' => ['status' => 'verified'],
+            ]);
+        } elseif ($target->isCenter()) {
+            app(CenterNotificationService::class)->notify((int) $target->id, CenterNotificationType::CENTER_VERIFICATION_STATUS, [
+                'title_ar' => 'تم اعتماد وتوثيق السنتر رسمياً ✅',
+                'title_en' => 'Your Educational Center Is Verified ✅',
+                'body_ar' => 'تهانينا! اعتمدت إدارة منصة متفوّق بيانات السنتر وأصبحت شارة «السنتر المعتمد» مفعّلة على حسابكم.',
+                'body_en' => 'Congratulations! Platform administration verified your educational center credentials.',
+                'action_url' => '/center/settings',
                 'actor_name' => 'إدارة منصة متفوّق',
                 'priority' => 'urgent',
                 'metadata' => ['status' => 'verified'],
@@ -654,7 +667,7 @@ class AdminUserService extends BaseService
             'reason' => $reason,
         ], 'warning', $target);
 
-        // T24: Notify teacher when KYC accreditation is rejected
+        // T24 / C16: Notify teacher or educational center when KYC accreditation is rejected
         if ($target->isTeacher()) {
             $reasonSuffix = $reason ? " السبب: {$reason}." : '';
             app(TeacherNotificationService::class)->notify((int) $target->id, TeacherNotificationType::KYC_VERIFICATION_STATUS, [
@@ -663,6 +676,18 @@ class AdminUserService extends BaseService
                 'body_ar' => "لم تتم الموافقة على طلب توثيق حسابك حالياً.{$reasonSuffix} يرجى مراجعة البيانات والتواصل مع الإدارة.",
                 'body_en' => 'Your educator verification request was not approved. Please review the feedback and contact support.',
                 'action_url' => '/teacher/settings',
+                'actor_name' => 'إدارة منصة متفوّق',
+                'priority' => 'urgent',
+                'metadata' => ['status' => 'rejected', 'reason' => $reason],
+            ]);
+        } elseif ($target->isCenter()) {
+            $reasonSuffix = $reason ? " السبب: {$reason}." : '';
+            app(CenterNotificationService::class)->notify((int) $target->id, CenterNotificationType::CENTER_VERIFICATION_STATUS, [
+                'title_ar' => 'تحديث حول طلب توثيق السنتر',
+                'title_en' => 'Center Verification Status Update',
+                'body_ar' => "لم تتم الموافقة على توثيق حساب السنتر حالياً.{$reasonSuffix} يرجى مراجعة البيانات والتواصل مع الإدارة.",
+                'body_en' => 'Your educational center verification was not approved. Please review feedback and contact support.',
+                'action_url' => '/center/settings',
                 'actor_name' => 'إدارة منصة متفوّق',
                 'priority' => 'urgent',
                 'metadata' => ['status' => 'rejected', 'reason' => $reason],

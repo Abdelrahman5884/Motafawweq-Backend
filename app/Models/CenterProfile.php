@@ -42,6 +42,7 @@ class CenterProfile extends Model
         'target_room_utilization_pct',
         'preferred_theme',
         'preferred_lang',
+        'notifications',
         'last_backup_at',
         'last_backup_checksum',
     ];
@@ -60,6 +61,7 @@ class CenterProfile extends Model
             'target_attendance_pct' => 'integer',
             'target_monthly_revenue_egp' => 'float',
             'target_room_utilization_pct' => 'integer',
+            'notifications' => 'array',
             'last_backup_at' => 'datetime',
         ];
     }
