@@ -2,6 +2,7 @@
 
 namespace App\Services\V1\Center;
 
+use App\Enums\AdminNotificationType;
 use App\Enums\BillingPeriod;
 use App\Enums\CenterPlanTier;
 use App\Enums\EnrollmentStatus;
@@ -20,6 +21,7 @@ use App\Models\PlatformSubscriptionPlan;
 use App\Models\StudyGroup;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\V1\Admin\AdminNotificationService;
 use App\Services\V1\SubscriptionReceiptService;
 use Carbon\Carbon;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -771,6 +773,19 @@ class CenterBillingService extends BaseService
             $subscription
         );
 
+        // A1 (ALARM): Ring Super Admin continuous alarm whenever a paid center subscription request awaits approval
+        if ($requiresApproval) {
+            app(AdminNotificationService::class)->notifySubscriptionRequest(
+                'center',
+                $center,
+                (string) $subscription->uuid,
+                $planNameAr,
+                $planNameEn,
+                (float) $invoice->final_amount_egp,
+                $paymentMethod->value,
+            );
+        }
+
         return [
             'subscription' => $subscription,
             'invoice' => $invoice,
@@ -812,6 +827,20 @@ class CenterBillingService extends BaseService
                 'center_id' => $center->id,
                 'subscription_uuid' => $pending->uuid,
             ], 'info', $pending);
+
+            $adminNotif = app(AdminNotificationService::class);
+            $adminNotif->resolveSubscriptionAlarm((string) $pending->uuid);
+            $planLabel = (string) ($pending->plan_name_ar ?: 'باقة السنتر');
+            $adminNotif->notifyAllAdmins(AdminNotificationType::SUBSCRIPTION_CANCELLED, [
+                'title_ar' => 'إلغاء طلب اشتراك سنتر تعليمي',
+                'title_en' => 'Center Subscription Request Cancelled',
+                'body_ar' => "قام السنتر التعليمي «{$center->name}» بإلغاء طلب اشتراكه المعلّق ({$planLabel}).",
+                'body_en' => "Educational center \"{$center->name}\" cancelled their pending subscription request ({$planLabel}).",
+                'action_url' => '/admin/dashboard?tab=financials&sub=approvals',
+                'actor_name' => $center->name,
+                'metadata' => ['role' => 'center', 'subscriptionUuid' => $pending->uuid],
+                'dedupe_key' => "a2:sub-cancel:center:{$pending->uuid}",
+            ]);
 
             return [
                 'activeSub' => $this->getActiveSubscription($center),

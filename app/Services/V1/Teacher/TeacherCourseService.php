@@ -2,6 +2,7 @@
 
 namespace App\Services\V1\Teacher;
 
+use App\Enums\AdminNotificationType;
 use App\Enums\CourseStatus;
 use App\Enums\DirectPaymentStatus;
 use App\Enums\EnrollmentStatus;
@@ -14,6 +15,7 @@ use App\Models\User;
 use App\Repositories\Contracts\CourseRepositoryInterface;
 use App\Repositories\Contracts\TeacherProfileRepositoryInterface;
 use App\Services\BaseService;
+use App\Services\V1\Admin\AdminNotificationService;
 use Illuminate\Database\Eloquent\Collection;
 
 class TeacherCourseService extends BaseService
@@ -131,6 +133,18 @@ class TeacherCourseService extends BaseService
         });
 
         $this->hydrateLiveMetrics($teacher, new Collection([$course]));
+
+        // A8: Notify Super Admins when a teacher publishes/creates a new course
+        app(AdminNotificationService::class)->notifyAllAdmins(AdminNotificationType::NEW_COURSE_SUBMITTED, [
+            'title_ar' => "كورس جديد على المنصة: {$course->title_ar}",
+            'title_en' => "New Course Created: {$course->title_en}",
+            'body_ar' => "أضاف المعلم «{$teacher->name}» كورساً جديداً «{$course->title_ar}» ({$course->subject_ar} — {$course->grade_ar}).",
+            'body_en' => "Teacher \"{$teacher->name}\" created a new course \"{$course->title_en}\" ({$course->subject_en}).",
+            'action_url' => '/admin/dashboard?tab=courses',
+            'actor_name' => $teacher->name,
+            'metadata' => ['courseUuid' => $course->uuid, 'teacherId' => $teacher->id, 'priceEgp' => (float) $course->price_egp],
+            'dedupe_key' => "a8:course:{$course->id}",
+        ]);
 
         return $course;
     }

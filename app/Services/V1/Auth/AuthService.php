@@ -2,6 +2,7 @@
 
 namespace App\Services\V1\Auth;
 
+use App\Enums\AdminNotificationType;
 use App\Enums\CenterNotificationType;
 use App\Enums\LoginStatus;
 use App\Enums\StudentNotificationType;
@@ -21,6 +22,7 @@ use App\Notifications\Auth\VerifyEmailOtpNotification;
 use App\Repositories\Contracts\LoginHistoryRepositoryInterface;
 use App\Repositories\Contracts\UserRepositoryInterface;
 use App\Services\BaseService;
+use App\Services\V1\Admin\AdminNotificationService;
 use App\Services\V1\Admin\PlatformSettingsService;
 use App\Services\V1\Center\CenterNotificationService;
 use App\Services\V1\Student\StudentNotificationService;
@@ -145,6 +147,22 @@ class AuthService extends BaseService
             'status' => $status->value,
         ]);
 
+        // A6: Notify Super Admins whenever a new Teacher or Educational Center registers on the platform
+        if (in_array($role, [UserRole::TEACHER, UserRole::CENTER], true)) {
+            $roleLabelAr = $role === UserRole::CENTER ? 'سنتر تعليمي جديد' : 'معلم جديد';
+            $roleLabelEn = $role === UserRole::CENTER ? 'New Educational Center' : 'New Teacher';
+            app(AdminNotificationService::class)->notifyAllAdmins(AdminNotificationType::NEW_USER_REGISTERED, [
+                'title_ar' => "تسجيل {$roleLabelAr}: {$user->name}",
+                'title_en' => "{$roleLabelEn} Registered: {$user->name}",
+                'body_ar' => "انضم {$roleLabelAr} «{$user->name}» ({$user->email}) إلى المنصة — يمكنك مراجعة الحساب والتوثيق من إدارة المستخدمين.",
+                'body_en' => "{$roleLabelEn} \"{$user->name}\" ({$user->email}) joined the platform — review account & KYC from Users Management.",
+                'action_url' => '/admin/dashboard?tab=users',
+                'actor_name' => $user->name,
+                'metadata' => ['userId' => $user->id, 'role' => $role->value, 'status' => $status->value],
+                'dedupe_key' => "a6:reg:{$user->id}",
+            ]);
+        }
+
         return ['user' => $user->fresh(), 'tokens' => $tokens];
     }
 
@@ -252,6 +270,17 @@ class AuthService extends BaseService
                     'priority' => 'urgent',
                     'metadata' => ['event' => 'new_device_login', 'ip' => $safeIp],
                 ]);
+            } elseif ($user->isAdmin()) {
+                $safeIp = $ip ?: 'غير معروف';
+                app(AdminNotificationService::class)->notify((int) $user->id, AdminNotificationType::ADMIN_SECURITY_ALERT, [
+                    'title_ar' => 'تنبيه أمني حرج: دخول مشرف من جهاز جديد',
+                    'title_en' => 'Critical Security Alert: Admin New Device Sign-In',
+                    'body_ar' => "تم تسجيل الدخول إلى حساب السوبر أدمن من جهاز أو متصفح جديد (IP: {$safeIp}). إذا لم تكن أنت، قم بتغيير كلمة المرور فوراً ومراجعة الجلسات.",
+                    'body_en' => "A new device signed in to your Super Admin account (IP: {$safeIp}). Change your password immediately if unrecognized.",
+                    'action_url' => '/admin/dashboard?tab=system',
+                    'priority' => 'urgent',
+                    'metadata' => ['event' => 'new_device_login', 'ip' => $safeIp],
+                ]);
             }
         }
 
@@ -351,6 +380,16 @@ class AuthService extends BaseService
                 'body_ar' => 'تم تحديث كلمة مرور حساب السنتر بنجاح وتم تسجيل الخروج من جميع الأجهزة الأخرى لحماية حسابكم.',
                 'body_en' => 'Your center password was updated and all other active sessions were signed out for protection.',
                 'action_url' => '/center/settings?tab=security',
+                'priority' => 'urgent',
+                'metadata' => ['event' => 'password_changed', 'ip' => $ip],
+            ]);
+        } elseif ($user->isAdmin()) {
+            app(AdminNotificationService::class)->notify((int) $user->id, AdminNotificationType::ADMIN_SECURITY_ALERT, [
+                'title_ar' => 'تنبيه أمني: تم تغيير كلمة مرور السوبر أدمن',
+                'title_en' => 'Security Alert: Super Admin Password Changed',
+                'body_ar' => 'تم تحديث كلمة مرور حساب السوبر أدمن وإنهاء جميع الجلسات الأخرى لحماية لوحة الإدارة.',
+                'body_en' => 'Your Super Admin password was updated and all other active sessions were terminated.',
+                'action_url' => '/admin/dashboard?tab=system',
                 'priority' => 'urgent',
                 'metadata' => ['event' => 'password_changed', 'ip' => $ip],
             ]);

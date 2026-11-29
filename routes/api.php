@@ -7,6 +7,7 @@ use App\Http\Controllers\Api\V1\Admin\AdminCourseController;
 use App\Http\Controllers\Api\V1\Admin\AdminDashboardController;
 use App\Http\Controllers\Api\V1\Admin\AdminFinancialController;
 use App\Http\Controllers\Api\V1\Admin\AdminMinistryCurriculumController;
+use App\Http\Controllers\Api\V1\Admin\AdminNotificationController;
 use App\Http\Controllers\Api\V1\Admin\AdminRepublicLeagueController;
 use App\Http\Controllers\Api\V1\Admin\AdminSystemController;
 use App\Http\Controllers\Api\V1\Admin\AdminUserController;
@@ -445,6 +446,32 @@ Route::prefix('v1')->group(function () {
 
             // Platform Admin Portal (strictly isolated to active, verified platform administrators)
             Route::prefix('admin')->middleware('role:admin')->group(function () {
+                // Super Admin Real-Time Notifications & Continuous Subscription Alarm Center
+                Route::prefix('notifications')->group(function () {
+                    Route::get('/', [AdminNotificationController::class, 'index'])
+                        ->middleware('throttle:admin-read');
+                    Route::get('/unread-count', [AdminNotificationController::class, 'unreadCount'])
+                        ->middleware('throttle:admin-read');
+                    Route::get('/live', [AdminNotificationController::class, 'live'])
+                        ->middleware('throttle:notif-live');
+                    Route::post('/acknowledge-alarms', [AdminNotificationController::class, 'acknowledgeAlarms'])
+                        ->middleware('throttle:admin-write');
+                    Route::get('/preferences', [AdminNotificationController::class, 'preferences'])
+                        ->middleware('throttle:admin-read');
+                    Route::put('/preferences', [AdminNotificationController::class, 'updatePreferences'])
+                        ->middleware('throttle:admin-write');
+                    Route::post('/read-all', [AdminNotificationController::class, 'markAllRead'])
+                        ->middleware('throttle:admin-write');
+                    Route::delete('/clear-read', [AdminNotificationController::class, 'clearRead'])
+                        ->middleware('throttle:admin-write');
+                    Route::patch('/{uuid}/read', [AdminNotificationController::class, 'markRead'])
+                        ->whereUuid('uuid')
+                        ->middleware('throttle:admin-write');
+                    Route::delete('/{uuid}', [AdminNotificationController::class, 'destroy'])
+                        ->whereUuid('uuid')
+                        ->middleware('throttle:admin-write');
+                });
+
                 // Tab 1: Executive Dashboard, KPIs, Real-Time Traffic & AI Unit Economics
                 Route::get('/dashboard', [AdminDashboardController::class, 'index'])
                     ->middleware('throttle:admin-read');

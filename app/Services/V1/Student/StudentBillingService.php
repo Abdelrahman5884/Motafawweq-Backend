@@ -2,6 +2,7 @@
 
 namespace App\Services\V1\Student;
 
+use App\Enums\AdminNotificationType;
 use App\Enums\BillingPeriod;
 use App\Enums\CenterNotificationType;
 use App\Enums\CourseStatus;
@@ -20,6 +21,7 @@ use App\Models\StudyGroup;
 use App\Models\TeacherPayoutAccount;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\V1\Admin\AdminNotificationService;
 use App\Services\V1\Center\CenterNotificationService;
 use App\Services\V1\SubscriptionReceiptService;
 use App\Services\V1\Teacher\TeacherNotificationService;
@@ -652,7 +654,7 @@ class StudentBillingService extends BaseService
         $planNameAr = "{$displayTierAr} — {$periodLabelAr}";
         $planNameEn = "{$displayTierEn} ({$period->value})";
 
-        return $this->transaction(function () use (
+        $result = $this->transaction(function () use (
             $student,
             $tier,
             $period,
@@ -809,6 +811,21 @@ class StudentBillingService extends BaseService
                     : "تم تفعيل {$planNameAr} مجاناً بنجاح فوراً بدون انتظار!",
             ];
         });
+
+        // A1 (ALARM): Ring Super Admin continuous alarm whenever a paid subscription request awaits approval
+        if (! empty($result['requiresApproval']) && ! empty($result['pendingRequest']['id'])) {
+            app(AdminNotificationService::class)->notifySubscriptionRequest(
+                'student',
+                $student,
+                (string) $result['pendingRequest']['id'],
+                $planNameAr,
+                $planNameEn,
+                (float) ($result['invoice']['amountEgp'] ?? 0),
+                $paymentMethod->value,
+            );
+        }
+
+        return $result;
     }
 
     /**
@@ -816,7 +833,10 @@ class StudentBillingService extends BaseService
      */
     public function cancelSubscription(User $student): array
     {
-        return $this->transaction(function () use ($student): array {
+        $cancelledPendingUuid = null;
+        $cancelledPlanLabel = null;
+
+        $result = $this->transaction(function () use ($student, &$cancelledPendingUuid, &$cancelledPlanLabel): array {
             /** @var StudentSubscription|null $pending */
             $pending = StudentSubscription::forStudent($student->id)
                 ->where('status', 'pending_review')
@@ -824,6 +844,9 @@ class StudentBillingService extends BaseService
                 ->first();
 
             if ($pending) {
+                $cancelledPendingUuid = (string) $pending->uuid;
+                $cancelledPlanLabel = (string) ($pending->plan_name_ar ?: 'باقة الطالب');
+
                 $pending->update([
                     'status' => 'cancelled',
                     'cancelled_at' => Carbon::now(),
@@ -881,6 +904,23 @@ class StudentBillingService extends BaseService
                 'messageAr' => __('messages.billing.cancelled_successfully'),
             ];
         });
+
+        if ($cancelledPendingUuid !== null) {
+            $adminNotif = app(AdminNotificationService::class);
+            $adminNotif->resolveSubscriptionAlarm($cancelledPendingUuid);
+            $adminNotif->notifyAllAdmins(AdminNotificationType::SUBSCRIPTION_CANCELLED, [
+                'title_ar' => 'إلغاء طلب اشتراك طالب',
+                'title_en' => 'Student Subscription Request Cancelled',
+                'body_ar' => "قام الطالب «{$student->name}» بإلغاء طلب اشتراكه المعلّق ({$cancelledPlanLabel}).",
+                'body_en' => "Student \"{$student->name}\" cancelled their pending subscription request ({$cancelledPlanLabel}).",
+                'action_url' => '/admin/dashboard?tab=financials&sub=approvals',
+                'actor_name' => $student->name,
+                'metadata' => ['role' => 'student', 'subscriptionUuid' => $cancelledPendingUuid],
+                'dedupe_key' => "a2:sub-cancel:student:{$cancelledPendingUuid}",
+            ]);
+        }
+
+        return $result;
     }
 
     /**

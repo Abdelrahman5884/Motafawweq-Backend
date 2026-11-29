@@ -2,6 +2,7 @@
 
 namespace App\Services\V1\Teacher;
 
+use App\Enums\AdminNotificationType;
 use App\Enums\BillingPeriod;
 use App\Enums\EnrollmentStatus;
 use App\Enums\InvoiceStatus;
@@ -18,6 +19,7 @@ use App\Models\TeacherProfile;
 use App\Models\TeacherSubscription;
 use App\Models\User;
 use App\Repositories\Contracts\TeacherProfileRepositoryInterface;
+use App\Services\V1\Admin\AdminNotificationService;
 use App\Services\V1\SubscriptionReceiptService;
 use App\Traits\HasSecurityAudit;
 use Carbon\Carbon;
@@ -822,6 +824,19 @@ class TeacherBillingService
             $subscription
         );
 
+        // A1 (ALARM): Ring Super Admin continuous alarm whenever a paid teacher subscription request awaits approval
+        if ($requiresApproval) {
+            app(AdminNotificationService::class)->notifySubscriptionRequest(
+                'teacher',
+                $teacher,
+                (string) $subscription->uuid,
+                $planNameAr,
+                $planNameEn,
+                (float) $invoice->final_amount_egp,
+                $paymentMethod->value,
+            );
+        }
+
         return [
             'subscription' => $subscription,
             'invoice' => $invoice,
@@ -863,6 +878,20 @@ class TeacherBillingService
                 'teacher_id' => $teacher->id,
                 'subscription_uuid' => $pending->uuid,
             ], 'info', $pending);
+
+            $adminNotif = app(AdminNotificationService::class);
+            $adminNotif->resolveSubscriptionAlarm((string) $pending->uuid);
+            $planLabel = (string) ($pending->plan_name_ar ?: 'باقة المعلم');
+            $adminNotif->notifyAllAdmins(AdminNotificationType::SUBSCRIPTION_CANCELLED, [
+                'title_ar' => 'إلغاء طلب اشتراك معلم',
+                'title_en' => 'Teacher Subscription Request Cancelled',
+                'body_ar' => "قام المعلم «{$teacher->name}» بإلغاء طلب اشتراكه المعلّق ({$planLabel}).",
+                'body_en' => "Teacher \"{$teacher->name}\" cancelled their pending subscription request ({$planLabel}).",
+                'action_url' => '/admin/dashboard?tab=financials&sub=approvals',
+                'actor_name' => $teacher->name,
+                'metadata' => ['role' => 'teacher', 'subscriptionUuid' => $pending->uuid],
+                'dedupe_key' => "a2:sub-cancel:teacher:{$pending->uuid}",
+            ]);
 
             return [
                 'activeSub' => $this->getActiveSubscription($teacher),

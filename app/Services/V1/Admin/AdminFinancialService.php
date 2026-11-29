@@ -1224,6 +1224,7 @@ class AdminFinancialService extends BaseService
         });
 
         $this->settingsService->bumpCacheEpoch();
+        app(AdminNotificationService::class)->resolveSubscriptionAlarm((string) $result['id']);
 
         if ($role === 'student' && $studentTargetId) {
             $planNameAr = (string) ($result['planNameAr'] ?? 'باقتك الجديدة');
@@ -1368,6 +1369,7 @@ class AdminFinancialService extends BaseService
         });
 
         $this->settingsService->bumpCacheEpoch();
+        app(AdminNotificationService::class)->resolveSubscriptionAlarm((string) $result['id']);
 
         if ($role === 'student' && $studentTargetId) {
             app(StudentNotificationService::class)->notify($studentTargetId, StudentNotificationType::SUBSCRIPTION_STATUS, [
