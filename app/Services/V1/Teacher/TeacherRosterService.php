@@ -264,7 +264,7 @@ class TeacherRosterService extends BaseService
         app(StudentNotificationService::class)->notify((int) $studentUser->id, StudentNotificationType::GROUP_INVITE, [
             'title_ar' => 'دعوة للانضمام إلى مجموعة دراسية',
             'title_en' => 'Study Group Invitation',
-            'body_ar' => "دعاك أ/ {$teacher->name} للانضمام إلى مجموعة «{$group->name_ar}» — يمكنك قبول الدعوة أو رفضها من صفحة المجموعات.",
+            'body_ar' => "دعاك أ/ {$teacher->name} للانضمام إلى مجموعة {$group->name_ar}. يمكنك الرد على الدعوة من صفحة مجموعاتي.",
             'body_en' => "{$teacher->name} invited you to join \"{$group->name_ar}\". Review and accept from your groups page.",
             'action_url' => '/student/groups',
             'actor_name' => $teacher->name,

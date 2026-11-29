@@ -3,6 +3,7 @@
 namespace App\Http\Resources\V1\Student;
 
 use App\Enums\StudentNotificationType;
+use App\Services\V1\Student\StudentNotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -23,10 +24,10 @@ class StudentNotificationResource extends JsonResource
             'type' => $typeValue,
             'category' => (string) $this->category,
             'priority' => (string) ($this->priority ?? 'normal'),
-            'titleAr' => (string) $this->title_ar,
-            'titleEn' => (string) $this->title_en,
-            'bodyAr' => (string) $this->body_ar,
-            'bodyEn' => (string) $this->body_en,
+            'titleAr' => StudentNotificationService::sanitizeCopy((string) $this->title_ar),
+            'titleEn' => StudentNotificationService::sanitizeCopy((string) $this->title_en),
+            'bodyAr' => StudentNotificationService::sanitizeCopy((string) $this->body_ar),
+            'bodyEn' => StudentNotificationService::sanitizeCopy((string) $this->body_en),
             'actionUrl' => $this->action_url,
             'actorName' => $this->actor_name,
             'metadata' => is_array($this->metadata) ? $this->metadata : (object) [],

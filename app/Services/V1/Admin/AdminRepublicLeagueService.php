@@ -343,12 +343,12 @@ class AdminRepublicLeagueService extends BaseService
 
         if (! empty($topScoredIds)) {
             app(StudentNotificationService::class)->notifyMany($topScoredIds, StudentNotificationType::LEAGUE_XP_AWARDED, [
-                'title_ar' => "تم إعلان النتائج النهائية — {$league->title_ar}",
-                'title_en' => "Republic League Results Announced — {$league->title_ar}",
-                'body_ar' => "انتهت جولة «{$league->title_ar}» وتم تثبيت الترتيب النهائي للأوائل. تحقق من مركزك وشهادتك الآن!",
-                'body_en' => "\"{$league->title_ar}\" has concluded with final standings locked. Check your rank and certificate!",
+                'title_ar' => "النتائج النهائية لدوري {$league->title_ar}",
+                'title_en' => "Final Results: {$league->title_ar}",
+                'body_ar' => "انتهت جولة {$league->title_ar} وتم اعتماد الترتيب النهائي للأوائل. يمكنك مراجعة مركزك وشهادتك الآن.",
+                'body_en' => "\"{$league->title_ar}\" has concluded with final standings locked. Review your rank and certificate.",
                 'action_url' => '/student/league',
-                'actor_name' => 'إدارة منصة متفوّق',
+                'actor_name' => 'إدارة منصة متفوق',
                 'priority' => 'high',
                 'metadata' => ['republicLeagueUuid' => $league->uuid],
                 'dedupe_key' => "n17:rep-end:{$league->id}",

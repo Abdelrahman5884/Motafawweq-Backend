@@ -719,9 +719,9 @@ class TeacherStudyGroupService extends BaseService
 
         $excerpt = mb_strlen($message) > 220 ? mb_substr($message, 0, 217).'...' : $message;
         app(StudentNotificationService::class)->notifyGroupStudents($group->id, StudentNotificationType::GROUP_ANNOUNCEMENT, [
-            'title_ar' => "تنبيه من أ/ {$teacher->name} — {$group->name_ar}",
-            'title_en' => "Group Notice from {$teacher->name} — {$group->name_ar}",
-            'body_ar' => $excerpt !== '' ? $excerpt : "أرسل المعلم إعلاناً جديداً لمجموعة «{$group->name_ar}».",
+            'title_ar' => "إعلان جديد من أ/ {$teacher->name} في {$group->name_ar}",
+            'title_en' => "New Notice from {$teacher->name} in {$group->name_ar}",
+            'body_ar' => $excerpt !== '' ? $excerpt : "نشر أ/ {$teacher->name} إعلاناً جديداً في مجموعة {$group->name_ar}.",
             'body_en' => $excerpt !== '' ? $excerpt : "Your teacher posted a new announcement in \"{$group->name_ar}\".",
             'action_url' => '/student/groups',
             'actor_name' => $teacher->name,

@@ -204,12 +204,12 @@ class AdminChampionService extends BaseService
         if ($champion->student_id) {
             $badgeLabel = $champion->badge_ar ?: 'لوحة شرف أبطال متفوّق';
             app(StudentNotificationService::class)->notify((int) $champion->student_id, StudentNotificationType::CHAMPION_HONORED, [
-                'title_ar' => 'مبروك! تم تكريمك في لوحة شرف أبطال متفوّق 🏆',
-                'title_en' => 'Congratulations! You Are Featured on the Honor Roll 🏆',
-                'body_ar' => "تم اعتمادك رسمياً ضمن أبطال منصة متفوّق ({$badgeLabel}) تقديراً لتفوقك الأكاديمي المميز!",
-                'body_en' => "You have been officially honored on the Motafawweq Hall of Fame ({$champion->badge_en})!",
+                'title_ar' => 'تم تكريمك في لوحة شرف متفوق',
+                'title_en' => 'Featured on the Motafawweq Honor Roll',
+                'body_ar' => "تم إدراج اسمك ضمن أبطال المنصة ({$badgeLabel}) تقديراً لتفوقك الدراسي.",
+                'body_en' => "Your name has been added to the Motafawweq Honor Roll ({$champion->badge_en}).",
                 'action_url' => '/student/league',
-                'actor_name' => 'إدارة منصة متفوّق',
+                'actor_name' => 'إدارة منصة متفوق',
                 'metadata' => ['championUuid' => $champion->uuid],
                 'dedupe_key' => "n20:champ:{$champion->id}",
             ]);
@@ -313,12 +313,12 @@ class AdminChampionService extends BaseService
 
         $badgeLabel = $champion->badge_ar ?: 'أوائل الجمهورية';
         app(StudentNotificationService::class)->notify($studentId, StudentNotificationType::CHAMPION_HONORED, [
-            'title_ar' => 'مبروك! تم اعتمادك ضمن أوائل الجمهورية في لوحة الشرف 🏆',
-            'title_en' => 'Honored Among Top Republic Champions 🏆',
-            'body_ar' => "اعتمدت إدارة منصة متفوّق تكريمك رسمياً في لوحة الشرف ({$badgeLabel}) — فخورون بتفوقك!",
-            'body_en' => "Motafawweq officially approved your spot on the Champions Honor Roll ({$champion->badge_en})!",
+            'title_ar' => 'اعتمادك ضمن أوائل الجمهورية',
+            'title_en' => 'Honored Among Top Republic Champions',
+            'body_ar' => "اعتمدت إدارة منصة متفوق تكريمك رسمياً في لوحة الشرف ({$badgeLabel}).",
+            'body_en' => "Motafawweq officially approved your placement on the Champions Honor Roll ({$champion->badge_en}).",
             'action_url' => '/student/league',
-            'actor_name' => 'إدارة منصة متفوّق',
+            'actor_name' => 'إدارة منصة متفوق',
             'metadata' => ['championUuid' => $champion->uuid, 'republicLeagueId' => $leagueId],
             'dedupe_key' => "n20:champ:{$champion->id}",
         ]);

@@ -631,9 +631,9 @@ class TeacherLeagueService extends BaseService
         });
 
         app(StudentNotificationService::class)->notify((int) $student->id, StudentNotificationType::LEAGUE_XP_AWARDED, [
-            'title_ar' => "حصلت على +{$xpToAdd} نقطة بونص في الدوري!",
-            'title_en' => "You Earned +{$xpToAdd} Bonus League XP!",
-            'body_ar' => "منحك أ/ {$teacher->name} مكافأة +{$xpToAdd} XP في «{$league->title_ar}» ({$reasonAr}).",
+            'title_ar' => "حصلت على +{$xpToAdd} نقطة إضافية في الدوري",
+            'title_en' => "You Earned +{$xpToAdd} Bonus League XP",
+            'body_ar' => "أضاف لك أ/ {$teacher->name} مكافأة +{$xpToAdd} نقطة في {$league->title_ar} ({$reasonAr}).",
             'body_en' => "{$teacher->name} awarded you +{$xpToAdd} bonus XP in \"{$league->title_ar}\".",
             'action_url' => '/student/league',
             'actor_name' => $teacher->name,
@@ -728,20 +728,20 @@ class TeacherLeagueService extends BaseService
             $rank = (int) $participant->rank;
             if ($rank >= 1 && $rank <= 3) {
                 $medalAr = match ($rank) {
-                    1 => 'المركز الأول 🥇',
-                    2 => 'المركز الثاني 🥈',
-                    default => 'المركز الثالث 🥉',
+                    1 => 'المركز الأول',
+                    2 => 'المركز الثاني',
+                    default => 'المركز الثالث',
                 };
                 $medalEn = match ($rank) {
-                    1 => '1st Place 🥇',
-                    2 => '2nd Place 🥈',
-                    default => '3rd Place 🥉',
+                    1 => '1st Place',
+                    2 => '2nd Place',
+                    default => '3rd Place',
                 };
                 $notifService->notify($sid, StudentNotificationType::LEAGUE_XP_AWARDED, [
-                    'title_ar' => "مبروك التتويج: {$medalAr} في الدوري!",
-                    'title_en' => "League Crowned: {$medalEn}!",
-                    'body_ar' => "أعلن أ/ {$teacher->name} تتويج «{$crowned->title_ar}» وحققت {$medalAr} برصيد {$participant->xp_points} نقطة — شهادتك متاحة الآن!",
-                    'body_en' => "{$teacher->name} crowned \"{$crowned->title_ar}\". You finished {$medalEn} with {$participant->xp_points} XP!",
+                    'title_ar' => "تتويجك بـ {$medalAr} في الدوري",
+                    'title_en' => "League Crowned: {$medalEn}",
+                    'body_ar' => "أعلن أ/ {$teacher->name} نتائج {$crowned->title_ar} وحققت {$medalAr} برصيد {$participant->xp_points} نقطة. يمكنك استلام شهادتك الآن.",
+                    'body_en' => "{$teacher->name} crowned \"{$crowned->title_ar}\". You finished {$medalEn} with {$participant->xp_points} XP.",
                     'action_url' => '/student/league',
                     'actor_name' => $teacher->name,
                     'priority' => 'high',
@@ -755,9 +755,9 @@ class TeacherLeagueService extends BaseService
 
         if (! empty($otherStudentIds)) {
             $notifService->notifyMany($otherStudentIds, StudentNotificationType::LEAGUE_XP_AWARDED, [
-                'title_ar' => 'تم إعلان النتائج النهائية للدوري',
+                'title_ar' => 'إعلان النتائج النهائية للدوري',
                 'title_en' => 'League Final Results Announced',
-                'body_ar' => "أعلن أ/ {$teacher->name} ختام وتتويج «{$crowned->title_ar}» — اطلع على ترتيبك النهائي الآن.",
+                'body_ar' => "أعلن أ/ {$teacher->name} ختام {$crowned->title_ar}. يمكنك الاطلاع على ترتيبك النهائي الآن.",
                 'body_en' => "{$teacher->name} concluded \"{$crowned->title_ar}\". Check your final leaderboard rank.",
                 'action_url' => '/student/league',
                 'actor_name' => $teacher->name,

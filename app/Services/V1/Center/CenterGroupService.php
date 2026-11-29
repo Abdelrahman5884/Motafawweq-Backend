@@ -821,9 +821,9 @@ class CenterGroupService extends BaseService
 
         if ($isPlatformInvite && $enrollment->student_id) {
             app(StudentNotificationService::class)->notify((int) $enrollment->student_id, StudentNotificationType::GROUP_INVITE, [
-                'title_ar' => 'دعوة للانضمام إلى مجموعة سنتر',
+                'title_ar' => 'دعوة للانضمام إلى مجموعة في السنتر',
                 'title_en' => 'Center Study Group Invitation',
-                'body_ar' => "دعاك «{$center->name}» للانضمام إلى مجموعة «{$group->name_ar}» — يمكنك قبول الدعوة من صفحة مجموعاتي.",
+                'body_ar' => "دعاك {$center->name} للانضمام إلى مجموعة {$group->name_ar}. يمكنك الرد على الدعوة من صفحة مجموعاتي.",
                 'body_en' => "{$center->name} invited you to join \"{$group->name_ar}\". Review and accept from your groups page.",
                 'action_url' => '/student/groups',
                 'actor_name' => $center->name,

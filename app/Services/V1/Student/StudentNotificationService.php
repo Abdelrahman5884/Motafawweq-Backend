@@ -128,10 +128,10 @@ class StudentNotificationService extends BaseService
             }
 
             $priority = $this->sanitizePriority($payload['priority'] ?? null, $type->defaultPriority());
-            $titleAr = mb_substr(trim((string) ($payload['title_ar'] ?? '')), 0, 220);
-            $titleEn = mb_substr(trim((string) ($payload['title_en'] ?? $titleAr)), 0, 220);
-            $bodyAr = trim((string) ($payload['body_ar'] ?? ''));
-            $bodyEn = trim((string) ($payload['body_en'] ?? $bodyAr));
+            $titleAr = mb_substr(self::sanitizeCopy((string) ($payload['title_ar'] ?? '')), 0, 220);
+            $titleEn = mb_substr(self::sanitizeCopy((string) ($payload['title_en'] ?? $titleAr)), 0, 220);
+            $bodyAr = self::sanitizeCopy((string) ($payload['body_ar'] ?? ''));
+            $bodyEn = self::sanitizeCopy((string) ($payload['body_en'] ?? $bodyAr));
             $actionUrl = isset($payload['action_url']) && trim((string) $payload['action_url']) !== ''
                 ? mb_substr(trim((string) $payload['action_url']), 0, 320)
                 : null;
@@ -651,10 +651,10 @@ class StudentNotificationService extends BaseService
                     $dueStr = $exam->due_date?->format('Y-m-d') ?? $tomorrow;
                     $isToday = $dueStr === $today;
                     $this->notify($student->id, StudentNotificationType::EXAM_DEADLINE_REMINDER, [
-                        'title_ar' => $isToday ? 'تذكير عاجل: امتحان يُغلق اليوم' : 'تذكير: امتحان يُغلق غداً',
-                        'title_en' => $isToday ? 'Urgent: Exam Closes Today' : 'Reminder: Exam Closes Tomorrow',
-                        'body_ar' => "لم تكمل امتحان «{$exam->title_ar}» بعد — آخر موعد للتسليم {$dueStr}.",
-                        'body_en' => "You haven't completed \"{$exam->title_en}\" yet — deadline is {$dueStr}.",
+                        'title_ar' => $isToday ? 'آخر موعد للامتحان اليوم' : 'موعد تسليم الامتحان غداً',
+                        'title_en' => $isToday ? 'Exam Closes Today' : 'Exam Closes Tomorrow',
+                        'body_ar' => "امتحان {$exam->title_ar} ما زال مفتوحاً للتسليم حتى {$dueStr}.",
+                        'body_en' => "Your exam \"{$exam->title_en}\" remains open until {$dueStr}.",
                         'action_url' => '/student/exam',
                         'metadata' => ['examUuid' => $exam->uuid, 'dueDate' => $dueStr],
                         'dedupe_key' => "n10:exam:{$exam->id}:{$dueStr}",
@@ -688,10 +688,10 @@ class StudentNotificationService extends BaseService
                     $isToday = $dueStr === $today;
                     $timePart = $hw->due_time ? " ({$hw->due_time})" : '';
                     $this->notify($student->id, StudentNotificationType::HOMEWORK_DEADLINE_REMINDER, [
-                        'title_ar' => $isToday ? 'تذكير عاجل: واجب يُسلَّم اليوم' : 'تذكير: موعد تسليم واجب غداً',
-                        'title_en' => $isToday ? 'Urgent: Homework Due Today' : 'Reminder: Homework Due Tomorrow',
-                        'body_ar' => "لا تنسَ تسليم واجب «{$hw->title_ar}» قبل {$dueStr}{$timePart}.",
-                        'body_en' => "Don't forget to submit \"{$hw->title_ar}\" before {$dueStr}{$timePart}.",
+                        'title_ar' => $isToday ? 'موعد تسليم الواجب اليوم' : 'موعد تسليم الواجب غداً',
+                        'title_en' => $isToday ? 'Homework Due Today' : 'Homework Due Tomorrow',
+                        'body_ar' => "تذكير بتسليم واجب {$hw->title_ar} قبل {$dueStr}{$timePart}.",
+                        'body_en' => "Reminder to submit \"{$hw->title_ar}\" before {$dueStr}{$timePart}.",
                         'action_url' => '/student/homework',
                         'metadata' => ['homeworkUuid' => $hw->uuid, 'dueDate' => $dueStr],
                         'dedupe_key' => "n13:hw:{$hw->id}:{$dueStr}",
@@ -707,10 +707,10 @@ class StudentNotificationService extends BaseService
                 if ($lastDate === $yesterday && (now()->hour >= 16 || $force)) {
                     $days = (int) $profile->current_streak_days;
                     $this->notify($student->id, StudentNotificationType::STREAK_AT_RISK, [
-                        'title_ar' => "حافظ على سلسلتك ({$days} أيام متتالية)!",
-                        'title_en' => "Protect Your {$days}-Day Study Streak!",
-                        'body_ar' => 'لم تسجل نشاط مذاكرة اليوم بعد — أكمل درساً أو اختباراً قصيراً الآن حتى لا تنقطع سلسلتك.',
-                        'body_en' => "You haven't studied today yet — complete a quick lesson or quiz now to keep your streak alive.",
+                        'title_ar' => "حافظ على استمرارية مذاكرتك ({$days} أيام)",
+                        'title_en' => "Keep Your {$days}-Day Study Streak Going",
+                        'body_ar' => 'لم تسجل نشاط مذاكرة اليوم بعد. أكمل درساً أو تدريباً سريعاً لاستمرار سلسلتك.',
+                        'body_en' => 'No study activity logged today yet. Finish a quick lesson or practice set to keep your streak.',
                         'action_url' => '/student/gamification',
                         'metadata' => ['streakDays' => $days],
                         'dedupe_key' => "n19:streak:{$today}",
@@ -732,8 +732,8 @@ class StudentNotificationService extends BaseService
             if ($expiringSub && $expiringSub->renews_at !== null) {
                 $daysLeft = max(1, (int) ceil(now()->floatDiffInDays($expiringSub->renews_at, false)));
                 $endDate = $expiringSub->renews_at->format('Y-m-d');
-                $planAr = $expiringSub->plan_name_ar ?: 'باقتك المميزة';
-                $planEn = $expiringSub->plan_name_en ?: 'your subscription';
+                $planAr = $expiringSub->plan_name_ar ?: 'باقتك الحالية';
+                $planEn = $expiringSub->plan_name_en ?: 'your current plan';
                 $daysLabelAr = match ($daysLeft) {
                     1 => 'يوم واحد',
                     2 => 'يومين',
@@ -741,10 +741,10 @@ class StudentNotificationService extends BaseService
                 };
 
                 $this->notify($student->id, StudentNotificationType::SUBSCRIPTION_EXPIRING, [
-                    'title_ar' => 'تنبيه: اشتراك باقتك يقترب من الانتهاء',
+                    'title_ar' => 'اشتراك باقتك يقترب من الانتهاء',
                     'title_en' => 'Subscription Expiring Soon',
-                    'body_ar' => "ينتهي اشتراكك في {$planAr} خلال {$daysLabelAr} (بتاريخ {$endDate}). جدد باقتك لضمان استمرار المزايا.",
-                    'body_en' => "Your {$planEn} expires in {$daysLeft} day(s) on {$endDate}. Renew to keep uninterrupted access.",
+                    'body_ar' => "ينتهي اشتراكك في {$planAr} خلال {$daysLabelAr} بتاريخ {$endDate}. يمكنك التجديد في أي وقت.",
+                    'body_en' => "Your {$planEn} expires in {$daysLeft} day(s) on {$endDate}. Renew anytime to keep access.",
                     'action_url' => '/student/billing',
                     'metadata' => ['subscriptionUuid' => $expiringSub->uuid, 'renewsAt' => $endDate],
                     'dedupe_key' => "n24:sub:{$expiringSub->id}:{$endDate}",
@@ -794,6 +794,17 @@ class StudentNotificationService extends BaseService
         }
 
         return $muted;
+    }
+
+    /**
+     * Strip emojis, pictographs, and variation selectors so student notifications remain clean and refined.
+     */
+    public static function sanitizeCopy(string $text): string
+    {
+        $clean = preg_replace('/[\p{Extended_Pictographic}\x{FE0E}\x{FE0F}\x{200D}\x{20E3}]/u', '', $text);
+        $clean = preg_replace('/\s{2,}/u', ' ', (string) ($clean ?? $text));
+
+        return trim((string) ($clean ?? $text));
     }
 
     protected function sanitizePriority(?string $priority, string $fallback): string

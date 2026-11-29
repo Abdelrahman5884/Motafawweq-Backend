@@ -772,9 +772,9 @@ class CenterAttendanceService extends BaseService
 
             if ($recordedStatus === AttendanceStatus::LATE->value) {
                 app(StudentNotificationService::class)->notify((int) $enrollment->student_id, StudentNotificationType::ATTENDANCE_ALERT, [
-                    'title_ar' => 'تنبيه: تسجيل دخول متأخر عبر البوابة الذكية',
-                    'title_en' => 'Late Gate Check-In Recorded',
-                    'body_ar' => "تم تسجيل دخولك متأخراً في مجموعة «{$group->name_ar}» بسنتر «{$center->name}» بتاريخ {$targetDate}.",
+                    'title_ar' => 'تسجيل حضور متأخر في السنتر',
+                    'title_en' => 'Late Center Check-In Recorded',
+                    'body_ar' => "تم تسجيل دخولك متأخراً في مجموعة {$group->name_ar} بسنتر {$center->name} بتاريخ {$targetDate}.",
                     'body_en' => "You checked in late for \"{$group->name_ar}\" at {$center->name} on {$targetDate}.",
                     'action_url' => '/student/schedule',
                     'actor_name' => $center->name,

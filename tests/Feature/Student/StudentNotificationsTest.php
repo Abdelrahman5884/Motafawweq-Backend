@@ -527,4 +527,47 @@ class StudentNotificationsTest extends TestCase
             'type' => StudentNotificationType::SUBSCRIPTION_STATUS->value,
         ]);
     }
+
+    public function test_student_notifications_strip_emojis_and_support_numbered_pagination(): void
+    {
+        $student = $this->createStudent('paged.notif@motafawweq.me', 'طالب الترقيم');
+        $service = app(StudentNotificationService::class);
+
+        for ($i = 1; $i <= 14; $i++) {
+            $service->notify($student->id, StudentNotificationType::NEW_LESSON, [
+                'title_ar' => "حصة رقم {$i} 🏆🔥✨",
+                'title_en' => "Lesson #{$i} 🏆🔥✨",
+                'body_ar' => "شرح الدرس رقم {$i} جاهز الآن 🎓",
+                'body_en' => "Lesson #{$i} is ready now 🎓",
+                'action_url' => '/student/lesson',
+            ]);
+        }
+
+        Sanctum::actingAs($student, [TokenType::ACCESS->value]);
+
+        $page1 = $this->getJson('/api/v1/student/notifications?per_page=10&page=1')
+            ->assertOk()
+            ->assertJsonCount(10, 'data.items')
+            ->assertJsonPath('data.pagination.currentPage', 1)
+            ->assertJsonPath('data.pagination.lastPage', 2)
+            ->assertJsonPath('data.pagination.perPage', 10)
+            ->assertJsonPath('data.pagination.total', 14)
+            ->assertJsonPath('data.pagination.hasMore', true);
+
+        $firstTitle = (string) $page1->json('data.items.0.titleAr');
+        $firstBody = (string) $page1->json('data.items.0.bodyAr');
+        $this->assertDoesNotMatchRegularExpression('/[\p{Extended_Pictographic}]/u', $firstTitle);
+        $this->assertDoesNotMatchRegularExpression('/[\p{Extended_Pictographic}]/u', $firstBody);
+
+        $page2 = $this->getJson('/api/v1/student/notifications?per_page=10&page=2')
+            ->assertOk()
+            ->assertJsonCount(4, 'data.items')
+            ->assertJsonPath('data.pagination.currentPage', 2)
+            ->assertJsonPath('data.pagination.lastPage', 2)
+            ->assertJsonPath('data.pagination.hasMore', false);
+
+        $page1Ids = collect($page1->json('data.items'))->pluck('id')->all();
+        $page2Ids = collect($page2->json('data.items'))->pluck('id')->all();
+        $this->assertEmpty(array_intersect($page1Ids, $page2Ids));
+    }
 }

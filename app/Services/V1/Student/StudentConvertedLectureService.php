@@ -1343,10 +1343,10 @@ class StudentConvertedLectureService extends BaseService
 
             if ($newlyCompleted && ! $hasPendingAnalysis) {
                 app(StudentNotificationService::class)->notify((int) $lecture->student_id, StudentNotificationType::SMART_LECTURE_READY, [
-                    'title_ar' => 'محاضرتك الذكية جاهزة الآن',
-                    'title_en' => 'Your Smart Lecture Is Ready',
-                    'body_ar' => "اكتملت معالجة محاضرة «{$lecture->title_ar}» بنجاح — يمكنك استعراض الشرح والملخص الآن.",
-                    'body_en' => "Processing finished for \"{$lecture->title_ar}\". Open your Smart Lecture now.",
+                    'title_ar' => 'محاضرتك جاهزة للمراجعة',
+                    'title_en' => 'Your Lecture Notes Are Ready',
+                    'body_ar' => "أصبحت محاضرة {$lecture->title_ar} جاهزة الآن بالشرح والملخص.",
+                    'body_en' => "Your notes and summary for \"{$lecture->title_ar}\" are ready to review.",
                     'action_url' => "/student/smart-lecture?lecture={$lecture->uuid}",
                     'metadata' => ['lectureUuid' => $lecture->uuid, 'status' => 'completed'],
                     'dedupe_key' => "n7:conv:{$lecture->id}:stt:{$persisted->id}:done",
@@ -1371,10 +1371,10 @@ class StudentConvertedLectureService extends BaseService
             $this->aiClient->deleteTranscriptionJob($job->remote_job_id);
 
             app(StudentNotificationService::class)->notify((int) $lecture->student_id, StudentNotificationType::SMART_LECTURE_READY, [
-                'title_ar' => 'تعذّرت معالجة محاضرتك الذكية',
-                'title_en' => 'Smart Lecture Processing Failed',
-                'body_ar' => "حدث خطأ أثناء تحويل محاضرة «{$lecture->title_ar}». يمكنك الضغط لإعادة المحاولة بسهولة.",
-                'body_en' => "An error occurred while processing \"{$lecture->title_ar}\". Tap to retry.",
+                'title_ar' => 'تعذر تجهيز المحاضرة',
+                'title_en' => 'Lecture Preparation Could Not Finish',
+                'body_ar' => "حدثت مشكلة أثناء تجهيز محاضرة {$lecture->title_ar}. يمكنك إعادة المحاولة من هنا.",
+                'body_en' => "Something went wrong while preparing \"{$lecture->title_ar}\". Open to try again.",
                 'action_url' => "/student/smart-lecture?lecture={$lecture->uuid}",
                 'priority' => 'high',
                 'metadata' => ['lectureUuid' => $lecture->uuid, 'status' => 'failed'],
@@ -1585,10 +1585,10 @@ class StudentConvertedLectureService extends BaseService
 
             if ($newlyCompleted) {
                 app(StudentNotificationService::class)->notify((int) $lecture->student_id, StudentNotificationType::SMART_LECTURE_READY, [
-                    'title_ar' => 'محاضرتك الذكية جاهزة للمذاكرة!',
-                    'title_en' => 'Your Smart Lecture Is Ready!',
-                    'body_ar' => "اكتمل الشرح الذكي وخريطة المفاهيم لمحاضرة «{$lecture->title_ar}» — ابدأ المذاكرة الآن.",
-                    'body_en' => "AI tutor explanation & concept map are ready for \"{$lecture->title_ar}\". Start studying now.",
+                    'title_ar' => 'شرح محاضرتك جاهز للمذاكرة',
+                    'title_en' => 'Your Lecture Explanation Is Ready',
+                    'body_ar' => "اكتمل تجهيز الشرح وخريطة المفاهيم لمحاضرة {$lecture->title_ar}. يمكنك البدء في المذاكرة الآن.",
+                    'body_en' => "Your detailed explanation and concept map for \"{$lecture->title_ar}\" are ready.",
                     'action_url' => "/student/smart-lecture?lecture={$lecture->uuid}",
                     'metadata' => ['lectureUuid' => $lecture->uuid, 'status' => 'completed'],
                     'dedupe_key' => "n7:conv:{$lecture->id}:job:{$persisted->id}:done",
@@ -1613,10 +1613,10 @@ class StudentConvertedLectureService extends BaseService
             $this->aiClient->deleteAnalysisJob($job->remote_job_id);
 
             app(StudentNotificationService::class)->notify((int) $lecture->student_id, StudentNotificationType::SMART_LECTURE_READY, [
-                'title_ar' => 'فشل تحليل محاضرتك الذكية',
-                'title_en' => 'Smart Lecture Analysis Failed',
-                'body_ar' => "تعذّر إكمال التحليل الذكي لمحاضرة «{$lecture->title_ar}». اضغط لإعادة المحاولة.",
-                'body_en' => "Could not finish AI analysis for \"{$lecture->title_ar}\". Click to retry.",
+                'title_ar' => 'تعذر إكمال تجهيز المحاضرة',
+                'title_en' => 'Lecture Preparation Failed',
+                'body_ar' => "لم نتمكن من إكمال تجهيز محاضرة {$lecture->title_ar}. يمكنك إعادة المحاولة من هنا.",
+                'body_en' => "Could not finish preparing \"{$lecture->title_ar}\". Open to try again.",
                 'action_url' => "/student/smart-lecture?lecture={$lecture->uuid}",
                 'priority' => 'high',
                 'metadata' => ['lectureUuid' => $lecture->uuid, 'status' => 'failed'],

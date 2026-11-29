@@ -523,10 +523,10 @@ class TeacherExamService extends BaseService
         }
 
         app(StudentNotificationService::class)->notifyMany($studentIds, StudentNotificationType::EXAM_RESULT_READY, [
-            'title_ar' => 'تم إعلان نتائج الامتحان ونموذج الإجابة',
+            'title_ar' => 'ظهرت نتائج الامتحان ونموذج الإجابة',
             'title_en' => 'Exam Results & Model Answers Released',
-            'body_ar' => "أتاح أ/ {$teacher->name} نتائج ونموذج إجابة امتحان «{$exam->title_ar}» — راجع درجتك الآن.",
-            'body_en' => "{$teacher->name} released results and model answers for \"{$exam->title_en}\". Check your score now.",
+            'body_ar' => "أتاح أ/ {$teacher->name} نتائج ونموذج إجابة امتحان {$exam->title_ar}. يمكنك مراجعة درجتك الآن.",
+            'body_en' => "{$teacher->name} released results and model answers for \"{$exam->title_en}\".",
             'action_url' => '/student/exam',
             'actor_name' => $teacher->name,
             'metadata' => ['examUuid' => $exam->uuid],

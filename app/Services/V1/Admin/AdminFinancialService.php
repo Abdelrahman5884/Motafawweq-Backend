@@ -1231,12 +1231,12 @@ class AdminFinancialService extends BaseService
         if ($role === 'student' && $studentTargetId) {
             $planNameAr = (string) ($result['planNameAr'] ?? 'باقتك الجديدة');
             app(StudentNotificationService::class)->notify($studentTargetId, StudentNotificationType::SUBSCRIPTION_STATUS, [
-                'title_ar' => 'تم تفعيل اشتراك باقتك بنجاح!',
-                'title_en' => 'Your Subscription Is Now Active!',
-                'body_ar' => "تمت الموافقة على طلب اشتراكك وتفعيل «{$planNameAr}» — يمكنك الآن الاستمتاع بجميع المزايا.",
-                'body_en' => "Your subscription upgrade ({$planNameAr}) has been approved and activated!",
+                'title_ar' => 'تم تفعيل اشتراكك',
+                'title_en' => 'Your Subscription Is Now Active',
+                'body_ar' => "تمت الموافقة على طلب الاشتراك وتفعيل {$planNameAr}. يمكنك استخدام جميع المزايا الآن.",
+                'body_en' => "Your subscription upgrade ({$planNameAr}) has been approved and activated.",
                 'action_url' => '/student/billing',
-                'actor_name' => 'إدارة منصة متفوّق',
+                'actor_name' => 'إدارة منصة متفوق',
                 'metadata' => ['subscriptionUuid' => $result['id'], 'status' => 'active', 'planTier' => $result['planTier']],
                 'dedupe_key' => "n22:sub-app:{$result['id']}",
             ]);

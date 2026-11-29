@@ -199,10 +199,10 @@ class TeacherExamGradingService extends BaseService
             $pct = round((float) $graded->percentage, 1);
             $scoreText = "{$graded->score}/{$graded->full_mark} ({$pct}%)";
             app(StudentNotificationService::class)->notify((int) $graded->student_id, StudentNotificationType::EXAM_RESULT_READY, [
-                'title_ar' => 'تم تصحيح امتحانك وإعلان النتيجة',
+                'title_ar' => 'تم تصحيح امتحانك وظهرت النتيجة',
                 'title_en' => 'Your Exam Has Been Graded',
-                'body_ar' => "أنهى أ/ {$teacher->name} تصحيح امتحان «{$exam->title_ar}» — درجتك النهائية: {$scoreText}.",
-                'body_en' => "{$teacher->name} graded \"{$exam->title_en}\" — Final score: {$scoreText}.",
+                'body_ar' => "أنهى أ/ {$teacher->name} تصحيح امتحان {$exam->title_ar}. درجتك النهائية: {$scoreText}.",
+                'body_en' => "{$teacher->name} graded \"{$exam->title_en}\". Final score: {$scoreText}.",
                 'action_url' => '/student/exam',
                 'actor_name' => $teacher->name,
                 'metadata' => [

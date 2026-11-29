@@ -402,9 +402,9 @@ class TeacherCertificateService
         if ($certificate->student_id) {
             DB::afterCommit(static function () use ($certificate, $teacher): void {
                 app(StudentNotificationService::class)->notify((int) $certificate->student_id, StudentNotificationType::CERTIFICATE_ISSUED, [
-                    'title_ar' => 'مبروك! تم إصدار شهادة معتمدة لك',
-                    'title_en' => 'Congratulations! New Verified Certificate Issued',
-                    'body_ar' => "أصدر أ/ {$teacher->name} لك «{$certificate->honors_title_ar}» في {$certificate->course_name_ar} برقم تسلسلي {$certificate->certificate_number}.",
+                    'title_ar' => 'صدرت شهادة معتمدة لك',
+                    'title_en' => 'New Verified Certificate Issued',
+                    'body_ar' => "أصدر أ/ {$teacher->name} لك {$certificate->honors_title_ar} في {$certificate->course_name_ar} برقم {$certificate->certificate_number}.",
                     'body_en' => "{$teacher->name} issued \"{$certificate->honors_title_en}\" for {$certificate->course_name_ar} (#{$certificate->certificate_number}).",
                     'action_url' => '/student/certificates',
                     'actor_name' => $teacher->name,
