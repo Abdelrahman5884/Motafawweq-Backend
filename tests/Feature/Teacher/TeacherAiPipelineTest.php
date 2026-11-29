@@ -12,11 +12,13 @@ use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Models\Lesson;
 use App\Models\LessonTranscript;
+use App\Models\StudentConvertedLecture;
 use App\Models\StudentProfile;
 use App\Models\StudentSubscription;
 use App\Models\TeacherProfile;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -525,7 +527,7 @@ class TeacherAiPipelineTest extends TestCase
         $student = $this->createProStudent();
         Sanctum::actingAs($student, [TokenType::ACCESS->value]);
 
-        $lecture = \App\Models\StudentConvertedLecture::create([
+        $lecture = StudentConvertedLecture::create([
             'student_id' => $student->id,
             'title_ar' => 'البناء الضوئي للطالب',
             'outputs' => ['transcript'],
@@ -549,5 +551,140 @@ class TeacherAiPipelineTest extends TestCase
         $stdStatus->assertOk()
             ->assertJsonPath('data.transcript.0.textAr', 'أهلاً بكم، النهاردة هنشرح البلاستيدة الخضراء وإنتاج ATP.')
             ->assertJsonPath('data.aiExplanation.sections.0.titleAr', 'تركيب البلاستيدة الخضراء');
+    }
+
+    public function test_explanation_language_modes_ar_mix_en_end_to_end(): void
+    {
+        $student = $this->createProStudent();
+        Sanctum::actingAs($student, [TokenType::ACCESS->value]);
+
+        $lecture = StudentConvertedLecture::create([
+            'student_id' => $student->id,
+            'title_ar' => 'شرح قواعد اللغة الإنجليزية',
+            'outputs' => ['transcript'],
+            'transcript' => [
+                [
+                    'id' => (string) Str::uuid(),
+                    'speaker' => 'المحاضر',
+                    'startSeconds' => 0,
+                    'endSeconds' => 30,
+                    'timestamp' => '00:00',
+                    'text' => 'النهاردة هنشرح قاعدة Present Perfect مع have و has والـ Past Participle.',
+                    'textAr' => 'النهاردة هنشرح قاعدة Present Perfect مع have و has والـ Past Participle.',
+                ],
+            ],
+        ]);
+
+        $capturedModes = [];
+        Http::fake([
+            '*/api/v1/analysis/jobs' => function (Request $request) use (&$capturedModes) {
+                $mode = $request['explanation_language'] ?? 'missing';
+                $capturedModes[] = $mode;
+
+                return Http::response([
+                    'job_id' => 'lang-job-'.$mode,
+                    'status' => 'queued',
+                    'progress' => 10,
+                    'stage' => 'queued',
+                    'model' => 'Gemini',
+                    'tasks' => ['explanation'],
+                ], 202);
+            },
+            '*/api/v1/analysis/jobs/lang-job-ar' => Http::response([
+                'job_id' => 'lang-job-ar',
+                'status' => 'completed',
+                'progress' => 100,
+                'stage' => 'completed',
+                'result' => [
+                    'model' => 'Gemini',
+                    'device' => 'cloud',
+                    'quantization' => 'free-cloud-router',
+                    'language' => 'ar',
+                    'language_mode' => 'ar',
+                    'processing_seconds' => 1.0,
+                    'explanation' => [
+                        'languageMode' => 'ar',
+                        'overviewAr' => 'شرح كامل بالعربية الخالصة لزمن المضارع التام.',
+                        'overviewEn' => 'شرح كامل بالعربية الخالصة لزمن المضارع التام.',
+                        'sections' => [
+                            [
+                                'id' => 'exp-sec-1',
+                                'titleAr' => 'تكوين المضارع التام',
+                                'titleEn' => 'تكوين المضارع التام',
+                                'startSeconds' => 0,
+                                'timestamp' => '00:00',
+                                'explanationAr' => 'يتكون الزمن من الفعل المساعد والتصريف الثالث.',
+                                'explanationEn' => 'يتكون الزمن من الفعل المساعد والتصريف الثالث.',
+                                'keyPointsAr' => ['يربط الماضي بالحاضر'],
+                                'keyPointsEn' => ['يربط الماضي بالحاضر'],
+                            ],
+                        ],
+                        'keyTerms' => [
+                            ['termAr' => 'المضارع التام', 'termEn' => 'Present Perfect', 'meaningAr' => 'زمن يربط الماضي بالحاضر'],
+                        ],
+                    ],
+                ],
+            ], 200),
+            '*/api/v1/analysis/jobs/lang-job-en' => Http::response([
+                'job_id' => 'lang-job-en',
+                'status' => 'completed',
+                'progress' => 100,
+                'stage' => 'completed',
+                'result' => [
+                    'model' => 'Gemini',
+                    'device' => 'cloud',
+                    'quantization' => 'free-cloud-router',
+                    'language' => 'en',
+                    'language_mode' => 'en',
+                    'processing_seconds' => 1.0,
+                    'summary_en' => 'Complete English explanation of Present Perfect.',
+                    'explanation' => [
+                        'languageMode' => 'en',
+                        'overviewEn' => 'Complete English explanation of Present Perfect.',
+                        'sections' => [
+                            [
+                                'id' => 'exp-sec-1',
+                                'titleEn' => 'Present Perfect Structure',
+                                'startSeconds' => 0,
+                                'timestamp' => '00:00',
+                                'explanationEn' => 'Use have/has plus the past participle.',
+                                'keyPointsEn' => ['Subject + have/has + V3'],
+                            ],
+                        ],
+                        'keyTerms' => [
+                            ['termEn' => 'Present Perfect', 'meaningEn' => 'Connects past actions to the present.'],
+                        ],
+                    ],
+                ],
+            ], 200),
+            '*' => Http::response(null, 204),
+        ]);
+
+        // 1. Switch to Pure Arabic ('ar') -> verifies termEn is stripped & languageMode='ar'
+        $this->postJson("/api/v1/student/converted-lectures/{$lecture->uuid}/explain", [
+            'language_mode' => 'ar',
+            'polish_transcript' => false,
+        ])->assertStatus(202);
+
+        $this->getJson("/api/v1/student/converted-lectures/{$lecture->uuid}/status")
+            ->assertOk()
+            ->assertJsonPath('data.aiExplanation.languageMode', 'ar')
+            ->assertJsonPath('data.aiExplanation.keyTerms.0.termAr', 'المضارع التام')
+            ->assertJsonPath('data.aiExplanation.keyTerms.0.termEn', null);
+
+        // 2. Switch to Pure English ('en') -> verifies English-only payload persists cleanly
+        $this->postJson("/api/v1/student/converted-lectures/{$lecture->uuid}/explain", [
+            'language_mode' => 'en',
+            'polish_transcript' => false,
+        ])->assertStatus(202);
+
+        $this->getJson("/api/v1/student/converted-lectures/{$lecture->uuid}/status")
+            ->assertOk()
+            ->assertJsonPath('data.aiExplanation.languageMode', 'en')
+            ->assertJsonPath('data.aiExplanation.overviewEn', 'Complete English explanation of Present Perfect.')
+            ->assertJsonPath('data.aiExplanation.sections.0.titleEn', 'Present Perfect Structure')
+            ->assertJsonPath('data.summaryAr', 'Complete English explanation of Present Perfect.');
+
+        $this->assertSame(['ar', 'en'], $capturedModes);
     }
 }

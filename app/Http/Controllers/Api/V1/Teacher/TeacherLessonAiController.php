@@ -38,10 +38,14 @@ class TeacherLessonAiController extends BaseApiController
     public function transcribe(Request $request, string $uuid): JsonResponse
     {
         $validated = $request->validate([
-            'language' => ['nullable', 'string', 'max:16', 'regex:/^(auto|[a-zA-Z]{2,3})$/'],
+            'language' => ['nullable', 'string', 'max:16', 'regex:/^(auto|mix|mixed|bilingual|[a-zA-Z]{2,3})$/'],
+            'explanation_language' => ['nullable', 'string', 'in:ar,mix,en,auto'],
+            'language_mode' => ['nullable', 'string', 'in:ar,mix,en'],
             'force' => ['nullable', 'boolean'],
             'with_explanation' => ['nullable', 'boolean'],
         ]);
+
+        $explanationLang = $validated['language_mode'] ?? $validated['explanation_language'] ?? $validated['language'] ?? null;
 
         try {
             if ((bool) ($validated['with_explanation'] ?? false)) {
@@ -54,7 +58,8 @@ class TeacherLessonAiController extends BaseApiController
                         'conceptGraph' => false,
                     ],
                     $validated['language'] ?? null,
-                    (bool) ($validated['force'] ?? false)
+                    (bool) ($validated['force'] ?? false),
+                    $explanationLang
                 );
 
                 return $this->successResponse(
@@ -103,9 +108,13 @@ class TeacherLessonAiController extends BaseApiController
             'features.speechToText' => ['nullable', 'boolean'],
             'features.chapterIndexing' => ['nullable', 'boolean'],
             'features.conceptGraph' => ['nullable', 'boolean'],
-            'language' => ['nullable', 'string', 'max:16', 'regex:/^(auto|[a-zA-Z]{2,3})$/'],
+            'language' => ['nullable', 'string', 'max:16', 'regex:/^(auto|mix|mixed|bilingual|[a-zA-Z]{2,3})$/'],
+            'explanation_language' => ['nullable', 'string', 'in:ar,mix,en,auto'],
+            'language_mode' => ['nullable', 'string', 'in:ar,mix,en'],
             'force' => ['nullable', 'boolean'],
         ]);
+
+        $explanationLang = $validated['language_mode'] ?? $validated['explanation_language'] ?? $validated['language'] ?? null;
 
         try {
             $payload = $this->pipelineService->startPipeline(
@@ -113,7 +122,8 @@ class TeacherLessonAiController extends BaseApiController
                 $uuid,
                 $validated['features'] ?? null,
                 $validated['language'] ?? null,
-                (bool) ($validated['force'] ?? false)
+                (bool) ($validated['force'] ?? false),
+                $explanationLang
             );
         } catch (RuntimeException $e) {
             return $this->errorResponse(
@@ -204,18 +214,23 @@ class TeacherLessonAiController extends BaseApiController
         $validated = $request->validate([
             'force' => ['nullable', 'boolean'],
             'polish_transcript' => ['nullable', 'boolean'],
+            'language_mode' => ['nullable', 'string', 'in:ar,mix,en'],
+            'explanation_language' => ['nullable', 'string', 'in:ar,mix,en,auto'],
         ]);
 
         $tasks = ((bool) ($validated['polish_transcript'] ?? true))
             ? ['polish_transcript', 'explanation']
             : ['explanation'];
 
+        $languageMode = $validated['language_mode'] ?? $validated['explanation_language'] ?? null;
+
         try {
             $payload = $this->pipelineService->startAnalysisTasks(
                 $this->authenticatedUser(),
                 $uuid,
                 $tasks,
-                (bool) ($validated['force'] ?? true)
+                (bool) ($validated['force'] ?? true),
+                $languageMode
             );
         } catch (RuntimeException $e) {
             return $this->errorResponse(

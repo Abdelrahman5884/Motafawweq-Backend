@@ -32,6 +32,17 @@ class LessonAiPipelineService extends BaseService
         protected LessonSpeechToTextService $sttService
     ) {}
 
+    public static function normalizeExplanationLanguage(?string $raw): string
+    {
+        $val = strtolower(trim((string) ($raw ?? '')));
+
+        return match ($val) {
+            'ar', 'arabic', 'ar_only', 'pure_ar' => 'ar',
+            'en', 'english', 'en_only', 'pure_en' => 'en',
+            default => 'mix',
+        };
+    }
+
     /**
      * Launch the full requested AI pipeline for a lesson (STT -> Chapter Indexing -> NotebookLM Concept Graph).
      * Automatically chains LLM analysis immediately once STT finishes without requiring a queue worker.
@@ -44,9 +55,18 @@ class LessonAiPipelineService extends BaseService
         string $lessonUuid,
         ?array $requestedFeatures = null,
         ?string $language = null,
-        bool $force = false
+        bool $force = false,
+        ?string $explanationLanguage = null
     ): array {
         $lesson = $this->lessonRepository->findByUuidForTeacher($lessonUuid, $teacher);
+        $resolvedMode = self::normalizeExplanationLanguage($explanationLanguage ?? $language);
+
+        // Keep STT on auto-detect for ar/en/mix/auto so bilingual speech is transcribed faithfully before LLM explanation
+        $sttLang = null;
+        $rawLang = strtolower(trim((string) ($language ?? '')));
+        if ($rawLang !== '' && ! in_array($rawLang, ['auto', 'mix', 'mixed', 'bilingual', 'ar', 'en'], true)) {
+            $sttLang = $rawLang;
+        }
 
         $storedFeatures = is_array($lesson->ai_features_requested) ? $lesson->ai_features_requested : [];
         $features = [
@@ -83,20 +103,20 @@ class LessonAiPipelineService extends BaseService
                 ]);
             }
 
-            $sttJob = $this->sttService->startForLesson($teacher, $lessonUuid, $language, $force);
+            $sttJob = $this->sttService->startForLesson($teacher, $lessonUuid, $sttLang, $force);
 
             if (! empty($analysisTasks)) {
                 if ($sttJob->isActive()) {
-                    $this->attachPendingAnalysisTasks($sttJob, $analysisTasks);
+                    $this->attachPendingAnalysisTasks($sttJob, $analysisTasks, $resolvedMode);
                 } elseif ($sttJob->status === AiProcessingJob::STATUS_COMPLETED) {
                     $lesson->load('transcriptSegments');
                     if ($lesson->transcriptSegments->isNotEmpty()) {
-                        $this->dispatchAnalysisJob($teacher, $lesson, $analysisTasks, $force);
+                        $this->dispatchAnalysisJob($teacher, $lesson, $analysisTasks, $force, $resolvedMode);
                     }
                 }
             }
         } elseif (! empty($analysisTasks)) {
-            $this->dispatchAnalysisJob($teacher, $lesson, $analysisTasks, $force);
+            $this->dispatchAnalysisJob($teacher, $lesson, $analysisTasks, $force, $resolvedMode);
         }
 
         return $this->getStatusForLesson($teacher, $lessonUuid);
@@ -113,10 +133,12 @@ class LessonAiPipelineService extends BaseService
         User $teacher,
         string $lessonUuid,
         array $tasks,
-        bool $force = true
+        bool $force = true,
+        ?string $explanationLanguage = null
     ): array {
         $lesson = $this->lessonRepository->findByUuidForTeacher($lessonUuid, $teacher);
         $cleanTasks = $this->normalizeTasks($tasks);
+        $resolvedMode = $explanationLanguage !== null ? self::normalizeExplanationLanguage($explanationLanguage) : null;
 
         if (empty($cleanTasks)) {
             throw ValidationException::withMessages([
@@ -135,18 +157,18 @@ class LessonAiPipelineService extends BaseService
 
             $sttJob = $this->sttService->startForLesson($teacher, $lessonUuid, null, false);
             if ($sttJob->isActive()) {
-                $this->attachPendingAnalysisTasks($sttJob, $cleanTasks);
+                $this->attachPendingAnalysisTasks($sttJob, $cleanTasks, $resolvedMode);
             } elseif ($sttJob->status === AiProcessingJob::STATUS_COMPLETED) {
                 $lesson->load('transcriptSegments');
                 if ($lesson->transcriptSegments->isNotEmpty()) {
-                    $this->dispatchAnalysisJob($teacher, $lesson, $cleanTasks, $force);
+                    $this->dispatchAnalysisJob($teacher, $lesson, $cleanTasks, $force, $resolvedMode);
                 }
             }
 
             return $this->getStatusForLesson($teacher, $lessonUuid);
         }
 
-        $this->dispatchAnalysisJob($teacher, $lesson, $cleanTasks, $force);
+        $this->dispatchAnalysisJob($teacher, $lesson, $cleanTasks, $force, $resolvedMode);
 
         return $this->getStatusForLesson($teacher, $lessonUuid);
     }
@@ -243,7 +265,8 @@ class LessonAiPipelineService extends BaseService
         User $teacher,
         Lesson $lesson,
         array $tasks,
-        bool $force = false
+        bool $force = false,
+        ?string $explanationLanguage = null
     ): AiProcessingJob {
         $cleanTasks = $this->normalizeTasks($tasks);
         if (empty($cleanTasks)) {
@@ -290,11 +313,22 @@ class LessonAiPipelineService extends BaseService
             ->latest('id')
             ->first();
 
+        $existingExplanationMode = is_array($lesson->ai_explanation)
+            ? ($lesson->ai_explanation['languageMode'] ?? null)
+            : null;
+        $resolvedMode = self::normalizeExplanationLanguage(
+            $explanationLanguage
+            ?? ($latestStt?->meta['explanationLanguage'] ?? null)
+            ?? $existingExplanationMode
+            ?? 'mix'
+        );
+
         $remoteResponse = $this->aiClient->startAnalysisJob([
             'title' => (string) ($lesson->title_ar ?: $lesson->title_en ?: ''),
             'subject' => (string) ($lesson->subject_ar ?: ''),
             'grade' => (string) ($lesson->grade_ar ?: ''),
-            'language' => $latestStt?->detected_language ?: 'auto',
+            'language' => $resolvedMode,
+            'explanation_language' => $resolvedMode,
             'duration_seconds' => (int) ($lesson->duration_seconds ?? 0),
             'tasks' => $cleanTasks,
             'segments' => $segmentsPayload,
@@ -321,6 +355,7 @@ class LessonAiPipelineService extends BaseService
             'detected_language' => $latestStt?->detected_language,
             'meta' => [
                 'tasks' => $cleanTasks,
+                'explanationLanguage' => $resolvedMode,
             ],
             'started_at' => now(),
         ]);
@@ -331,6 +366,7 @@ class LessonAiPipelineService extends BaseService
                 'lesson_uuid' => $lesson->uuid,
                 'ai_job_uuid' => $job->uuid,
                 'tasks' => $cleanTasks,
+                'explanation_language' => $resolvedMode,
                 'model' => $job->model_name,
             ],
             'info',
@@ -340,8 +376,11 @@ class LessonAiPipelineService extends BaseService
         return $job;
     }
 
-    protected function attachPendingAnalysisTasks(AiProcessingJob $sttJob, array $tasks): void
-    {
+    protected function attachPendingAnalysisTasks(
+        AiProcessingJob $sttJob,
+        array $tasks,
+        ?string $explanationLanguage = null
+    ): void {
         $cleanTasks = $this->normalizeTasks($tasks);
         if (empty($cleanTasks)) {
             return;
@@ -351,6 +390,9 @@ class LessonAiPipelineService extends BaseService
         $existing = is_array($meta['pendingAnalysisTasks'] ?? null) ? $meta['pendingAnalysisTasks'] : [];
         $merged = array_values(array_unique(array_merge($existing, $cleanTasks)));
         $meta['pendingAnalysisTasks'] = $merged;
+        if ($explanationLanguage !== null) {
+            $meta['explanationLanguage'] = self::normalizeExplanationLanguage($explanationLanguage);
+        }
         unset($meta['chainedAnalysisJobUuid']);
         $sttJob->update(['meta' => $meta]);
     }
@@ -398,7 +440,10 @@ class LessonAiPipelineService extends BaseService
                 return;
             }
 
-            $analysisJob = $this->dispatchAnalysisJob($teacher, $lesson, $tasksToDispatch, true);
+            $chainedMode = is_string($meta['explanationLanguage'] ?? null)
+                ? $meta['explanationLanguage']
+                : null;
+            $analysisJob = $this->dispatchAnalysisJob($teacher, $lesson, $tasksToDispatch, true, $chainedMode);
 
             $updatedMeta = is_array($sttJob->fresh()->meta) ? $sttJob->fresh()->meta : [];
             $updatedMeta['pendingAnalysisTasks'] = [];
@@ -768,39 +813,58 @@ class LessonAiPipelineService extends BaseService
      */
     public static function sanitizeExplanationPayload(array $raw): ?array
     {
-        $overviewAr = mb_substr(trim(strip_tags((string) ($raw['overviewAr'] ?? $raw['overview_ar'] ?? ''))), 0, 1000);
-        $overviewEn = mb_substr(trim(strip_tags((string) ($raw['overviewEn'] ?? $raw['overview_en'] ?? $overviewAr))), 0, 1000);
+        $languageMode = self::normalizeExplanationLanguage(
+            (string) ($raw['languageMode'] ?? $raw['language_mode'] ?? 'mix')
+        );
+
+        $rawOverviewAr = mb_substr(trim(strip_tags((string) ($raw['overviewAr'] ?? $raw['overview_ar'] ?? ''))), 0, 1000);
+        $rawOverviewEn = mb_substr(trim(strip_tags((string) ($raw['overviewEn'] ?? $raw['overview_en'] ?? ''))), 0, 1000);
+        $overviewAr = $languageMode === 'en'
+            ? ($rawOverviewEn ?: $rawOverviewAr)
+            : ($rawOverviewAr ?: $rawOverviewEn);
+        $overviewEn = $languageMode === 'ar'
+            ? $overviewAr
+            : ($rawOverviewEn ?: $overviewAr);
 
         $sections = [];
         foreach ((array) ($raw['sections'] ?? []) as $idx => $sec) {
             if (! is_array($sec)) {
                 continue;
             }
-            $titleAr = mb_substr(trim(strip_tags((string) ($sec['titleAr'] ?? $sec['title_ar'] ?? ''))), 0, 180);
-            $expAr = mb_substr(trim(strip_tags((string) ($sec['explanationAr'] ?? $sec['explanation_ar'] ?? ''))), 0, 1800);
+            $rawTitleAr = mb_substr(trim(strip_tags((string) ($sec['titleAr'] ?? $sec['title_ar'] ?? ''))), 0, 180);
+            $rawTitleEn = mb_substr(trim(strip_tags((string) ($sec['titleEn'] ?? $sec['title_en'] ?? ''))), 0, 180);
+            $rawExpAr = mb_substr(trim(strip_tags((string) ($sec['explanationAr'] ?? $sec['explanation_ar'] ?? ''))), 0, 1800);
+            $rawExpEn = mb_substr(trim(strip_tags((string) ($sec['explanationEn'] ?? $sec['explanation_en'] ?? ''))), 0, 1800);
+
+            $titleAr = $languageMode === 'en' ? ($rawTitleEn ?: $rawTitleAr) : ($rawTitleAr ?: $rawTitleEn);
+            $expAr = $languageMode === 'en' ? ($rawExpEn ?: $rawExpAr) : ($rawExpAr ?: $rawExpEn);
             if ($titleAr === '' && $expAr === '') {
                 continue;
             }
-            $titleEn = mb_substr(trim(strip_tags((string) ($sec['titleEn'] ?? $sec['title_en'] ?? $titleAr))), 0, 180);
-            $expEn = mb_substr(trim(strip_tags((string) ($sec['explanationEn'] ?? $sec['explanation_en'] ?? $expAr))), 0, 1800);
+            $titleEn = $languageMode === 'ar' ? $titleAr : ($rawTitleEn ?: $titleAr);
+            $expEn = $languageMode === 'ar' ? $expAr : ($rawExpEn ?: $expAr);
             $startSecs = max(0, (int) ($sec['startSeconds'] ?? $sec['start_seconds'] ?? 0));
             $ts = mb_substr(trim(strip_tags((string) ($sec['timestamp'] ?? sprintf('%02d:%02d', intdiv($startSecs, 60), $startSecs % 60)))), 0, 20);
 
-            $kpAr = array_values(array_filter(array_map(
+            $rawKpAr = array_values(array_filter(array_map(
                 fn ($p) => mb_substr(trim(strip_tags((string) $p)), 0, 260),
                 array_slice((array) ($sec['keyPointsAr'] ?? $sec['key_points_ar'] ?? []), 0, 6)
             )));
-            $kpEn = array_values(array_filter(array_map(
+            $rawKpEn = array_values(array_filter(array_map(
                 fn ($p) => mb_substr(trim(strip_tags((string) $p)), 0, 260),
-                array_slice((array) ($sec['keyPointsEn'] ?? $sec['key_points_en'] ?? $kpAr), 0, 6)
+                array_slice((array) ($sec['keyPointsEn'] ?? $sec['key_points_en'] ?? []), 0, 6)
             )));
+            $kpAr = $languageMode === 'en' ? ($rawKpEn ?: $rawKpAr) : ($rawKpAr ?: $rawKpEn);
+            $kpEn = $languageMode === 'ar' ? $kpAr : ($rawKpEn ?: $kpAr);
 
-            $exAr = mb_substr(trim(strip_tags((string) ($sec['exampleOrAnalogyAr'] ?? ''))), 0, 650);
-            $exEn = mb_substr(trim(strip_tags((string) ($sec['exampleOrAnalogyEn'] ?? $exAr))), 0, 650);
+            $rawExAr = mb_substr(trim(strip_tags((string) ($sec['exampleOrAnalogyAr'] ?? ''))), 0, 650);
+            $rawExEn = mb_substr(trim(strip_tags((string) ($sec['exampleOrAnalogyEn'] ?? ''))), 0, 650);
+            $exAr = $languageMode === 'en' ? ($rawExEn ?: $rawExAr) : ($rawExAr ?: $rawExEn);
+            $exEn = $languageMode === 'ar' ? $exAr : ($rawExEn ?: $exAr);
 
             $sections[] = [
                 'id' => mb_substr(trim(strip_tags((string) ($sec['id'] ?? 'exp-sec-'.($idx + 1)))), 0, 40),
-                'titleAr' => $titleAr ?: 'محور الشرح '.($idx + 1),
+                'titleAr' => $titleAr ?: ($languageMode === 'en' ? 'Section '.($idx + 1) : 'محور الشرح '.($idx + 1)),
                 'titleEn' => $titleEn ?: ($titleAr ?: 'Section '.($idx + 1)),
                 'startSeconds' => $startSecs,
                 'timestamp' => $ts,
@@ -821,38 +885,54 @@ class LessonAiPipelineService extends BaseService
             if (! is_array($t)) {
                 continue;
             }
-            $termAr = mb_substr(trim(strip_tags((string) ($t['termAr'] ?? $t['term_ar'] ?? ''))), 0, 140);
-            $meaningAr = mb_substr(trim(strip_tags((string) ($t['meaningAr'] ?? $t['meaning_ar'] ?? ''))), 0, 450);
+            $rawTermAr = mb_substr(trim(strip_tags((string) ($t['termAr'] ?? $t['term_ar'] ?? ''))), 0, 140);
+            $rawTermEn = mb_substr(trim(strip_tags((string) ($t['termEn'] ?? $t['term_en'] ?? ''))), 0, 140);
+            $rawMeaningAr = mb_substr(trim(strip_tags((string) ($t['meaningAr'] ?? $t['meaning_ar'] ?? ''))), 0, 450);
+            $rawMeaningEn = mb_substr(trim(strip_tags((string) ($t['meaningEn'] ?? $t['meaning_en'] ?? ''))), 0, 450);
+
+            $termAr = $languageMode === 'en' ? ($rawTermEn ?: $rawTermAr) : ($rawTermAr ?: $rawTermEn);
+            $meaningAr = $languageMode === 'en' ? ($rawMeaningEn ?: $rawMeaningAr) : ($rawMeaningAr ?: $rawMeaningEn);
             if ($termAr === '' || $meaningAr === '') {
                 continue;
             }
-            $termEn = mb_substr(trim(strip_tags((string) ($t['termEn'] ?? $t['term_en'] ?? ''))), 0, 140);
-            $meaningEn = mb_substr(trim(strip_tags((string) ($t['meaningEn'] ?? $t['meaning_en'] ?? $meaningAr))), 0, 450);
+            $termEn = $languageMode === 'ar'
+                ? null
+                : ($rawTermEn !== '' ? $rawTermEn : ($languageMode === 'en' ? $termAr : null));
+            $meaningEn = $languageMode === 'ar' ? $meaningAr : ($rawMeaningEn ?: $meaningAr);
             $keyTerms[] = [
                 'termAr' => $termAr,
-                'termEn' => $termEn !== '' ? $termEn : null,
+                'termEn' => $termEn,
                 'meaningAr' => $meaningAr,
                 'meaningEn' => $meaningEn !== '' ? $meaningEn : null,
             ];
         }
 
-        $tipsAr = array_values(array_filter(array_map(
+        $rawTipsAr = array_values(array_filter(array_map(
             fn ($p) => mb_substr(trim(strip_tags((string) $p)), 0, 300),
             array_slice((array) ($raw['examTipsAr'] ?? $raw['exam_tips_ar'] ?? []), 0, 6)
         )));
-        $tipsEn = array_values(array_filter(array_map(
+        $rawTipsEn = array_values(array_filter(array_map(
             fn ($p) => mb_substr(trim(strip_tags((string) $p)), 0, 300),
-            array_slice((array) ($raw['examTipsEn'] ?? $raw['exam_tips_en'] ?? $tipsAr), 0, 6)
+            array_slice((array) ($raw['examTipsEn'] ?? $raw['exam_tips_en'] ?? []), 0, 6)
         )));
+        $tipsAr = $languageMode === 'en' ? ($rawTipsEn ?: $rawTipsAr) : ($rawTipsAr ?: $rawTipsEn);
+        $tipsEn = $languageMode === 'ar' ? $tipsAr : ($rawTipsEn ?: $tipsAr);
 
-        $takeawayAr = mb_substr(trim(strip_tags((string) ($raw['takeawaySummaryAr'] ?? $raw['takeaway_summary_ar'] ?? $overviewAr))), 0, 700);
-        $takeawayEn = mb_substr(trim(strip_tags((string) ($raw['takeawaySummaryEn'] ?? $raw['takeaway_summary_en'] ?? $takeawayAr))), 0, 700);
+        $rawTakeawayAr = mb_substr(trim(strip_tags((string) ($raw['takeawaySummaryAr'] ?? $raw['takeaway_summary_ar'] ?? ''))), 0, 700);
+        $rawTakeawayEn = mb_substr(trim(strip_tags((string) ($raw['takeawaySummaryEn'] ?? $raw['takeaway_summary_en'] ?? ''))), 0, 700);
+        $takeawayAr = $languageMode === 'en'
+            ? ($rawTakeawayEn ?: $rawTakeawayAr ?: $overviewEn)
+            : ($rawTakeawayAr ?: $rawTakeawayEn ?: $overviewAr);
+        $takeawayEn = $languageMode === 'ar'
+            ? $takeawayAr
+            : ($rawTakeawayEn ?: $takeawayAr);
 
         if ($overviewAr === '' && empty($sections)) {
             return null;
         }
 
         return [
+            'languageMode' => $languageMode,
             'overviewAr' => $overviewAr,
             'overviewEn' => $overviewEn ?: $overviewAr,
             'sections' => $sections,

@@ -44,7 +44,9 @@ class StudentConvertedLectureController extends BaseApiController
             'grade_ar' => ['nullable', 'string', 'max:120'],
             'lesson_uuid' => ['nullable', 'uuid'],
             'embed_url' => ['nullable', 'url:https', 'max:500'],
-            'language' => ['nullable', 'string', 'max:16', 'regex:/^(auto|[a-zA-Z]{2,3})$/'],
+            'language' => ['nullable', 'string', 'max:16', 'regex:/^(auto|mix|mixed|bilingual|[a-zA-Z]{2,3})$/'],
+            'explanation_language' => ['nullable', 'string', 'in:ar,mix,en,auto'],
+            'language_mode' => ['nullable', 'string', 'in:ar,mix,en'],
             'outputs' => ['nullable', 'array', 'max:4'],
             'outputs.*' => ['string', 'in:graph,transcript,topics,quiz'],
             'file_name' => ['nullable', 'string', 'max:255'],
@@ -132,13 +134,18 @@ class StudentConvertedLectureController extends BaseApiController
     {
         $validated = $request->validate([
             'quiz_count' => ['nullable', 'integer', 'min:2', 'max:10'],
+            'language_mode' => ['nullable', 'string', 'in:ar,mix,en'],
+            'explanation_language' => ['nullable', 'string', 'in:ar,mix,en,auto'],
         ]);
+
+        $languageMode = $validated['language_mode'] ?? $validated['explanation_language'] ?? null;
 
         try {
             $lecture = $this->service->generateQuiz(
                 $this->authenticatedUser(),
                 $uuid,
-                (int) ($validated['quiz_count'] ?? 5)
+                (int) ($validated['quiz_count'] ?? 5),
+                $languageMode
             );
         } catch (RuntimeException $e) {
             return $this->errorResponse(
@@ -159,13 +166,18 @@ class StudentConvertedLectureController extends BaseApiController
     {
         $validated = $request->validate([
             'polish_transcript' => ['nullable', 'boolean'],
+            'language_mode' => ['nullable', 'string', 'in:ar,mix,en'],
+            'explanation_language' => ['nullable', 'string', 'in:ar,mix,en,auto'],
         ]);
+
+        $languageMode = $validated['language_mode'] ?? $validated['explanation_language'] ?? null;
 
         try {
             $lecture = $this->service->generateExplanation(
                 $this->authenticatedUser(),
                 $uuid,
-                (bool) ($validated['polish_transcript'] ?? true)
+                (bool) ($validated['polish_transcript'] ?? true),
+                $languageMode
             );
         } catch (RuntimeException $e) {
             return $this->errorResponse(

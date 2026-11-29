@@ -97,7 +97,7 @@ class StudentConvertedLectureService extends BaseService
      *
      * @return array<string, mixed>
      */
-    public function generateQuiz(User $student, string $uuid, int $quizCount = 5): array
+    public function generateQuiz(User $student, string $uuid, int $quizCount = 5, ?string $languageMode = null): array
     {
         $lecture = $this->findOwned($student, $uuid);
         $segments = is_array($lecture->transcript) ? $lecture->transcript : [];
@@ -115,7 +115,7 @@ class StudentConvertedLectureService extends BaseService
             $lecture->update(['outputs' => array_values(array_unique($outputs))]);
         }
 
-        $this->dispatchLectureAnalysisJob($student, $lecture, ['quiz'], $safeCount);
+        $this->dispatchLectureAnalysisJob($student, $lecture, ['quiz'], $safeCount, $languageMode);
 
         return $this->format($lecture->fresh(['lesson:id,uuid', 'latestSttJob', 'latestAnalysisJob']), true);
     }
@@ -125,8 +125,12 @@ class StudentConvertedLectureService extends BaseService
      *
      * @return array<string, mixed>
      */
-    public function generateExplanation(User $student, string $uuid, bool $polishTranscript = true): array
-    {
+    public function generateExplanation(
+        User $student,
+        string $uuid,
+        bool $polishTranscript = true,
+        ?string $languageMode = null
+    ): array {
         $lecture = $this->findOwned($student, $uuid);
         $segments = is_array($lecture->transcript) ? $lecture->transcript : [];
 
@@ -137,7 +141,13 @@ class StudentConvertedLectureService extends BaseService
         }
 
         $tasks = $polishTranscript ? ['polish_transcript', 'explanation'] : ['explanation'];
-        $this->dispatchLectureAnalysisJob($student, $lecture, $tasks, (int) config('ai.llm.default_quiz_count', 5));
+        $this->dispatchLectureAnalysisJob(
+            $student,
+            $lecture,
+            $tasks,
+            (int) config('ai.llm.default_quiz_count', 5),
+            $languageMode
+        );
 
         return $this->format($lecture->fresh(['lesson:id,uuid', 'latestSttJob', 'latestAnalysisJob']), true);
     }
@@ -369,10 +379,15 @@ class StudentConvertedLectureService extends BaseService
             'concepts_count' => 0,
         ]);
 
-        $requestedLang = isset($data['language']) ? strtolower(trim((string) $data['language'])) : null;
-        if ($requestedLang === '' || $requestedLang === 'auto') {
-            $requestedLang = null;
-        }
+        $rawLang = isset($data['language']) ? strtolower(trim((string) $data['language'])) : null;
+        $explanationLanguage = LessonAiPipelineService::normalizeExplanationLanguage(
+            (string) ($data['language_mode'] ?? $data['explanation_language'] ?? $rawLang ?? 'mix')
+        );
+        // Keep STT on auto-detect for ar/en/mix/auto so bilingual speech (e.g. Arabic + English lessons)
+        // transcribes faithfully before the LLM writes the explanation in the chosen mode!
+        $sttLang = ($rawLang !== null && $rawLang !== '' && ! in_array($rawLang, ['auto', 'mix', 'mixed', 'bilingual', 'ar', 'en'], true))
+            ? $rawLang
+            : null;
 
         // Case 1: Primary Audio/Video uploaded (+ optional Images/PDFs) -> Hybrid STT then merge & chain LLM Analysis
         if ($primaryMediaFile !== null) {
@@ -385,14 +400,15 @@ class StudentConvertedLectureService extends BaseService
                 $lecture,
                 $dispatchPath,
                 $primaryMediaName ?: 'lecture.webm',
-                $requestedLang,
+                $sttLang,
                 $analysisTasks,
-                $supplementalSegments
+                $supplementalSegments,
+                $explanationLanguage
             );
         }
         // Case 2: YouTube / external video URL (+ optional Images/PDFs) -> URL STT then merge & chain LLM Analysis
         elseif ($sourceUrl !== null) {
-            $this->dispatchUrlSttJob($student, $lecture, $sourceUrl, $requestedLang, $analysisTasks, $supplementalSegments);
+            $this->dispatchUrlSttJob($student, $lecture, $sourceUrl, $sttLang, $analysisTasks, $supplementalSegments, $explanationLanguage);
         }
         // Case 3: Single standalone PDF / DOCX / PPTX / TXT -> Fast async document analysis endpoint
         elseif ($singleDocumentOnlyFile !== null) {
@@ -412,7 +428,8 @@ class StudentConvertedLectureService extends BaseService
                         'title' => $lecture->title_ar,
                         'subject' => (string) ($lecture->subject_ar ?: ''),
                         'grade' => (string) ($lecture->grade_ar ?: ''),
-                        'language' => $requestedLang ?: 'auto',
+                        'language' => $explanationLanguage,
+                        'explanation_language' => $explanationLanguage,
                         'tasks' => implode(',', $docTasks),
                         'quiz_count' => (int) config('ai.llm.default_quiz_count', 5),
                     ]
@@ -427,7 +444,10 @@ class StudentConvertedLectureService extends BaseService
                     'stage' => (string) ($remote['stage'] ?? 'extracting_document'),
                     'remote_job_id' => $remote['job_id'] ?? null,
                     'model_name' => (string) ($remote['model'] ?? config('ai.llm.default_model', 'Qwen/Qwen2.5-3B-Instruct')),
-                    'meta' => ['tasks' => $docTasks],
+                    'meta' => [
+                        'tasks' => $docTasks,
+                        'explanationLanguage' => $explanationLanguage,
+                    ],
                     'started_at' => now(),
                 ]);
             } catch (RuntimeException $e) {
@@ -445,7 +465,10 @@ class StudentConvertedLectureService extends BaseService
                     'stage' => 'failed',
                     'model_name' => (string) config('ai.llm.default_model', 'Qwen/Qwen2.5-3B-Instruct'),
                     'error_message' => mb_substr($e->getMessage(), 0, 500),
-                    'meta' => ['tasks' => $docTasks],
+                    'meta' => [
+                        'tasks' => $docTasks,
+                        'explanationLanguage' => $explanationLanguage,
+                    ],
                     'started_at' => now(),
                     'completed_at' => now(),
                 ]);
@@ -455,7 +478,13 @@ class StudentConvertedLectureService extends BaseService
         elseif (! empty($combinedInitialTranscript)) {
             $tasks = ! empty($analysisTasks) ? $analysisTasks : ['summary', 'chapters', 'concept_graph'];
             try {
-                $this->dispatchLectureAnalysisJob($student, $lecture, $tasks, (int) config('ai.llm.default_quiz_count', 5));
+                $this->dispatchLectureAnalysisJob(
+                    $student,
+                    $lecture,
+                    $tasks,
+                    (int) config('ai.llm.default_quiz_count', 5),
+                    $explanationLanguage
+                );
             } catch (RuntimeException $e) {
                 Log::warning('Student combined sources AI analysis dispatch failed', [
                     'lecture_uuid' => $lecture->uuid,
@@ -472,15 +501,16 @@ class StudentConvertedLectureService extends BaseService
                     $lecture,
                     Storage::disk($lDisk)->path($lessonFallbackMediaPath),
                     $linkedLesson->media_original_name ?: 'lesson.mp4',
-                    $requestedLang,
+                    $sttLang,
                     $analysisTasks,
-                    $supplementalSegments
+                    $supplementalSegments,
+                    $explanationLanguage
                 );
             }
         }
         // Case 6: Linked course lesson has YouTube / video embed URL -> Run URL STT -> LLM chain
         elseif ($lessonFallbackUrl !== null) {
-            $this->dispatchUrlSttJob($student, $lecture, $lessonFallbackUrl, $requestedLang, $analysisTasks, $supplementalSegments);
+            $this->dispatchUrlSttJob($student, $lecture, $lessonFallbackUrl, $sttLang, $analysisTasks, $supplementalSegments, $explanationLanguage);
         }
 
         $this->logSecurityEvent('student.lecture.converted', [
@@ -865,7 +895,8 @@ class StudentConvertedLectureService extends BaseService
         string $originalFilename,
         ?string $requestedLang,
         array $analysisTasks,
-        array $supplementalSegments = []
+        array $supplementalSegments = [],
+        string $explanationLanguage = 'mix'
     ): void {
         $contextParts = array_filter([
             trim((string) ($lecture->title_ar ?? '')),
@@ -896,6 +927,7 @@ class StudentConvertedLectureService extends BaseService
                 'meta' => [
                     'pendingAnalysisTasks' => $analysisTasks,
                     'supplementalSegments' => $supplementalSegments,
+                    'explanationLanguage' => LessonAiPipelineService::normalizeExplanationLanguage($explanationLanguage),
                 ],
                 'started_at' => now(),
             ]);
@@ -915,6 +947,9 @@ class StudentConvertedLectureService extends BaseService
                 'model_name' => (string) config('ai.stt.default_model', 'mohammedaly22/QwenCleo-ASR'),
                 'requested_language' => $requestedLang,
                 'error_message' => mb_substr($e->getMessage(), 0, 500),
+                'meta' => [
+                    'explanationLanguage' => LessonAiPipelineService::normalizeExplanationLanguage($explanationLanguage),
+                ],
                 'started_at' => now(),
                 'completed_at' => now(),
             ]);
@@ -931,7 +966,8 @@ class StudentConvertedLectureService extends BaseService
         string $url,
         ?string $requestedLang,
         array $analysisTasks,
-        array $supplementalSegments = []
+        array $supplementalSegments = [],
+        string $explanationLanguage = 'mix'
     ): void {
         $contextParts = array_filter([
             trim((string) ($lecture->title_ar ?? '')),
@@ -957,6 +993,7 @@ class StudentConvertedLectureService extends BaseService
                     'pendingAnalysisTasks' => $analysisTasks,
                     'sourceUrl' => $url,
                     'supplementalSegments' => $supplementalSegments,
+                    'explanationLanguage' => LessonAiPipelineService::normalizeExplanationLanguage($explanationLanguage),
                 ],
                 'started_at' => now(),
             ]);
@@ -976,6 +1013,9 @@ class StudentConvertedLectureService extends BaseService
                 'model_name' => (string) config('ai.stt.default_model', 'mohammedaly22/QwenCleo-ASR'),
                 'requested_language' => $requestedLang,
                 'error_message' => mb_substr($e->getMessage(), 0, 500),
+                'meta' => [
+                    'explanationLanguage' => LessonAiPipelineService::normalizeExplanationLanguage($explanationLanguage),
+                ],
                 'started_at' => now(),
                 'completed_at' => now(),
             ]);
@@ -1045,7 +1085,8 @@ class StudentConvertedLectureService extends BaseService
         User $student,
         StudentConvertedLecture $lecture,
         array $tasks,
-        int $quizCount = 5
+        int $quizCount = 5,
+        ?string $explanationLanguage = null
     ): AiProcessingJob {
         $rawSegments = is_array($lecture->transcript) ? $lecture->transcript : [];
         $segmentsPayload = [];
@@ -1072,11 +1113,23 @@ class StudentConvertedLectureService extends BaseService
             ];
         }
 
+        $sttMeta = is_array($lecture->latestSttJob?->meta) ? $lecture->latestSttJob->meta : [];
+        $analysisMeta = is_array($lecture->latestAnalysisJob?->meta) ? $lecture->latestAnalysisJob->meta : [];
+        $existingExpMode = is_array($lecture->ai_explanation) ? ($lecture->ai_explanation['languageMode'] ?? null) : null;
+        $resolvedMode = LessonAiPipelineService::normalizeExplanationLanguage(
+            $explanationLanguage
+            ?? ($analysisMeta['explanationLanguage'] ?? null)
+            ?? ($sttMeta['explanationLanguage'] ?? null)
+            ?? $existingExpMode
+            ?? 'mix'
+        );
+
         $remote = $this->aiClient->startAnalysisJob([
             'title' => (string) $lecture->title_ar,
             'subject' => (string) ($lecture->subject_ar ?: ''),
             'grade' => (string) ($lecture->grade_ar ?: ''),
-            'language' => $lecture->latestSttJob?->detected_language ?: 'auto',
+            'language' => $resolvedMode,
+            'explanation_language' => $resolvedMode,
             'duration_seconds' => $maxSecs,
             'tasks' => array_values(array_unique($tasks)),
             'quiz_count' => max(2, min(12, $quizCount)),
@@ -1096,6 +1149,7 @@ class StudentConvertedLectureService extends BaseService
             'model_name' => (string) ($remote['model'] ?? config('ai.llm.default_model', 'Qwen/Qwen2.5-3B-Instruct')),
             'meta' => [
                 'tasks' => array_values(array_unique($tasks)),
+                'explanationLanguage' => $resolvedMode,
             ],
             'started_at' => now(),
         ]);
@@ -1146,11 +1200,15 @@ class StudentConvertedLectureService extends BaseService
                 return;
             }
 
+            $chainedMode = is_string($meta['explanationLanguage'] ?? null)
+                ? $meta['explanationLanguage']
+                : null;
             $analysisJob = $this->dispatchLectureAnalysisJob(
                 $student,
                 $lecture,
                 $tasksToDispatch,
-                (int) config('ai.llm.default_quiz_count', 5)
+                (int) config('ai.llm.default_quiz_count', 5),
+                $chainedMode
             );
 
             $updatedMeta = is_array($sttJob->fresh()->meta) ? $sttJob->fresh()->meta : [];
@@ -1417,8 +1475,11 @@ class StudentConvertedLectureService extends BaseService
                     $sanitizedExplanation = LessonAiPipelineService::sanitizeExplanationPayload($result['explanation']);
                     if ($sanitizedExplanation !== null) {
                         $updates['ai_explanation'] = $sanitizedExplanation;
-                        if (empty($result['summary_ar']) && ! empty($sanitizedExplanation['overviewAr'])) {
-                            $updates['summary_ar'] = mb_substr($sanitizedExplanation['overviewAr'], 0, 600);
+                        $expOverview = ($sanitizedExplanation['languageMode'] ?? 'mix') === 'en'
+                            ? ($sanitizedExplanation['overviewEn'] ?? $sanitizedExplanation['overviewAr'] ?? '')
+                            : ($sanitizedExplanation['overviewAr'] ?? $sanitizedExplanation['overviewEn'] ?? '');
+                        if (empty($result['summary_ar']) && $expOverview !== '') {
+                            $updates['summary_ar'] = mb_substr($expOverview, 0, 600);
                         }
                     }
                 }
@@ -1489,8 +1550,11 @@ class StudentConvertedLectureService extends BaseService
                 }
 
                 // Summary
-                if (! empty($result['summary_ar'])) {
-                    $updates['summary_ar'] = mb_substr(trim(strip_tags((string) $result['summary_ar'])), 0, 600);
+                $rawSummary = (($result['language_mode'] ?? null) === 'en')
+                    ? ($result['summary_en'] ?? $result['summary_ar'] ?? '')
+                    : ($result['summary_ar'] ?? $result['summary_en'] ?? '');
+                if (trim((string) $rawSummary) !== '') {
+                    $updates['summary_ar'] = mb_substr(trim(strip_tags((string) $rawSummary)), 0, 600);
                 }
 
                 if (! empty($updates)) {
