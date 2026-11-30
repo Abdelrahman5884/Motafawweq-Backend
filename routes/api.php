@@ -207,6 +207,9 @@ Route::prefix('v1')->group(function () {
                 // Phase 3: Study Groups, Weekly Schedule, Personal Study Sessions & Attendance
                 Route::get('/groups', [StudentGroupScheduleController::class, 'index'])
                     ->middleware('throttle:student-read');
+                Route::get('/groups/{uuid}/members', [StudentGroupScheduleController::class, 'members'])
+                    ->whereUuid('uuid')
+                    ->middleware('throttle:student-read');
                 Route::post('/groups/join', [StudentGroupScheduleController::class, 'join'])
                     ->middleware(['throttle:join-code', 'idempotent']);
                 Route::delete('/groups/{uuid}/leave', [StudentGroupScheduleController::class, 'leave'])
@@ -418,6 +421,8 @@ Route::prefix('v1')->group(function () {
                     ->middleware(['throttle:student-read', 'student.plan:gamification']);
                 Route::get('/gamification/challenges', [StudentGamificationController::class, 'weeklyChallenges'])
                     ->middleware(['throttle:student-read', 'student.plan:gamification']);
+                Route::post('/gamification/quiz-completed', [StudentGamificationController::class, 'recordQuizCompletion'])
+                    ->middleware('throttle:student-write');
                 Route::get('/leagues/history', [StudentGamificationController::class, 'pastLeagues'])
                     ->middleware(['throttle:student-read', 'student.plan:leagues']);
                 Route::get('/certificates/eligibility', [StudentGamificationController::class, 'certificateEligibility'])

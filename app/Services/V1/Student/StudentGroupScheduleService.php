@@ -123,6 +123,80 @@ class StudentGroupScheduleService extends BaseService
     }
 
     /**
+     * List enrolled classmates inside a study group (only accessible to students enrolled in that group).
+     * Privacy-safe: exposes only display name, avatar, grade/school, and enrollment date.
+     */
+    public function listGroupMembers(User $student, string $groupUuid): array
+    {
+        $group = StudyGroup::with([
+            'teacher:id,name',
+            'centerTeacher:id,name_ar',
+        ])->where('uuid', $groupUuid)->first();
+
+        if (! $group) {
+            throw (new ModelNotFoundException)->setModel(StudyGroup::class, [$groupUuid]);
+        }
+
+        $isEnrolled = GroupEnrollment::query()
+            ->where('study_group_id', $group->id)
+            ->where('student_id', $student->id)
+            ->where('status', EnrollmentStatus::ENROLLED)
+            ->exists();
+
+        if (! $isEnrolled) {
+            throw ValidationException::withMessages([
+                'group' => ['لا يمكنك عرض قائمة طلاب مجموعة غير مسجل ومعتمد بها.'],
+            ]);
+        }
+
+        $enrollments = GroupEnrollment::query()
+            ->where('study_group_id', $group->id)
+            ->where('status', EnrollmentStatus::ENROLLED)
+            ->with('student:id,name,avatar')
+            ->orderByRaw('CASE WHEN student_id = ? THEN 0 ELSE 1 END', [$student->id])
+            ->orderBy('enrolled_at')
+            ->get();
+
+        $studentIds = $enrollments->pluck('student_id')->filter()->unique()->all();
+        $profilesByStudent = ! empty($studentIds)
+            ? StudentProfile::whereIn('student_id', $studentIds)
+                ->get(['student_id', 'grade_ar', 'school_name'])
+                ->keyBy('student_id')
+            : collect();
+
+        $resolvedTeacherName = $group->centerTeacher?->name_ar
+            ?: ($group->teacher_name_override ?: ($group->teacher?->name ?? ''));
+
+        return [
+            'group' => [
+                'id' => $group->uuid,
+                'nameAr' => $group->name_ar,
+                'nameEn' => $group->name_en ?: $group->name_ar,
+                'subjectAr' => $group->subject_ar,
+                'gradeAr' => $group->grade_ar,
+                'teacherName' => $resolvedTeacherName,
+                'centerName' => $group->center_name,
+                'hallName' => $group->hall_name,
+                'enrolledCount' => $enrollments->count(),
+                'maxStudents' => (int) ($group->max_students ?? 50),
+            ],
+            'members' => $enrollments->map(function (GroupEnrollment $e) use ($profilesByStudent, $group, $student) {
+                $profile = $profilesByStudent->get($e->student_id);
+
+                return [
+                    'id' => $e->uuid,
+                    'name' => $e->student?->name ?: ($e->student_name_ar ?: 'طالب متفوق'),
+                    'avatar' => $e->student?->avatar ?: '',
+                    'schoolAr' => $profile?->school_name ?: '',
+                    'gradeAr' => $profile?->grade_ar ?: ($group->grade_ar ?: ''),
+                    'enrolledAt' => $e->enrolled_at?->toIso8601String(),
+                    'isMe' => (int) $e->student_id === (int) $student->id,
+                ];
+            })->values()->all(),
+        ];
+    }
+
+    /**
      * Leave or cancel a pending join request for a study group.
      */
     public function leaveGroup(User $student, string $groupUuid): bool

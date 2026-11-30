@@ -33,7 +33,7 @@ use Illuminate\Validation\ValidationException;
 
 class StudentCourseLessonService extends BaseService
 {
-    private const LESSON_COMPLETION_XP = 25;
+    private const LESSON_COMPLETION_XP = 3;
 
     private const GRAPH_DEPTH_COLORS = [
         '#1588C7',

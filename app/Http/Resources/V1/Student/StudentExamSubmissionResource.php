@@ -62,15 +62,31 @@ class StudentExamSubmissionResource extends BaseJsonResource
             }
         }
 
-        $xpAwarded = 0;
-        if (isset($this->xp_awarded_runtime)) {
-            $xpAwarded = (int) $this->xp_awarded_runtime;
+        $leagueXpAwarded = 0;
+        if (isset($this->league_xp_runtime)) {
+            $leagueXpAwarded = (int) $this->league_xp_runtime;
+        } elseif (isset($this->xp_awarded_runtime)) {
+            $leagueXpAwarded = (int) $this->xp_awarded_runtime;
         } elseif ($this->id && $this->student_id) {
-            $xpAwarded = (int) StudentXpLedger::where('student_id', $this->student_id)
+            $leagueXpAwarded = (int) StudentXpLedger::where('student_id', $this->student_id)
                 ->whereIn('source_type', ['exam_submitted', 'exam_essay_graded', 'exam_full_mark_bonus'])
                 ->where('source_id', $this->id)
                 ->sum('points');
         }
+
+        $achievementXpAwarded = 0;
+        if (isset($this->achievement_xp_runtime)) {
+            $achievementXpAwarded = (int) $this->achievement_xp_runtime;
+        } elseif ($this->id && $this->student_id) {
+            $achievementXpAwarded = (int) StudentXpLedger::where('student_id', $this->student_id)
+                ->where('source_type', 'exam_achievement')
+                ->where('source_id', $this->id)
+                ->sum('points');
+            if ($achievementXpAwarded === 0 && ($isGraded || $isPendingManualGrading)) {
+                $achievementXpAwarded = 5;
+            }
+        }
+        $xpAwarded = $leagueXpAwarded;
 
         $review = [];
         if ($canRevealDetails && $answersLoaded->isNotEmpty()) {
@@ -124,6 +140,8 @@ class StudentExamSubmissionResource extends BaseJsonResource
             'essayCount' => $essayCount,
             'totalQuestions' => $answersLoaded->count() ?: (int) ($this->exam?->questions_count ?? 0),
             'xpAwarded' => $xpAwarded,
+            'leagueXpAwarded' => $leagueXpAwarded,
+            'achievementXpAwarded' => $achievementXpAwarded,
             'teacherFeedback' => $canRevealDetails ? $this->teacher_feedback : null,
             'startedAt' => $this->formatDate($this->started_at),
             'submittedAt' => $this->formatDate($this->submitted_at),

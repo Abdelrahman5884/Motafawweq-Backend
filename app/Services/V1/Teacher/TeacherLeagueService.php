@@ -721,12 +721,7 @@ class TeacherLeagueService extends BaseService
         $otherStudentIds = [];
 
         $durationEnum = $crowned->duration_type ?? LeagueDuration::MONTHLY;
-        $pointsMap = match ($durationEnum) {
-            LeagueDuration::WEEKLY => [1 => 20, 2 => 15, 3 => 10, 'top10' => 5],
-            LeagueDuration::HALF_YEAR => [1 => 150, 2 => 100, 3 => 50, 'top10' => 20],
-            LeagueDuration::FULL_YEAR => [1 => 250, 2 => 175, 3 => 100, 'top10' => 30],
-            default => [1 => 75, 2 => 50, 3 => 25, 'top10' => 10], // Monthly base
-        };
+        $pointsMap = $this->leagueRulesService->getPrizePointsMap($durationEnum->value, false);
 
         foreach ($crowned->participants as $participant) {
             $sid = (int) $participant->student_id;

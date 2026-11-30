@@ -125,4 +125,22 @@ class StudentGamificationController extends BaseApiController
     {
         return $this->successResponse($this->gamificationService->getPastLeagues($this->authenticatedUser()));
     }
+
+    public function recordQuizCompletion(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'quiz_key' => ['required', 'string', 'max:120'],
+            'title' => ['nullable', 'string', 'max:200'],
+            'score_percent' => ['nullable', 'integer', 'min:0', 'max:100'],
+        ]);
+
+        $result = $this->gamificationService->recordQuizCompletion(
+            $this->authenticatedUser(),
+            (string) $validated['quiz_key'],
+            (string) ($validated['title'] ?? ''),
+            isset($validated['score_percent']) ? (int) $validated['score_percent'] : null
+        );
+
+        return $this->successResponse($result);
+    }
 }

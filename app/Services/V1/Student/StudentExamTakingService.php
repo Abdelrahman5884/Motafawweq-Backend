@@ -465,10 +465,17 @@ class StudentExamTakingService extends BaseService
             $exam->recalculateMetrics();
             $exam->recalculatePerformanceMetrics();
 
-            // Award immutable league points strictly by official rules:
-            // True/False correct (+1), MCQ correct (+3), Full Mark 100% bonus (+3 when auto-graded)
-            // USER RULE: Points go EXCLUSIVELY to the subject league for this course.
-            // If the subject does NOT have an active league, the exam awards 0 league points!
+            // 1. Achievement points: Completing an exam ALWAYS awards +5 achievement points (نقاط إنجازاتي)
+            $achievementEntry = StudentXpLedger::awardOnce(
+                $student->id,
+                'exam_achievement',
+                $submission->id,
+                5,
+                "إنجاز إتمام اختبار: {$exam->title_ar}"
+            );
+
+            // 2. League points: Strictly by official rules & EXCLUSIVELY to the active subject league!
+            // If the subject does NOT have an active league, league points = 0.
             $submission->load('answers.question:id,type');
             $pointsBreakdown = $this->leagueRulesService->calculateExamSubmissionPoints($submission, includeEssay: false);
             $rawCalculatedPoints = (int) $pointsBreakdown['totalPoints'];
@@ -506,7 +513,7 @@ class StudentExamTakingService extends BaseService
                     'exam_submitted',
                     $submission->id,
                     $xpPoints,
-                    "إتمام امتحان ({$subjectLabel}): {$exam->title_ar}"
+                    "نقاط دوري ({$subjectLabel}): {$exam->title_ar}"
                 );
 
                 if ($xpEntry && $xpEntry->wasRecentlyCreated) {
@@ -532,6 +539,8 @@ class StudentExamTakingService extends BaseService
 
             $fresh = $submission->fresh(['exam', 'answers.question']);
             $fresh->xp_awarded_runtime = $xpEntry ? (int) $xpEntry->points : 0;
+            $fresh->league_xp_runtime = $xpEntry ? (int) $xpEntry->points : 0;
+            $fresh->achievement_xp_runtime = $achievementEntry ? (int) $achievementEntry->points : 5;
 
             return $fresh;
         });

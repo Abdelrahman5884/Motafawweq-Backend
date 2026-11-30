@@ -284,6 +284,34 @@ class LeagueRulesService
      *
      * @return array<int, array<string, mixed>>
      */
+    /**
+     * Achievement bonus points map by league duration & category.
+     * Monthly base is doubled as requested, and scaled proportionally by duration
+     * so weekly, monthly, half-year, and full-year championships have distinct rewards.
+     *
+     * @return array{1: int, 2: int, 3: int, top10: int}
+     */
+    public function getPrizePointsMap(?string $durationType = 'monthly', bool $isGeneral = false): array
+    {
+        $durationEnum = LeagueDuration::tryFrom((string) $durationType);
+
+        if ($isGeneral) {
+            return match ($durationEnum) {
+                LeagueDuration::WEEKLY => [1 => 80, 2 => 50, 3 => 25, 'top10' => 10],
+                LeagueDuration::HALF_YEAR => [1 => 900, 2 => 600, 3 => 300, 'top10' => 60],
+                LeagueDuration::FULL_YEAR => [1 => 1500, 2 => 1000, 3 => 500, 'top10' => 100],
+                default => [1 => 300, 2 => 200, 3 => 100, 'top10' => 20], // Monthly base (doubled)
+            };
+        }
+
+        return match ($durationEnum) {
+            LeagueDuration::WEEKLY => [1 => 40, 2 => 30, 3 => 15, 'top10' => 10],
+            LeagueDuration::HALF_YEAR => [1 => 450, 2 => 300, 3 => 150, 'top10' => 60],
+            LeagueDuration::FULL_YEAR => [1 => 750, 2 => 500, 3 => 250, 'top10' => 100],
+            default => [1 => 150, 2 => 100, 3 => 50, 'top10' => 20], // Monthly base (doubled)
+        };
+    }
+
     public function getPrizesForLeague(?string $durationType = 'monthly', bool $isGeneral = false): array
     {
         $durationEnum = LeagueDuration::tryFrom((string) $durationType);
@@ -300,23 +328,19 @@ class LeagueRulesService
             default => $isGeneral ? 'End of Round' : 'End of Month',
         };
 
-        // USER SPECIFICATION:
-        // دوري الجمهورية:
-        // الأول: في السلايدر + شهادة + باقة البرو + 150 نقطة في الإنجازات
-        // الثاني: باقة البلس + شهادة + 100 نقطة في الإنجازات
-        // الثالث: شهادة + 50 نقطة في الإنجازات
-        // باقي العشرة (4-10): شهادات + 10 نقاط في الإنجازات
+        $pointsMap = $this->getPrizePointsMap($durationType, $isGeneral);
+
         if ($isGeneral) {
             return [
                 [
                     'rankRange' => '1',
                     'rankAr' => 'المركز الأول (#1) — بطل الجمهورية',
                     'rankEn' => '1st Place (#1) — Republic Champion',
-                    'titleAr' => 'التتويج في سلايدر الصفحة الرئيسية + شهادة تفوق معتمدة + باقة البرو + 150 نقطة في الإنجازات',
-                    'titleEn' => 'Featured in Homepage Hero Slider + Verified Certificate + PRO Plan + 150 Achievement Points',
+                    'titleAr' => "التتويج في سلايدر الصفحة الرئيسية + شهادة تفوق معتمدة + باقة البرو + {$pointsMap[1]} نقطة في الإنجازات",
+                    'titleEn' => "Featured in Homepage Hero Slider + Verified Certificate + PRO Plan + {$pointsMap[1]} Achievement Points",
                     'cadenceAr' => $cadenceAr,
                     'cadenceEn' => $cadenceEn,
-                    'pointsBonus' => 150,
+                    'pointsBonus' => $pointsMap[1],
                     'hasCertificate' => true,
                     'planAward' => 'pro',
                     'featuredInSlider' => true,
@@ -325,11 +349,11 @@ class LeagueRulesService
                     'rankRange' => '2',
                     'rankAr' => 'المركز الثاني (#2) — وصيف الجمهورية',
                     'rankEn' => '2nd Place (#2) — Republic Runner-up',
-                    'titleAr' => 'باقة المتفوقين البلس + شهادة تفوق معتمدة + 100 نقطة في الإنجازات',
-                    'titleEn' => 'PLUS Plan Subscription + Verified Certificate + 100 Achievement Points',
+                    'titleAr' => "باقة المتفوقين البلس + شهادة تفوق معتمدة + {$pointsMap[2]} نقطة في الإنجازات",
+                    'titleEn' => "PLUS Plan Subscription + Verified Certificate + {$pointsMap[2]} Achievement Points",
                     'cadenceAr' => $cadenceAr,
                     'cadenceEn' => $cadenceEn,
-                    'pointsBonus' => 100,
+                    'pointsBonus' => $pointsMap[2],
                     'hasCertificate' => true,
                     'planAward' => 'plus',
                     'featuredInSlider' => false,
@@ -338,11 +362,11 @@ class LeagueRulesService
                     'rankRange' => '3',
                     'rankAr' => 'المركز الثالث (#3)',
                     'rankEn' => '3rd Place (#3)',
-                    'titleAr' => 'شهادة تفوق معتمدة + 50 نقطة في الإنجازات',
-                    'titleEn' => 'Verified Certificate + 50 Achievement Points',
+                    'titleAr' => "شهادة تفوق معتمدة + {$pointsMap[3]} نقطة في الإنجازات",
+                    'titleEn' => "Verified Certificate + {$pointsMap[3]} Achievement Points",
                     'cadenceAr' => $cadenceAr,
                     'cadenceEn' => $cadenceEn,
-                    'pointsBonus' => 50,
+                    'pointsBonus' => $pointsMap[3],
                     'hasCertificate' => true,
                     'planAward' => null,
                     'featuredInSlider' => false,
@@ -351,30 +375,17 @@ class LeagueRulesService
                     'rankRange' => '4-10',
                     'rankAr' => 'المراكز من الرابع إلى العاشر (#4 — #10)',
                     'rankEn' => 'Top 10 (#4 – #10)',
-                    'titleAr' => 'شهادات تفوق معتمدة لجميع المتأهلين + 10 نقاط في الإنجازات',
-                    'titleEn' => 'Verified Certificate for all finalists + 10 Achievement Points',
+                    'titleAr' => "شهادات تفوق معتمدة لجميع المتأهلين + {$pointsMap['top10']} نقطة في الإنجازات",
+                    'titleEn' => "Verified Certificate for all finalists + {$pointsMap['top10']} Achievement Points",
                     'cadenceAr' => $cadenceAr,
                     'cadenceEn' => $cadenceEn,
-                    'pointsBonus' => 10,
+                    'pointsBonus' => $pointsMap['top10'],
                     'hasCertificate' => true,
                     'planAward' => null,
                     'featuredInSlider' => false,
                 ],
             ];
         }
-
-        // الدوريات التانية (دوري المادة / الشهري):
-        // الأول: شهادة + 75 نقطة
-        // الثاني: شهادة + 50 نقطة
-        // الثالث: شهادة + 25 نقطة
-        // باقي العشرة (4-10): شهادة + 10 نقاط
-        // النقط محسوبة حسب مدة الدوري (أسبوعي/شهري/نصف عام/عام كامل)
-        $pointsMap = match ($durationEnum) {
-            LeagueDuration::WEEKLY => [1 => 20, 2 => 15, 3 => 10, 'top10' => 5],
-            LeagueDuration::HALF_YEAR => [1 => 150, 2 => 100, 3 => 50, 'top10' => 20],
-            LeagueDuration::FULL_YEAR => [1 => 250, 2 => 175, 3 => 100, 'top10' => 30],
-            default => [1 => 75, 2 => 50, 3 => 25, 'top10' => 10], // Monthly base
-        };
 
         return [
             [
@@ -414,7 +425,7 @@ class LeagueRulesService
                 'rankRange' => '4-10',
                 'rankAr' => 'المراكز من الرابع إلى العاشر (#4 — #10)',
                 'rankEn' => 'Top 10 (#4 – #10)',
-                'titleAr' => "شهادات تفوق معتمدة للأوائل + {$pointsMap['top10']} نقاط في الإنجازات",
+                'titleAr' => "شهادات تفوق معتمدة للأوائل + {$pointsMap['top10']} نقطة في الإنجازات",
                 'titleEn' => "Teacher Verified Certificates + {$pointsMap['top10']} Achievement Points",
                 'cadenceAr' => $cadenceAr,
                 'cadenceEn' => $cadenceEn,

@@ -344,14 +344,17 @@ class AdminRepublicLeagueService extends BaseService
 
         $notifService = app(StudentNotificationService::class);
 
-        // Award Republic League prizes to top 10 competitors
+        // Award Republic League prizes to top 10 competitors (scaled by league duration)
+        $durationValue = $freshLeague?->duration_type?->value ?? LeagueDuration::MONTHLY->value;
+        $pointsMap = app(LeagueRulesService::class)->getPrizePointsMap($durationValue, true);
+
         foreach (array_slice($topScoredIds, 0, 10) as $index => $sid) {
             $rank = $index + 1;
             $bonusPts = match ($rank) {
-                1 => 150,
-                2 => 100,
-                3 => 50,
-                default => 10,
+                1 => $pointsMap[1],
+                2 => $pointsMap[2],
+                3 => $pointsMap[3],
+                default => $pointsMap['top10'],
             };
 
             StudentXpLedger::awardOnce(
@@ -363,10 +366,10 @@ class AdminRepublicLeagueService extends BaseService
             );
 
             $prizeDescAr = match ($rank) {
-                1 => 'تتويجك بطلاً للجمهورية في سلايدر المنصة + باقة البرو + شهادة تفوق معتمدة + 150 نقطة في إنجازاتك!',
-                2 => 'وصيف الجمهورية + باقة البلس + شهادة تفوق معتمدة + 100 نقطة في إنجازاتك!',
-                3 => 'المركز الثالث على مستوى الجمهورية + شهادة تفوق معتمدة + 50 نقطة في إنجازاتك!',
-                default => "المركز #{$rank} ضمن العشرة الأوائل على مستوى الجمهورية + شهادة تفوق معتمدة + 10 نقاط في إنجازاتك!",
+                1 => "تتويجك بطلاً للجمهورية في سلايدر المنصة + باقة البرو + شهادة تفوق معتمدة + {$bonusPts} نقطة في إنجازاتك.",
+                2 => "وصيف الجمهورية + باقة البلس + شهادة تفوق معتمدة + {$bonusPts} نقطة في إنجازاتك.",
+                3 => "المركز الثالث على مستوى الجمهورية + شهادة تفوق معتمدة + {$bonusPts} نقطة في إنجازاتك.",
+                default => "المركز #{$rank} ضمن العشرة الأوائل على مستوى الجمهورية + شهادة تفوق معتمدة + {$bonusPts} نقطة في إنجازاتك.",
             };
 
             $notifService->notify((int) $sid, StudentNotificationType::LEAGUE_XP_AWARDED, [

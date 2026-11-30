@@ -31,6 +31,16 @@ class StudentGroupScheduleController extends BaseApiController
     }
 
     /**
+     * GET /api/v1/student/groups/{uuid}/members
+     */
+    public function members(string $uuid): JsonResponse
+    {
+        $data = $this->groupScheduleService->listGroupMembers($this->authenticatedUser(), $uuid);
+
+        return $this->successResponse($data);
+    }
+
+    /**
      * POST /api/v1/student/groups/join (and legacy /api/v1/groups/join)
      */
     public function join(JoinGroupByCodeRequest $request): JsonResponse

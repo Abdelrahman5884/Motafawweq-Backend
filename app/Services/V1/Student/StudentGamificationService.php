@@ -624,19 +624,19 @@ class StudentGamificationService extends BaseService
             ->where('submitted_at', '>=', $weekStartUtc)
             ->count();
 
-        $weeklyExamsGoal = max(1, (int) ($profile?->weekly_exams_goal ?? 3));
+        $weeklyExamsGoal = max(4, (int) ($profile?->weekly_exams_goal ?? 4));
 
         $defs = [
             [
                 'slot' => 1,
                 'id' => 'wc-lessons',
-                'titleAr' => 'أكمل 5 حصص هذا الأسبوع',
-                'titleEn' => 'Complete 5 lessons this week',
-                'descAr' => 'شاهد وأتمم 5 حصص دراسية من مقرراتك خلال الأسبوع الحالي',
-                'descEn' => 'Watch and complete 5 lessons across your courses this week',
-                'target' => 5,
+                'titleAr' => 'أكمل 8 حصص هذا الأسبوع',
+                'titleEn' => 'Complete 8 lessons this week',
+                'descAr' => 'شاهد وأتمم 8 حصص دراسية من مقرراتك خلال الأسبوع الحالي',
+                'descEn' => 'Watch and complete 8 lessons across your courses this week',
+                'target' => 8,
                 'current' => $lessonsDone,
-                'xp' => 50,
+                'xp' => 60,
                 'type' => 'lessons',
                 'link' => '/student/courses',
             ],
@@ -649,33 +649,33 @@ class StudentGamificationService extends BaseService
                 'descEn' => 'Stay sharp by completing your scheduled exams this week',
                 'target' => $weeklyExamsGoal,
                 'current' => $examsDone,
-                'xp' => 40,
+                'xp' => 50,
                 'type' => 'exams',
                 'link' => '/student/exam',
             ],
             [
                 'slot' => 3,
                 'id' => 'wc-perfect',
-                'titleAr' => 'احصل على الدرجة النهائية 100% في اختبار',
-                'titleEn' => 'Score 100% in a graded exam',
-                'descAr' => 'أجب بدقة وحقق التقفيل الكامل في أي اختبار مُصحّح هذا الأسبوع',
-                'descEn' => 'Achieve a perfect 100% score on any graded exam this week',
-                'target' => 1,
+                'titleAr' => 'احصل على الدرجة النهائية 100% في اختبارين',
+                'titleEn' => 'Score 100% in 2 graded exams',
+                'descAr' => 'أجب بدقة وحقق التقفيل الكامل في اختبارين مُصحّحين هذا الأسبوع',
+                'descEn' => 'Achieve a perfect 100% score on 2 graded exams this week',
+                'target' => 2,
                 'current' => $perfectExams,
-                'xp' => 35,
+                'xp' => 55,
                 'type' => 'perfect',
                 'link' => '/student/exam',
             ],
             [
                 'slot' => 4,
                 'id' => 'wc-homework',
-                'titleAr' => 'سلّم واجبين هذا الأسبوع',
-                'titleEn' => 'Submit 2 homeworks this week',
-                'descAr' => 'ارفع حلول واجباتك الدراسية في موعدها لتقوية مستواك العملي',
-                'descEn' => 'Submit 2 course assignments on time this week',
-                'target' => 2,
+                'titleAr' => 'سلّم 3 واجبات هذا الأسبوع',
+                'titleEn' => 'Submit 3 homeworks this week',
+                'descAr' => 'ارفع حلول 3 واجبات دراسية في موعدها لتقوية مستواك العملي',
+                'descEn' => 'Submit 3 course assignments on time this week',
+                'target' => 3,
                 'current' => $homeworksDone,
-                'xp' => 30,
+                'xp' => 40,
                 'type' => 'homework',
                 'link' => '/student/homework',
             ],
@@ -1069,12 +1069,16 @@ class StudentGamificationService extends BaseService
                 'progressValue' => $completedCourses,
                 'totalCourses' => $totalCoursesWithLessons,
                 'coursesProgress' => $coursesProgress,
-                'claimableCourses' => $claimableCourses,
+                // Course certificates are issued EXCLUSIVELY by the teacher, never self-claimed by students
+                'claimableCourses' => [],
+                'issuedByTeacherOnly' => true,
             ],
             'ministry' => [
-                'eligible' => $highExams > 0,
+                // Exams do NOT auto-issue certificates; only teachers grant certificates to students
+                'eligible' => false,
                 'progressValue' => $highExams,
-                'claimableExams' => $claimableExams,
+                'claimableExams' => [],
+                'issuedByTeacherOnly' => true,
             ],
             'league' => [
                 'eligible' => $bestConcludedRank !== null && $bestConcludedRank <= 10,
@@ -1085,15 +1089,18 @@ class StudentGamificationService extends BaseService
     }
 
     /**
-     * Dispatch server-verified 1-click certificate issuance for any of the 3 official tracks.
+     * Dispatch server-verified certificate issuance.
+     * Course & Exam certificates are issued EXCLUSIVELY by the teacher; students can only claim concluded Top-10 League certificates.
      */
     public function claimCertificate(User $student, string $track, string $targetId): array
     {
-        return match ($track) {
-            'ministry' => $this->claimExamCertificate($student, $targetId),
-            'league' => $this->claimLeagueCertificate($student, $targetId),
-            default => $this->claimCourseCertificate($student, $targetId),
-        };
+        if ($track === 'league') {
+            return $this->claimLeagueCertificate($student, $targetId);
+        }
+
+        throw ValidationException::withMessages([
+            'track' => ['شهادات المقررات والاختبارات تُصدر حصرياً بواسطة المعلم المشرف ولا يمكن للطالب إصدارها تلقائياً.'],
+        ]);
     }
 
     /**
@@ -1138,7 +1145,7 @@ class StudentGamificationService extends BaseService
             ->where(function ($q) {
                 $q->where('issuer_type', 'teacher')->orWhereNull('issuer_type');
             })
-            ->with(['teacher.teacherProfile', 'course:id,uuid,title_ar,title_en'])
+            ->with(['teacher.teacherProfile', 'course:id,uuid,teacher_id,title_ar,title_en', 'course.teacher:id,name'])
             ->first();
 
         if ($existing) {
@@ -1209,8 +1216,8 @@ class StudentGamificationService extends BaseService
         // T23: Notify teacher when a student completes 100% of their course and claims the certificate
         if ($course->teacher_id) {
             app(TeacherNotificationService::class)->notify((int) $course->teacher_id, TeacherNotificationType::COURSE_CERTIFICATE_CLAIMED, [
-                'title_ar' => 'طالب أتمّ كورسك وحصل على الشهادة 🎓',
-                'title_en' => 'Student Earned Course Certificate 🎓',
+                'title_ar' => 'طالب أتمّ كورسك وحصل على الشهادة',
+                'title_en' => 'Student Earned Course Certificate',
                 'body_ar' => "أتمّ الطالب «{$student->name}» جميع حصص مقرر «{$certificate->course_name_ar}» بنجاح وحصل على شهادة الإتمام الموثّقة.",
                 'body_en' => "{$student->name} completed 100% of \"{$certificate->course_name_en}\" and claimed the verified certificate.",
                 'action_url' => '/teacher/certificates',
@@ -1262,7 +1269,7 @@ class StudentGamificationService extends BaseService
             ->where('student_id', $student->id)
             ->where('status', CertificateStatus::VERIFIED)
             ->where('issuer_type', 'ministry')
-            ->with(['teacher.teacherProfile', 'course:id,uuid,title_ar,title_en'])
+            ->with(['teacher.teacherProfile', 'course:id,uuid,teacher_id,title_ar,title_en', 'course.teacher:id,name'])
             ->get()
             ->first(fn (CourseCertificate $c) => ($c->metadata['exam_uuid'] ?? null) === $exam->uuid);
 
@@ -1369,7 +1376,7 @@ class StudentGamificationService extends BaseService
                 ->where('student_id', $student->id)
                 ->where('status', CertificateStatus::VERIFIED)
                 ->where('issuer_type', 'league')
-                ->with(['teacher.teacherProfile', 'course:id,uuid,title_ar,title_en'])
+                ->with(['teacher.teacherProfile', 'course:id,uuid,teacher_id,title_ar,title_en', 'course.teacher:id,name'])
                 ->get()
                 ->first(fn (CourseCertificate $c) => ($c->metadata['league_key'] ?? null) === $leagueKey);
 
@@ -1423,7 +1430,7 @@ class StudentGamificationService extends BaseService
                 ->where('student_id', $student->id)
                 ->where('status', CertificateStatus::VERIFIED)
                 ->where('issuer_type', 'league')
-                ->with(['teacher.teacherProfile', 'course:id,uuid,title_ar,title_en'])
+                ->with(['teacher.teacherProfile', 'course:id,uuid,teacher_id,title_ar,title_en', 'course.teacher:id,name'])
                 ->get()
                 ->first(fn (CourseCertificate $c) => ($c->metadata['league_key'] ?? null) === $leagueKey);
 
@@ -1438,15 +1445,15 @@ class StudentGamificationService extends BaseService
         }
 
         $rankAr = match ($rank) {
-            1 => 'المركز الأول 🥇',
-            2 => 'المركز الثاني 🥈',
-            3 => 'المركز الثالث 🥉',
+            1 => 'المركز الأول',
+            2 => 'المركز الثاني',
+            3 => 'المركز الثالث',
             default => "المركز #{$rank}",
         };
         $rankEn = match ($rank) {
-            1 => '1st Place 🥇',
-            2 => '2nd Place 🥈',
-            3 => '3rd Place 🥉',
+            1 => '1st Place',
+            2 => '2nd Place',
+            3 => '3rd Place',
             default => "Rank #{$rank}",
         };
         $pointsAr = number_format($points).' نقطة';
@@ -1570,7 +1577,8 @@ class StudentGamificationService extends BaseService
             /** @var StudentProfile|null $prof */
             $prof = $profilesByStudent->get($sid);
             $m = $metricsMap[$sid] ?? [];
-            $displayName = $this->resolveMaskedDisplayName($row['name'], $prof, $isMe);
+            $isHidden = (bool) ($prof && ! $prof->show_on_leaderboard);
+            $displayName = $this->resolveMaskedDisplayName($row['name'], $prof);
             $tierEnum = LeagueTier::resolveFromXp((int) $row['xpPoints']);
             $rank = (int) $row['rank'];
 
@@ -1580,14 +1588,14 @@ class StudentGamificationService extends BaseService
                 'rankChange' => 0,
                 'movement' => 'same',
                 'displayName' => $displayName,
-                'avatar' => (! $isMe && $prof && ! $prof->show_on_leaderboard) ? null : ($row['avatar'] ?: null),
+                'avatar' => $isHidden ? null : ($row['avatar'] ?: null),
                 'xpPoints' => (int) $row['xpPoints'],
                 'tier' => $tierEnum->value,
                 'tierLabelAr' => $tierEnum->labelAr(),
                 'badgeTitleAr' => $this->leagueRulesService->resolveRankBadgeAr($rank, true),
                 'streakDays' => (int) $row['streakDays'],
-                'schoolAr' => $m['schoolAr'] ?? '',
-                'groupAr' => $m['groupAr'] ?? '',
+                'schoolAr' => $isHidden ? '' : ($m['schoolAr'] ?? ''),
+                'groupAr' => $isHidden ? '' : ($m['groupAr'] ?? ''),
                 'examsSolved' => (int) ($m['examsSolved'] ?? 0),
                 'perfectExams' => (int) ($m['perfectExams'] ?? 0),
                 'lessonsStudied' => (int) ($m['lessonsStudied'] ?? 0),
@@ -1689,7 +1697,8 @@ class StudentGamificationService extends BaseService
             /** @var StudentProfile|null $prof */
             $prof = $p->student_id ? $profilesByStudent->get($p->student_id) : null;
             $m = $p->student_id ? ($metricsMap[(int) $p->student_id] ?? []) : [];
-            $displayName = $this->resolveMaskedDisplayName($p->student?->name, $prof, $isMe);
+            $isHidden = (bool) ($prof && ! $prof->show_on_leaderboard);
+            $displayName = $this->resolveMaskedDisplayName($p->student?->name, $prof);
             $xp = (int) $p->xp_points;
             $tierEnum = LeagueTier::resolveFromXp($xp);
             $prevRank = $p->previous_rank !== null && $p->previous_rank > 0 ? (int) $p->previous_rank : null;
@@ -1701,14 +1710,14 @@ class StudentGamificationService extends BaseService
                 'rankChange' => $rankChange,
                 'movement' => $p->movement ?: ($rankChange > 0 ? 'up' : ($rankChange < 0 ? 'down' : 'same')),
                 'displayName' => $displayName,
-                'avatar' => (! $isMe && $prof && ! $prof->show_on_leaderboard) ? null : ($p->student?->avatar ?: null),
+                'avatar' => $isHidden ? null : ($p->student?->avatar ?: null),
                 'xpPoints' => $xp,
                 'tier' => $tierEnum->value,
                 'tierLabelAr' => $tierEnum->labelAr(),
                 'badgeTitleAr' => $p->badge_title_ar ?: $this->leagueRulesService->resolveRankBadgeAr($rank, false),
                 'streakDays' => (int) $p->streak_days,
-                'schoolAr' => $m['schoolAr'] ?? ($p->school_ar && $p->school_ar !== 'مدرسة المتفوقين' ? $p->school_ar : ''),
-                'groupAr' => $p->group_ar ?: ($m['groupAr'] ?? ($league->group_name_ar ?? '')),
+                'schoolAr' => $isHidden ? '' : ($m['schoolAr'] ?? ($p->school_ar && $p->school_ar !== 'مدرسة المتفوقين' ? $p->school_ar : '')),
+                'groupAr' => $isHidden ? '' : ($p->group_ar ?: ($m['groupAr'] ?? ($league->group_name_ar ?? ''))),
                 'examsSolved' => (int) ($m['examsSolved'] ?? $p->exams_solved_count),
                 'perfectExams' => (int) ($m['perfectExams'] ?? $p->perfect_exams_count),
                 'lessonsStudied' => (int) ($m['lessonsStudied'] ?? 0),
@@ -1929,12 +1938,12 @@ class StudentGamificationService extends BaseService
     }
 
     /**
-     * Apply per-student leaderboard privacy settings cleanly.
+     * Apply per-student leaderboard privacy settings cleanly across all viewers (including self preview).
      */
-    protected function resolveMaskedDisplayName(?string $rawName, ?StudentProfile $prof, bool $isMe): string
+    protected function resolveMaskedDisplayName(?string $rawName, ?StudentProfile $prof): string
     {
-        $cleanName = $rawName ?: 'طالب متفوق';
-        if ($isMe || ! $prof) {
+        $cleanName = trim((string) ($rawName ?: '')) ?: 'طالب متفوق';
+        if (! $prof) {
             return $cleanName;
         }
 
@@ -1942,12 +1951,12 @@ class StudentGamificationService extends BaseService
             return 'طالب متفوق (مخفي)';
         }
 
-        if ($prof->display_name_mode === 'nickname' && ! empty($prof->nickname)) {
-            return $prof->nickname;
+        if ($prof->display_name_mode === 'nickname' && trim((string) $prof->nickname) !== '') {
+            return trim((string) $prof->nickname);
         }
 
         if ($prof->display_name_mode === 'initials') {
-            $parts = preg_split('/\s+/u', trim($cleanName)) ?: [];
+            $parts = preg_split('/\s+/u', $cleanName) ?: [];
             $first = $parts[0] ?? 'طالب';
             $lastInitial = isset($parts[1]) ? mb_substr($parts[1], 0, 1).'.' : '';
 
@@ -1983,7 +1992,7 @@ class StudentGamificationService extends BaseService
                     });
                 }
             })
-            ->with(['teacher.teacherProfile', 'course:id,uuid,title_ar,title_en'])
+            ->with(['teacher.teacherProfile', 'course:id,uuid,teacher_id,title_ar,title_en', 'course.teacher:id,name'])
             ->latest('issue_date')
             ->latest('id')
             ->get();
@@ -2035,7 +2044,8 @@ class StudentGamificationService extends BaseService
     protected function formatStudentCertificate(CourseCertificate $c, int $completionPercent = 100): array
     {
         $teacherProfile = $c->teacher?->teacherProfile;
-        $teacherNameAr = $teacherProfile?->name_ar ?: ($c->teacher?->name ?: 'معلم معتمد');
+        $teacherNameAr = $teacherProfile?->name_ar
+            ?: ($c->teacher?->name ?: ($c->course?->teacher?->name ?: 'معلم معتمد'));
         $teacherNameEn = $teacherProfile?->name_en ?: $teacherNameAr;
         $teacherTitleAr = $teacherProfile?->title_ar ?: 'معلم معتمد على منصة متفوّق';
         $teacherTitleEn = $teacherProfile?->title_en ?: 'Certified Motafawweq Educator';
@@ -2085,6 +2095,29 @@ class StudentGamificationService extends BaseService
             'status' => $c->status?->value ?? CertificateStatus::VERIFIED->value,
             'verifyUrl' => "/api/v1/verify-certificate/{$c->certificate_number}",
             'verifyPath' => "/verify/{$c->certificate_number}",
+        ];
+    }
+
+    /**
+     * Award +1 achievement point (نقطة إنجازات واحدة) upon completing a practice quiz.
+     */
+    public function recordQuizCompletion(User $student, string $quizKey, string $title = '', ?int $scorePercent = null): array
+    {
+        $sourceId = abs(crc32(trim($quizKey))) ?: time();
+        $label = trim($title) !== '' ? trim($title) : 'كويز تدريبي';
+        $scoreSuffix = $scorePercent !== null ? " ({$scorePercent}%)" : '';
+
+        $entry = StudentXpLedger::awardOnce(
+            (int) $student->id,
+            'quiz_completed',
+            $sourceId,
+            1,
+            "إتمام كويز: {$label}{$scoreSuffix}"
+        );
+
+        return [
+            'achievementXpAwarded' => $entry && $entry->wasRecentlyCreated ? 1 : 0,
+            'pointsType' => 'achievement',
         ];
     }
 }

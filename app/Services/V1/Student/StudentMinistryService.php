@@ -678,7 +678,7 @@ class StudentMinistryService extends BaseService
 
             $xpToAward = 0;
             if (! $alreadyAwarded) {
-                $xpToAward = $isFullMark ? 25 : ($isPassed ? 15 : 5);
+                $xpToAward = 5;
                 StudentXpLedger::awardOnce(
                     $student->id,
                     'ministry_exam_completed',
