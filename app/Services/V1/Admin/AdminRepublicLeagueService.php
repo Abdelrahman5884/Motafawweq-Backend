@@ -13,6 +13,7 @@ use App\Enums\UserStatus;
 use App\Http\Requests\V1\Admin\SaveAdminChampionRequest;
 use App\Models\PlatformChampion;
 use App\Models\RepublicLeague;
+use App\Models\StudentXpLedger;
 use App\Models\User;
 use App\Services\BaseService;
 use App\Services\V1\LeagueRulesService;
@@ -341,8 +342,49 @@ class AdminRepublicLeagueService extends BaseService
             ->pluck('student_id')
             ->all();
 
-        if (! empty($topScoredIds)) {
-            app(StudentNotificationService::class)->notifyMany($topScoredIds, StudentNotificationType::LEAGUE_XP_AWARDED, [
+        $notifService = app(StudentNotificationService::class);
+
+        // Award Republic League prizes to top 10 competitors
+        foreach (array_slice($topScoredIds, 0, 10) as $index => $sid) {
+            $rank = $index + 1;
+            $bonusPts = match ($rank) {
+                1 => 150,
+                2 => 100,
+                3 => 50,
+                default => 10,
+            };
+
+            StudentXpLedger::awardOnce(
+                (int) $sid,
+                'republic_league_prize',
+                $freshLeague->id * 100 + $rank,
+                $bonusPts,
+                "جائزة المركز #{$rank} في دوري الجمهورية: {$freshLeague->title_ar}"
+            );
+
+            $prizeDescAr = match ($rank) {
+                1 => 'تتويجك بطلاً للجمهورية في سلايدر المنصة + باقة البرو + شهادة تفوق معتمدة + 150 نقطة في إنجازاتك!',
+                2 => 'وصيف الجمهورية + باقة البلس + شهادة تفوق معتمدة + 100 نقطة في إنجازاتك!',
+                3 => 'المركز الثالث على مستوى الجمهورية + شهادة تفوق معتمدة + 50 نقطة في إنجازاتك!',
+                default => "المركز #{$rank} ضمن العشرة الأوائل على مستوى الجمهورية + شهادة تفوق معتمدة + 10 نقاط في إنجازاتك!",
+            };
+
+            $notifService->notify((int) $sid, StudentNotificationType::LEAGUE_XP_AWARDED, [
+                'title_ar' => "تتويجك في دوري الجمهورية (#{$rank})",
+                'title_en' => "Republic League Honor (#{$rank})",
+                'body_ar' => "تهانينا! حققت {$prizeDescAr}",
+                'body_en' => "Congratulations! You finished #{$rank} in the Republic League and won verified honors & bonus points.",
+                'action_url' => '/student/league',
+                'actor_name' => 'إدارة منصة متفوق',
+                'priority' => 'high',
+                'metadata' => ['republicLeagueUuid' => $freshLeague->uuid, 'rank' => $rank, 'bonusPts' => $bonusPts],
+                'dedupe_key' => "n17:rep-top:{$freshLeague->id}:{$sid}",
+            ]);
+        }
+
+        $remainingIds = array_slice($topScoredIds, 10);
+        if (! empty($remainingIds)) {
+            $notifService->notifyMany($remainingIds, StudentNotificationType::LEAGUE_XP_AWARDED, [
                 'title_ar' => "النتائج النهائية لدوري {$league->title_ar}",
                 'title_en' => "Final Results: {$league->title_ar}",
                 'body_ar' => "انتهت جولة {$league->title_ar} وتم اعتماد الترتيب النهائي للأوائل. يمكنك مراجعة مركزك وشهادتك الآن.",

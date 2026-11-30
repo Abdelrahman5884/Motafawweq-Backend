@@ -276,6 +276,9 @@ Route::prefix('v1')->group(function () {
                 Route::post('/exams/{uuid}/submit', [StudentExamTakingController::class, 'submit'])
                     ->whereUuid('uuid')
                     ->middleware(['throttle:exam-submit', 'idempotent']);
+                Route::post('/exams/{uuid}/tab-switch', [StudentExamTakingController::class, 'reportTabSwitch'])
+                    ->whereUuid('uuid')
+                    ->middleware('throttle:student-write');
                 Route::get('/mistake-bank', [StudentExamTakingController::class, 'mistakeBank'])
                     ->middleware(['throttle:student-read', 'student.plan:weak_areas']);
 

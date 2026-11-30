@@ -720,34 +720,71 @@ class TeacherLeagueService extends BaseService
         $notifService = app(StudentNotificationService::class);
         $otherStudentIds = [];
 
+        $durationEnum = $crowned->duration_type ?? LeagueDuration::MONTHLY;
+        $pointsMap = match ($durationEnum) {
+            LeagueDuration::WEEKLY => [1 => 20, 2 => 15, 3 => 10, 'top10' => 5],
+            LeagueDuration::HALF_YEAR => [1 => 150, 2 => 100, 3 => 50, 'top10' => 20],
+            LeagueDuration::FULL_YEAR => [1 => 250, 2 => 175, 3 => 100, 'top10' => 30],
+            default => [1 => 75, 2 => 50, 3 => 25, 'top10' => 10], // Monthly base
+        };
+
         foreach ($crowned->participants as $participant) {
             $sid = (int) $participant->student_id;
             if ($sid <= 0) {
                 continue;
             }
             $rank = (int) $participant->rank;
-            if ($rank >= 1 && $rank <= 3) {
-                $medalAr = match ($rank) {
-                    1 => 'المركز الأول',
-                    2 => 'المركز الثاني',
-                    default => 'المركز الثالث',
+            if ($rank >= 1 && $rank <= 10) {
+                $bonusPoints = match ($rank) {
+                    1 => $pointsMap[1],
+                    2 => $pointsMap[2],
+                    3 => $pointsMap[3],
+                    default => $pointsMap['top10'],
                 };
-                $medalEn = match ($rank) {
-                    1 => '1st Place',
-                    2 => '2nd Place',
-                    default => '3rd Place',
-                };
-                $notifService->notify($sid, StudentNotificationType::LEAGUE_XP_AWARDED, [
-                    'title_ar' => "تتويجك بـ {$medalAr} في الدوري",
-                    'title_en' => "League Crowned: {$medalEn}",
-                    'body_ar' => "أعلن أ/ {$teacher->name} نتائج {$crowned->title_ar} وحققت {$medalAr} برصيد {$participant->xp_points} نقطة. يمكنك استلام شهادتك الآن.",
-                    'body_en' => "{$teacher->name} crowned \"{$crowned->title_ar}\". You finished {$medalEn} with {$participant->xp_points} XP.",
-                    'action_url' => '/student/league',
-                    'actor_name' => $teacher->name,
-                    'priority' => 'high',
-                    'metadata' => ['leagueUuid' => $crowned->uuid, 'rank' => $rank, 'xp' => (int) $participant->xp_points],
-                    'dedupe_key' => "n17:crown:{$crowned->id}",
-                ]);
+
+                StudentXpLedger::awardOnce(
+                    $sid,
+                    'league_conclusion_prize',
+                    $crowned->id * 100 + $rank,
+                    $bonusPoints,
+                    "مكافأة تفوق المركز {$rank} في دوري: {$crowned->title_ar}"
+                );
+
+                if ($rank <= 3) {
+                    $medalAr = match ($rank) {
+                        1 => 'المركز الأول',
+                        2 => 'المركز الثاني',
+                        default => 'المركز الثالث',
+                    };
+                    $medalEn = match ($rank) {
+                        1 => '1st Place',
+                        2 => '2nd Place',
+                        default => '3rd Place',
+                    };
+                    $notifService->notify($sid, StudentNotificationType::LEAGUE_XP_AWARDED, [
+                        'title_ar' => "تتويجك بـ {$medalAr} في الدوري",
+                        'title_en' => "League Crowned: {$medalEn}",
+                        'body_ar' => "أعلن أ/ {$teacher->name} نتائج {$crowned->title_ar} وحققت {$medalAr} برصيد {$participant->xp_points} نقطة، وحصلت على شهادة تفوق معتمدة و+{$bonusPoints} نقطة في إنجازاتك.",
+                        'body_en' => "{$teacher->name} crowned \"{$crowned->title_ar}\". You finished {$medalEn} with {$participant->xp_points} XP and earned +{$bonusPoints} achievement points & certificate.",
+                        'action_url' => '/student/league',
+                        'actor_name' => $teacher->name,
+                        'priority' => 'high',
+                        'metadata' => ['leagueUuid' => $crowned->uuid, 'rank' => $rank, 'xp' => (int) $participant->xp_points, 'bonusPoints' => $bonusPoints],
+                        'dedupe_key' => "n17:crown:{$crowned->id}",
+                    ]);
+                } else {
+                    $notifService->notify($sid, StudentNotificationType::LEAGUE_XP_AWARDED, [
+                        'title_ar' => 'تأهلك ضمن العشرة الأوائل في الدوري',
+                        'title_en' => 'Top 10 League Finalist Award',
+                        'body_ar' => "أعلن أ/ {$teacher->name} ختام {$crowned->title_ar} وتأهلت بالمركز #{$rank}. حصلت على شهادة تفوق معتمدة و+{$bonusPoints} نقاط في إنجازاتك.",
+                        'body_en' => "{$teacher->name} concluded \"{$crowned->title_ar}\". You finished in Top 10 (#{$rank}) and received a certificate & +{$bonusPoints} achievement points.",
+                        'action_url' => '/student/league',
+                        'actor_name' => $teacher->name,
+                        'priority' => 'high',
+                        'metadata' => ['leagueUuid' => $crowned->uuid, 'rank' => $rank, 'bonusPoints' => $bonusPoints],
+                        'dedupe_key' => "n17:crown-top10:{$crowned->id}:{$sid}",
+                    ]);
+                }
             } else {
                 $otherStudentIds[] = $sid;
             }

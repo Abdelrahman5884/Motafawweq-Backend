@@ -9,6 +9,7 @@ use App\Enums\ParentNotificationType;
 use App\Enums\RiskLevel;
 use App\Enums\RiskSignalStatus;
 use App\Enums\TeacherNotificationType;
+use App\Models\CourseLeague;
 use App\Models\Exam;
 use App\Models\ExamQuestion;
 use App\Models\ExamSubmission;
@@ -466,18 +467,46 @@ class StudentExamTakingService extends BaseService
 
             // Award immutable league points strictly by official rules:
             // True/False correct (+1), MCQ correct (+3), Full Mark 100% bonus (+3 when auto-graded)
+            // USER RULE: Points go EXCLUSIVELY to the subject league for this course.
+            // If the subject does NOT have an active league, the exam awards 0 league points!
             $submission->load('answers.question:id,type');
             $pointsBreakdown = $this->leagueRulesService->calculateExamSubmissionPoints($submission, includeEssay: false);
-            $xpPoints = (int) $pointsBreakdown['totalPoints'];
+            $rawCalculatedPoints = (int) $pointsBreakdown['totalPoints'];
+            $xpPoints = 0;
             $xpEntry = null;
 
-            if ($xpPoints > 0) {
+            $now = Carbon::now();
+            $hasActiveSubjectLeague = false;
+            if ($exam->course_id) {
+                $hasActiveSubjectLeague = CourseLeague::query()
+                    ->where('is_active', true)
+                    ->whereNull('crowned_at')
+                    ->where(function ($q) use ($now) {
+                        $q->whereNull('starts_at')->orWhere('starts_at', '<=', $now);
+                    })
+                    ->where(function ($q) use ($now) {
+                        $q->whereNull('ends_at')->orWhere('ends_at', '>=', $now);
+                    })
+                    ->where(function ($q) use ($exam) {
+                        $q->where('course_id', $exam->course_id);
+                        if ($exam->course && $exam->course->subject_ar) {
+                            $q->orWhereHas('course', function ($sub) use ($exam) {
+                                $sub->where('subject_ar', $exam->course->subject_ar);
+                            });
+                        }
+                    })
+                    ->exists();
+            }
+
+            if ($hasActiveSubjectLeague && $rawCalculatedPoints > 0) {
+                $xpPoints = $rawCalculatedPoints;
+                $subjectLabel = $exam->course?->subject_ar ? "دوري مادة {$exam->course->subject_ar}" : 'دوري المادة';
                 $xpEntry = StudentXpLedger::awardOnce(
                     $student->id,
                     'exam_submitted',
                     $submission->id,
                     $xpPoints,
-                    "إتمام امتحان: {$exam->title_ar}"
+                    "إتمام امتحان ({$subjectLabel}): {$exam->title_ar}"
                 );
 
                 if ($xpEntry && $xpEntry->wasRecentlyCreated) {
@@ -591,6 +620,67 @@ class StudentExamTakingService extends BaseService
         }
 
         return $submitted;
+    }
+
+    /**
+     * Record anti-cheat tab-switching / window blur telemetry in real time
+     * and immediately dispatch a proctoring alert to the teacher of the exam.
+     */
+    public function recordTabSwitch(User $student, string $examUuid, int $switchCount = 1): array
+    {
+        /** @var Exam|null $exam */
+        $exam = Exam::with(['course:id,title_ar,subject_ar'])->where('uuid', $examUuid)->first();
+        if (! $exam) {
+            throw (new ModelNotFoundException)->setModel(Exam::class, [$examUuid]);
+        }
+
+        $this->accessService->assertCanAccess($student, $exam, (int) $exam->teacher_id, $exam->course_id ? (int) $exam->course_id : null);
+
+        $submission = ExamSubmission::where('exam_id', $exam->id)
+            ->where('student_id', $student->id)
+            ->where('status', ExamSubmissionStatus::IN_PROGRESS)
+            ->first();
+
+        $count = max(1, $switchCount);
+        if ($submission) {
+            $submission->increment('tab_switches_count');
+            $count = (int) $submission->tab_switches_count;
+        }
+
+        if ($exam->teacher_id) {
+            $riskLevel = $count >= 3 ? RiskLevel::HIGH : RiskLevel::MEDIUM;
+            StudentRiskSignal::create([
+                'teacher_id' => $exam->teacher_id,
+                'student_id' => $student->id,
+                'risk_level' => $riskLevel,
+                'risk_reasons_ar' => "خروج من شاشة الامتحان ({$count} مرات) أثناء أداء «{$exam->title_ar}»",
+                'status' => RiskSignalStatus::DETECTED,
+            ]);
+
+            app(TeacherNotificationService::class)->notify((int) $exam->teacher_id, TeacherNotificationType::AT_RISK_STUDENT_ALERT, [
+                'title_ar' => 'تنبيه مراقبة: خروج الطالب من نافذة الامتحان',
+                'title_en' => 'Proctoring Alert: Student Left Exam Window',
+                'body_ar' => "رصد النظام خروج الطالب «{$student->name}» من نافذة امتحان «{$exam->title_ar}» وفتح نافذة أخرى (التبديل رقم {$count}).",
+                'body_en' => "Student {$student->name} navigated away from \"{$exam->title_en}\" (tab switch #{$count}).",
+                'action_url' => '/teacher/exams',
+                'actor_name' => $student->name,
+                'priority' => 'urgent',
+                'metadata' => [
+                    'examUuid' => $exam->uuid,
+                    'examTitle' => $exam->title_ar,
+                    'studentId' => $student->id,
+                    'studentName' => $student->name,
+                    'tabSwitches' => $count,
+                ],
+                'dedupe_key' => "t-proctor:{$exam->id}:{$student->id}:{$count}",
+            ]);
+        }
+
+        return [
+            'examUuid' => $exam->uuid,
+            'tabSwitchesCount' => $count,
+            'alertSentToTeacher' => (bool) $exam->teacher_id,
+        ];
     }
 
     /**

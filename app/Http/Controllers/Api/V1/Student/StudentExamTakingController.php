@@ -78,6 +78,22 @@ class StudentExamTakingController extends BaseApiController
     }
 
     /**
+     * POST /api/v1/student/exams/{uuid}/tab-switch
+     * Report anti-cheat tab-switching / window blur event in real time and alert teacher.
+     */
+    public function reportTabSwitch(Request $request, string $uuid): JsonResponse
+    {
+        $switchCount = (int) $request->input('switch_count', 1);
+        $result = $this->examTakingService->recordTabSwitch(
+            $this->authenticatedUser(),
+            $uuid,
+            $switchCount
+        );
+
+        return $this->successResponse($result, 'تم تسجيل تنبيه المراقبة وإشعار معلم المادة بنجاح');
+    }
+
+    /**
      * GET /api/v1/student/mistake-bank
      * Retrieve objective questions answered wrong across graded exams for revision.
      */

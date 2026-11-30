@@ -9,6 +9,8 @@ use App\Enums\ExamSubmissionStatus;
 use App\Enums\TokenType;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
+use App\Models\Course;
+use App\Models\CourseLeague;
 use App\Models\Exam;
 use App\Models\ExamQuestion;
 use App\Models\ExamSubmission;
@@ -79,8 +81,26 @@ class StudentExamWorkspaceTest extends TestCase
 
         $this->enrollStudent($student, $teacher);
 
+        $course = Course::create([
+            'teacher_id' => $teacher->id,
+            'title_ar' => 'الفيزياء الكهربية',
+            'subject_ar' => 'الفيزياء',
+            'grade_ar' => 'الصف الثالث الثانوي',
+            'price_egp' => 200,
+        ]);
+
+        CourseLeague::create([
+            'teacher_id' => $teacher->id,
+            'course_id' => $course->id,
+            'title_ar' => 'دوري مادة الفيزياء',
+            'is_active' => true,
+            'starts_at' => now()->subDay(),
+            'ends_at' => now()->addDays(30),
+        ]);
+
         $exam = Exam::create([
             'teacher_id' => $teacher->id,
+            'course_id' => $course->id,
             'title_ar' => 'اختبار الفصل الأول شامل',
             'course_title_ar' => 'الفيزياء الكهربية',
             'duration_minutes' => 30,

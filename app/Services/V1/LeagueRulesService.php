@@ -300,48 +300,126 @@ class LeagueRulesService
             default => $isGeneral ? 'End of Round' : 'End of Month',
         };
 
+        // USER SPECIFICATION:
+        // دوري الجمهورية:
+        // الأول: في السلايدر + شهادة + باقة البرو + 150 نقطة في الإنجازات
+        // الثاني: باقة البلس + شهادة + 100 نقطة في الإنجازات
+        // الثالث: شهادة + 50 نقطة في الإنجازات
+        // باقي العشرة (4-10): شهادات + 10 نقاط في الإنجازات
+        if ($isGeneral) {
+            return [
+                [
+                    'rankRange' => '1',
+                    'rankAr' => 'المركز الأول (#1) — بطل الجمهورية',
+                    'rankEn' => '1st Place (#1) — Republic Champion',
+                    'titleAr' => 'التتويج في سلايدر الصفحة الرئيسية + شهادة تفوق معتمدة + باقة البرو + 150 نقطة في الإنجازات',
+                    'titleEn' => 'Featured in Homepage Hero Slider + Verified Certificate + PRO Plan + 150 Achievement Points',
+                    'cadenceAr' => $cadenceAr,
+                    'cadenceEn' => $cadenceEn,
+                    'pointsBonus' => 150,
+                    'hasCertificate' => true,
+                    'planAward' => 'pro',
+                    'featuredInSlider' => true,
+                ],
+                [
+                    'rankRange' => '2',
+                    'rankAr' => 'المركز الثاني (#2) — وصيف الجمهورية',
+                    'rankEn' => '2nd Place (#2) — Republic Runner-up',
+                    'titleAr' => 'باقة المتفوقين البلس + شهادة تفوق معتمدة + 100 نقطة في الإنجازات',
+                    'titleEn' => 'PLUS Plan Subscription + Verified Certificate + 100 Achievement Points',
+                    'cadenceAr' => $cadenceAr,
+                    'cadenceEn' => $cadenceEn,
+                    'pointsBonus' => 100,
+                    'hasCertificate' => true,
+                    'planAward' => 'plus',
+                    'featuredInSlider' => false,
+                ],
+                [
+                    'rankRange' => '3',
+                    'rankAr' => 'المركز الثالث (#3)',
+                    'rankEn' => '3rd Place (#3)',
+                    'titleAr' => 'شهادة تفوق معتمدة + 50 نقطة في الإنجازات',
+                    'titleEn' => 'Verified Certificate + 50 Achievement Points',
+                    'cadenceAr' => $cadenceAr,
+                    'cadenceEn' => $cadenceEn,
+                    'pointsBonus' => 50,
+                    'hasCertificate' => true,
+                    'planAward' => null,
+                    'featuredInSlider' => false,
+                ],
+                [
+                    'rankRange' => '4-10',
+                    'rankAr' => 'المراكز من الرابع إلى العاشر (#4 — #10)',
+                    'rankEn' => 'Top 10 (#4 – #10)',
+                    'titleAr' => 'شهادات تفوق معتمدة لجميع المتأهلين + 10 نقاط في الإنجازات',
+                    'titleEn' => 'Verified Certificate for all finalists + 10 Achievement Points',
+                    'cadenceAr' => $cadenceAr,
+                    'cadenceEn' => $cadenceEn,
+                    'pointsBonus' => 10,
+                    'hasCertificate' => true,
+                    'planAward' => null,
+                    'featuredInSlider' => false,
+                ],
+            ];
+        }
+
+        // الدوريات التانية (دوري المادة / الشهري):
+        // الأول: شهادة + 75 نقطة
+        // الثاني: شهادة + 50 نقطة
+        // الثالث: شهادة + 25 نقطة
+        // باقي العشرة (4-10): شهادة + 10 نقاط
+        // النقط محسوبة حسب مدة الدوري (أسبوعي/شهري/نصف عام/عام كامل)
+        $pointsMap = match ($durationEnum) {
+            LeagueDuration::WEEKLY => [1 => 20, 2 => 15, 3 => 10, 'top10' => 5],
+            LeagueDuration::HALF_YEAR => [1 => 150, 2 => 100, 3 => 50, 'top10' => 20],
+            LeagueDuration::FULL_YEAR => [1 => 250, 2 => 175, 3 => 100, 'top10' => 30],
+            default => [1 => 75, 2 => 50, 3 => 25, 'top10' => 10], // Monthly base
+        };
+
         return [
             [
                 'rankRange' => '1',
-                'rankAr' => 'المركز الأول (#1)',
-                'rankEn' => '1st Place (#1)',
-                'titleAr' => $isGeneral
-                    ? 'وسام «بطل الجمهورية» وتصدر منصة التتويج + شهادة تفوق رسمية موثّقة'
-                    : 'وسام «بطل الكورس» وتصدر لوحة الشرف + شهادة تفوق معتمدة من المعلم',
-                'titleEn' => $isGeneral
-                    ? 'National Champion badge, #1 Podium spotlight & verified honor certificate'
-                    : 'Course Champion badge, #1 Podium spotlight & teacher honor certificate',
+                'rankAr' => 'المركز الأول (#1) — بطل المادة والكورس',
+                'rankEn' => '1st Place (#1) — Course Champion',
+                'titleAr' => "شهادة تفوق معتمدة من المعلم + {$pointsMap[1]} نقطة في الإنجازات",
+                'titleEn' => "Teacher Verified Certificate + {$pointsMap[1]} Achievement Points",
                 'cadenceAr' => $cadenceAr,
                 'cadenceEn' => $cadenceEn,
+                'pointsBonus' => $pointsMap[1],
+                'hasCertificate' => true,
             ],
             [
                 'rankRange' => '2',
-                'rankAr' => 'المركز الثاني (#2)',
-                'rankEn' => '2nd Place (#2)',
-                'titleAr' => $isGeneral
-                    ? 'وسام «وصيف الجمهورية» الفضي + شهادة تقدير موثّقة'
-                    : 'وسام «وصيف الكورس» الفضي + تكريم في منصة التتويج',
-                'titleEn' => 'Runner-up silver honor badge & podium recognition',
+                'rankAr' => 'المركز الثاني (#2) — وصيف الكورس',
+                'rankEn' => '2nd Place (#2) — Course Runner-up',
+                'titleAr' => "شهادة تفوق معتمدة من المعلم + {$pointsMap[2]} نقطة في الإنجازات",
+                'titleEn' => "Teacher Verified Certificate + {$pointsMap[2]} Achievement Points",
                 'cadenceAr' => $cadenceAr,
                 'cadenceEn' => $cadenceEn,
+                'pointsBonus' => $pointsMap[2],
+                'hasCertificate' => true,
             ],
             [
                 'rankRange' => '3',
                 'rankAr' => 'المركز الثالث (#3)',
                 'rankEn' => '3rd Place (#3)',
-                'titleAr' => 'وسام «المركز الثالث» البرونزي + تثبيت الاسم في منصة التتويج',
-                'titleEn' => '3rd Place bronze honor badge & podium spotlight',
+                'titleAr' => "شهادة تفوق معتمدة من المعلم + {$pointsMap[3]} نقطة في الإنجازات",
+                'titleEn' => "Teacher Verified Certificate + {$pointsMap[3]} Achievement Points",
                 'cadenceAr' => $cadenceAr,
                 'cadenceEn' => $cadenceEn,
+                'pointsBonus' => $pointsMap[3],
+                'hasCertificate' => true,
             ],
             [
                 'rankRange' => '4-10',
-                'rankAr' => 'المراكز #4 إلى #10',
+                'rankAr' => 'المراكز من الرابع إلى العاشر (#4 — #10)',
                 'rankEn' => 'Top 10 (#4 – #10)',
-                'titleAr' => 'تفعيل استحقاق «شهادة أبطال الدوري» تلقائياً داخل صفحة الشهادات',
-                'titleEn' => 'Automatically unlocks League Champions certificate eligibility',
+                'titleAr' => "شهادات تفوق معتمدة للأوائل + {$pointsMap['top10']} نقاط في الإنجازات",
+                'titleEn' => "Teacher Verified Certificates + {$pointsMap['top10']} Achievement Points",
                 'cadenceAr' => $cadenceAr,
                 'cadenceEn' => $cadenceEn,
+                'pointsBonus' => $pointsMap['top10'],
+                'hasCertificate' => true,
             ],
         ];
     }
@@ -593,29 +671,24 @@ class LeagueRulesService
      */
     public function creditActiveLeagues(User $student, int $xpDelta, ?int $teacherId = null, ?int $courseId = null): void
     {
-        if ($xpDelta <= 0 || ($teacherId === null && $courseId === null)) {
+        // USER RULE: Exam points go EXCLUSIVELY to the subject/course league!
+        // If courseId is null or xpDelta <= 0, do not credit any generic league.
+        if ($xpDelta <= 0 || $courseId === null) {
             return;
         }
 
         $now = Carbon::now();
         $activeLeagues = CourseLeague::query()
             ->where('is_active', true)
+            ->whereNull('crowned_at')
             ->where(function ($q) use ($now) {
                 $q->whereNull('starts_at')->orWhere('starts_at', '<=', $now);
             })
             ->where(function ($q) use ($now) {
                 $q->whereNull('ends_at')->orWhere('ends_at', '>=', $now);
             })
-            ->where(function ($q) use ($teacherId, $courseId) {
-                if ($teacherId !== null) {
-                    $q->where('teacher_id', $teacherId);
-                }
-                if ($courseId !== null) {
-                    $q->where(function ($sub) use ($courseId) {
-                        $sub->where('course_id', $courseId)->orWhereNull('course_id');
-                    });
-                }
-            })
+            ->where('course_id', $courseId)
+            ->when($teacherId !== null, fn ($q) => $q->where('teacher_id', $teacherId))
             ->get();
 
         if ($activeLeagues->isEmpty()) {
