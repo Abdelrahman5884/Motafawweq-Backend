@@ -30,6 +30,7 @@ return [
 
     'allowed_origins_patterns' => [
         '#^https://motafawweq(-[a-z0-9-]+)?\.vercel\.app$#',
+        '#^https://[a-z0-9-]+\.ngrok-free\.(app|dev)$#',
     ],
 
     'allowed_headers' => [
@@ -41,6 +42,7 @@ return [
         'X-Locale',
         'X-XSRF-TOKEN',
         'Idempotency-Key',
+        'ngrok-skip-browser-warning',
     ],
 
     'exposed_headers' => [
