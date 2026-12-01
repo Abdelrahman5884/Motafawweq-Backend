@@ -98,7 +98,6 @@ class StudentGroupScheduleService extends BaseService
                 'joinMethodLabelAr' => $joinMethodEnum?->labelAr() ?? 'كود الانضمام',
                 'isTeacherInvite' => $isTeacherInvite,
                 'studentBarcode' => $isEnrolled ? $enrollment->student_barcode : null,
-                'studentPasscode' => $isEnrolled ? $enrollment->student_passcode : null,
                 'attendanceRate' => (int) $enrollment->attendance_rate,
                 'attendedSessions' => (int) $enrollment->attended_sessions,
                 'totalSessions' => (int) $enrollment->total_sessions,

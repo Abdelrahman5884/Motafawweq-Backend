@@ -8,6 +8,7 @@ use App\Enums\ExamQuestionType;
 use App\Enums\ExamStatus;
 use App\Enums\ExamSubmissionStatus;
 use App\Enums\LessonAttachmentType;
+use App\Enums\LessonMediaMode;
 use App\Enums\LessonStatus;
 use App\Enums\TokenType;
 use App\Enums\UserRole;
@@ -372,5 +373,67 @@ class StudentLessonWorkspaceTest extends TestCase
         // Owner deletes cleanly
         Sanctum::actingAs($studentA, [TokenType::ACCESS->value]);
         $this->deleteJson("/api/v1/student/lessons/notes/{$noteUuid}")->assertOk();
+    }
+
+    public function test_lesson_media_stream_returns_audio_content_type_and_enforces_signatures_and_enrollment(): void
+    {
+        Storage::fake('local');
+
+        $teacher = $this->createTeacher();
+        $studentA = $this->createStudent('طالب مسجل');
+        $studentB = $this->createStudent('طالب غير مسجل');
+
+        $course = Course::create([
+            'teacher_id' => $teacher->id,
+            'title_ar' => 'الأحياء للثانوية العامة',
+            'subject_ar' => 'الأحياء',
+            'grade_ar' => 'الصف الثالث الثانوي',
+            'status' => CourseStatus::PUBLISHED,
+        ]);
+        $this->enrollStudent($studentA, $teacher, $course);
+
+        $fakeBytes = str_repeat('AUDIOBYTES', 50);
+        Storage::disk('local')->put('lessons/audio/test-clip.mp3', $fakeBytes);
+
+        $lesson = Lesson::create([
+            'teacher_id' => $teacher->id,
+            'course_id' => $course->id,
+            'title_ar' => 'حصة صوتية للاختبار',
+            'status' => LessonStatus::PUBLISHED,
+            'media_mode' => LessonMediaMode::AUDIO,
+            'media_disk' => 'local',
+            'media_path' => 'lessons/audio/test-clip.mp3',
+            'media_mime_type' => 'audio/mpeg',
+            'media_original_name' => 'test-clip.mp3',
+        ]);
+
+        // 1. Non-enrolled student is blocked from lesson detail (403)
+        Sanctum::actingAs($studentB, [TokenType::ACCESS->value]);
+        $this->getJson("/api/v1/student/lessons/{$lesson->uuid}")->assertForbidden();
+
+        // 2. Enrolled student gets a valid signed relative mediaUrl
+        Sanctum::actingAs($studentA, [TokenType::ACCESS->value]);
+        $detail = $this->getJson("/api/v1/student/lessons/{$lesson->uuid}")->assertOk();
+        $signedUrl = (string) $detail->json('data.mediaUrl');
+        $this->assertStringContainsString('/api/v1/media/student-lessons/', $signedUrl);
+        $this->assertStringContainsString('signature=', $signedUrl);
+
+        // 3. Valid signed URL returns 200 with audio/* content-type (never text/html)
+        $streamRes = $this->get($signedUrl);
+        $streamRes->assertOk();
+        $contentType = strtolower((string) $streamRes->headers->get('Content-Type'));
+        $this->assertStringStartsWith('audio/', $contentType);
+        $this->assertStringNotContainsString('text/html', $contentType);
+
+        // 4. Bad or missing signature returns 403 JSON (never 200 HTML)
+        $badRes = $this->getJson("/api/v1/media/student-lessons/{$lesson->uuid}/media/stream?expires=9999999999&signature=invalid");
+        $badRes->assertForbidden();
+        $this->assertStringContainsString('application/json', strtolower((string) $badRes->headers->get('Content-Type')));
+
+        // 5. Missing file on disk returns 404 JSON
+        Storage::disk('local')->delete('lessons/audio/test-clip.mp3');
+        $missingRes = $this->getJson($signedUrl);
+        $missingRes->assertNotFound();
+        $this->assertStringContainsString('application/json', strtolower((string) $missingRes->headers->get('Content-Type')));
     }
 }

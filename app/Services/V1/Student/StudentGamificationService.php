@@ -319,6 +319,7 @@ class StudentGamificationService extends BaseService
                     $q->orWhereIn('course_id', $entitlements['course_ids']);
                 }
             })
+            ->orderByDesc('is_active')
             ->latest()
             ->get();
 

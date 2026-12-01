@@ -12,6 +12,7 @@ use App\Models\ExamSubmission;
 use App\Models\Homework;
 use App\Models\HomeworkSubmission;
 use App\Models\Lesson;
+use App\Models\MinistryExamAttempt;
 use App\Models\StudentLessonProgress;
 use App\Models\StudentStudySession;
 use App\Models\StudentXpLedger;
@@ -505,6 +506,16 @@ class StudentDashboardService extends BaseService
             ];
         }
 
+        $completedExamSubmissionsCount = ExamSubmission::forStudent($student->id)
+            ->whereIn('status', [ExamSubmissionStatus::SUBMITTED, ExamSubmissionStatus::GRADED])
+            ->count();
+
+        $completedMinistryAttemptsCount = class_exists(MinistryExamAttempt::class)
+            ? MinistryExamAttempt::where('student_id', $student->id)
+                ->whereNotNull('submitted_at')
+                ->count()
+            : 0;
+
         return [
             'kpis' => [
                 'enrolledGroupsCount' => count($entitlements['group_ids']),
@@ -515,7 +526,7 @@ class StudentDashboardService extends BaseService
                 'studyMinutesToday' => $activity['activeMinutesToday'],
                 'studySecondsToday' => $activity['activeSecondsToday'],
                 'avgExamPercentage' => $avgExamPercent,
-                'examsCompletedCount' => $gradedSubmissions->count(),
+                'examsCompletedCount' => $completedExamSubmissionsCount + $completedMinistryAttemptsCount,
                 'fullMarkExamsCount' => $fullMarkExamsCount,
                 'streakDays' => $activity['streakDays'],
                 'longestStreakDays' => $activity['longestStreakDays'],

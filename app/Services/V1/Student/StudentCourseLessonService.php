@@ -25,6 +25,7 @@ use App\Models\StudentXpLedger;
 use App\Models\TeacherPayoutAccount;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\V1\Teacher\TeacherCourseService;
 use App\Support\MinistryCurriculumCatalog;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -222,7 +223,10 @@ class StudentCourseLessonService extends BaseService
                     'titleAr' => $course->title_ar,
                     'titleEn' => $course->title_en ?: $course->title_ar,
                     'subjectAr' => $course->subject_ar ?: $course->grade_ar,
-                    'subjectEn' => $course->subject_en ?: ($course->subject_ar ?: $course->grade_ar),
+                    'subjectEn' => TeacherCourseService::resolveSubjectEn(
+                        $course->subject_ar ?: $course->grade_ar,
+                        $course->subject_en
+                    ),
                     'stage' => $course->stage_name_ar ?: (string) ($course->stage_id ?? ''),
                     'gradeAr' => $normalizedGrade ?? ($course->grade_ar ?: ''),
                     'isSameGrade' => $isSameGrade,
@@ -359,7 +363,8 @@ class StudentCourseLessonService extends BaseService
             $mediaUrl = URL::temporarySignedRoute(
                 'api.v1.student.lessons.media.stream',
                 now()->addMinutes(120),
-                ['uuid' => $lesson->uuid]
+                ['uuid' => $lesson->uuid],
+                absolute: false
             );
         } elseif (! empty($lesson->embed_url)) {
             $mediaUrl = $lesson->embed_url;
@@ -372,12 +377,14 @@ class StudentCourseLessonService extends BaseService
             $inlineUrl = URL::temporarySignedRoute(
                 'api.v1.student.lessons.attachments.stream',
                 now()->addMinutes(120),
-                ['uuid' => $lesson->uuid, 'attachmentUuid' => $att->uuid]
+                ['uuid' => $lesson->uuid, 'attachmentUuid' => $att->uuid],
+                absolute: false
             );
             $downloadUrl = URL::temporarySignedRoute(
                 'api.v1.student.lessons.attachments.stream',
                 now()->addMinutes(120),
-                ['uuid' => $lesson->uuid, 'attachmentUuid' => $att->uuid, 'download' => 1]
+                ['uuid' => $lesson->uuid, 'attachmentUuid' => $att->uuid, 'download' => 1],
+                absolute: false
             );
             $sizeKb = max(1, (int) round(((int) $att->file_size_bytes) / 1024));
             $sizeLabel = $att->file_size_label ?: ($sizeKb >= 1024 ? round($sizeKb / 1024, 1).' MB' : "{$sizeKb} KB");

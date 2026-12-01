@@ -82,7 +82,6 @@ class StudentGroupScheduleController extends BaseApiController
             'groupId' => $enrollment->group?->uuid,
             'enrollmentStatus' => $enrollment->status?->value ?? (string) $enrollment->status,
             'studentBarcode' => $enrollment->student_barcode,
-            'studentPasscode' => $enrollment->student_passcode,
         ], 'تم قبول دعوة المعلم والانضمام للمجموعة بنجاح!');
     }
 

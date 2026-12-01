@@ -160,24 +160,58 @@ class TeacherRosterService extends BaseService
         $clean = trim($query);
         $safeLimit = min(50, max(1, $limit));
 
+        // Scope strictly to this teacher's own students to prevent cross-teacher PII leakage.
+        // External platform students can ONLY be looked up by exact student_code or exact email.
+        $myStudentIds = GroupEnrollment::query()
+            ->join('study_groups', 'study_groups.id', '=', 'group_enrollments.study_group_id')
+            ->where('study_groups.teacher_id', $teacher->id)
+            ->whereNull('study_groups.deleted_at')
+            ->whereNull('group_enrollments.deleted_at')
+            ->distinct()
+            ->pluck('group_enrollments.student_id')
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
         $builder = User::query()
             ->where('role', UserRole::STUDENT->value)
             ->where('status', UserStatus::ACTIVE->value)
             ->with(['parents', 'studentProfile:student_id,grade_ar']);
 
-        if ($clean !== '') {
-            $builder->where(function ($q) use ($clean) {
-                $q->where('name', 'like', "%{$clean}%")
-                    ->orWhere('email', 'like', "%{$clean}%")
-                    ->orWhere('phone', 'like', "%{$clean}%")
-                    ->orWhere('student_code', 'like', "%{$clean}%");
+        if ($clean === '') {
+            if (empty($myStudentIds)) {
+                return new Collection;
+            }
+            $builder->whereIn('id', $myStudentIds);
+        } else {
+            $cleanLower = mb_strtolower($clean);
+            $builder->where(function ($q) use ($clean, $cleanLower, $myStudentIds) {
+                if (! empty($myStudentIds)) {
+                    $q->where(function ($own) use ($clean, $myStudentIds) {
+                        $own->whereIn('id', $myStudentIds)
+                            ->where(function ($match) use ($clean) {
+                                $match->where('name', 'like', "%{$clean}%")
+                                    ->orWhere('email', 'like', "%{$clean}%")
+                                    ->orWhere('phone', 'like', "%{$clean}%")
+                                    ->orWhere('student_code', 'like', "%{$clean}%");
+                            });
+                    });
+                }
+
+                // Exact student_code or exact email lookup for inviting a new student
+                $q->orWhereRaw('LOWER(student_code) = ?', [$cleanLower])
+                    ->orWhereRaw('LOWER(email) = ?', [$cleanLower]);
             });
         }
+
+        $myIdSet = array_flip($myStudentIds);
 
         return $builder
             ->orderByDesc('id')
             ->limit($safeLimit)
-            ->get();
+            ->get()
+            ->each(function (User $u) use ($myIdSet) {
+                $u->setAttribute('is_enrolled_with_teacher', isset($myIdSet[(int) $u->id]));
+            });
     }
 
     /**

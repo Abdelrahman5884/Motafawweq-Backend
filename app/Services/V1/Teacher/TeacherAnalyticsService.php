@@ -585,8 +585,8 @@ class TeacherAnalyticsService extends BaseService
         $confirmedRevenueEgp = round((float) ($paymentAgg?->confirmed_revenue ?? 0), 2);
         $confirmedPaymentsCount = (int) ($paymentAgg?->confirmed_count ?? 0);
         $pendingPaymentsCount = (int) ($paymentAgg?->pending_count ?? 0);
-        $revenueSource = $confirmedRevenueEgp > 0 ? 'confirmed_payments' : 'estimated_groups';
-        $headlineRevenueEgp = $confirmedRevenueEgp > 0 ? $confirmedRevenueEgp : $estimatedGroupRevenue;
+        $revenueSource = 'confirmed_payments';
+        $headlineRevenueEgp = $confirmedRevenueEgp;
 
         // 4. Overall graded exam mastery + courses/lessons counts + pending grading counts
         $avgExamPct = ExamSubmission::whereHas('exam', fn ($q) => $q->where('teacher_id', $teacher->id))

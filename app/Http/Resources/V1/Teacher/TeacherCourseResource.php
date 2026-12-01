@@ -4,6 +4,7 @@ namespace App\Http\Resources\V1\Teacher;
 
 use App\Enums\CourseStatus;
 use App\Http\Resources\BaseJsonResource;
+use App\Services\V1\Teacher\TeacherCourseService;
 use Illuminate\Http\Request;
 
 class TeacherCourseResource extends BaseJsonResource
@@ -46,7 +47,10 @@ class TeacherCourseResource extends BaseJsonResource
             'stageId' => $this->stage_id,
             'gradeAr' => $this->grade_ar,
             'subjectAr' => $this->subject_ar,
-            'subjectEn' => $this->subject_en ?? $this->subject_ar,
+            'subjectEn' => TeacherCourseService::resolveSubjectEn(
+                $this->subject_ar,
+                $this->subject_en
+            ),
             'priceEgp' => (float) $this->price_egp,
             'studentsCount' => $studentsCount,
             'lessonsCount' => $lessonsCount,

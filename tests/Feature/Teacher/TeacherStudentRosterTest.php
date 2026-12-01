@@ -105,11 +105,18 @@ class TeacherStudentRosterTest extends TestCase
 
         Sanctum::actingAs($teacher, [TokenType::ACCESS->value]);
 
-        $response = $this->getJson('/api/v1/teacher/students/search?q=مريم');
+        // Broad name search must NOT leak unenrolled platform students
+        $this->getJson('/api/v1/teacher/students/search?q=مريم')
+            ->assertOk()
+            ->assertJsonCount(0, 'data');
+
+        // Exact email lookup finds the student while masking phone PII
+        $response = $this->getJson('/api/v1/teacher/students/search?q=mariam@motafawweq.com');
 
         $response->assertOk()
             ->assertJsonCount(1, 'data')
-            ->assertJsonPath('data.0.name', 'مريم عادل شنودة');
+            ->assertJsonPath('data.0.name', 'مريم عادل شنودة')
+            ->assertJsonPath('data.0.phone', null);
     }
 
     public function test_teacher_can_invite_student_directly_to_group(): void
@@ -341,8 +348,13 @@ class TeacherStudentRosterTest extends TestCase
 
         Sanctum::actingAs($teacher, [TokenType::ACCESS->value]);
 
-        // Empty search returns active students and avatar is null (no fake Unsplash fallback)
-        $searchRes = $this->getJson('/api/v1/teacher/students/search');
+        // Empty search must NOT leak unenrolled platform students
+        $this->getJson('/api/v1/teacher/students/search')
+            ->assertOk()
+            ->assertJsonCount(0, 'data');
+
+        // Exact email search returns the student with null avatar (no fake Unsplash fallback)
+        $searchRes = $this->getJson('/api/v1/teacher/students/search?q=ahmed.extra@motafawweq.com');
         $searchRes->assertOk()
             ->assertJsonCount(1, 'data')
             ->assertJsonPath('data.0.nameAr', 'أحمد سامي')
@@ -439,7 +451,7 @@ class TeacherStudentRosterTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.enrollmentStatus', 'enrolled');
         $this->assertNotNull($acceptRes->json('data.studentBarcode'));
-        $this->assertNotNull($acceptRes->json('data.studentPasscode'));
+        $this->assertNull($acceptRes->json('data.studentPasscode'));
 
         // Re-accepting is idempotent
         $this->postJson("/api/v1/student/groups/invitations/{$inviteAUuid}/accept")

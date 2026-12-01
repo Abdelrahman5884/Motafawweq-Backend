@@ -87,7 +87,14 @@ class TeacherCourseService extends BaseService
             if ($subjectAr === '') {
                 $subjectAr = $profile->subject_ar ?: 'الأحياء';
             }
-            $subjectEn = trim((string) ($data['subject_en'] ?? $data['subjectEn'] ?? $profile->subject_en ?? $subjectAr));
+            $explicitSubjectEn = trim((string) ($data['subject_en'] ?? $data['subjectEn'] ?? ''));
+            if ($explicitSubjectEn !== '') {
+                $subjectEn = $explicitSubjectEn;
+            } elseif ($profile->subject_ar && trim($profile->subject_ar) === $subjectAr && ! empty($profile->subject_en)) {
+                $subjectEn = trim((string) $profile->subject_en);
+            } else {
+                $subjectEn = self::resolveSubjectEn($subjectAr);
+            }
 
             $priceEgp = (float) ($data['price_egp'] ?? $data['priceEgp'] ?? $data['price'] ?? 0);
             $descriptionAr = trim((string) ($data['description_ar'] ?? $data['descriptionAr'] ?? $data['description'] ?? ''));
@@ -383,6 +390,55 @@ class TeacherCourseService extends BaseService
         }
 
         return $courses;
+    }
+
+    /**
+     * Resolve an accurate English subject label from an Arabic subject name without leaking a mismatched default.
+     */
+    public static function resolveSubjectEn(?string $subjectAr, ?string $storedEn = null): string
+    {
+        $ar = trim((string) $subjectAr);
+        $en = trim((string) $storedEn);
+        $arLower = mb_strtolower($ar);
+
+        $map = [
+            'أحياء' => 'Biology',
+            'احياء' => 'Biology',
+            'عربي' => 'Arabic',
+            'عربى' => 'Arabic',
+            'اللغة العربية' => 'Arabic',
+            'كيمياء' => 'Chemistry',
+            'كمياء' => 'Chemistry',
+            'فيزياء' => 'Physics',
+            'فزياء' => 'Physics',
+            'رياضيات' => 'Mathematics',
+            'رياضة' => 'Mathematics',
+            'إنجليزي' => 'English',
+            'انجليزي' => 'English',
+            'اللغة الإنجليزية' => 'English',
+            'فرنسي' => 'French',
+            'تاريخ' => 'History',
+            'جغرافيا' => 'Geography',
+            'فلسفة' => 'Philosophy',
+            'جيولوجيا' => 'Geology',
+            'علوم' => 'Science',
+            'دراسات' => 'Social Studies',
+        ];
+
+        $inferred = null;
+        foreach ($map as $needle => $label) {
+            if ($arLower !== '' && str_contains($arLower, $needle)) {
+                $inferred = $label;
+                break;
+            }
+        }
+
+        // Guard against legacy profile default "Biology" stamped onto non-Biology courses
+        if ($en !== '' && (strcasecmp($en, 'Biology') !== 0 || $inferred === 'Biology')) {
+            return $en;
+        }
+
+        return $inferred ?? ($ar !== '' ? $ar : 'Subject');
     }
 
     /**

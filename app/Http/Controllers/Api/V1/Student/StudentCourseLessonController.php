@@ -119,7 +119,7 @@ class StudentCourseLessonController extends BaseApiController
      */
     public function streamMedia(Request $request, string $uuid): Response
     {
-        if (! $request->hasValidSignature()) {
+        if (! $request->hasValidSignature() && ! $request->hasValidRelativeSignature()) {
             return $this->forbiddenResponse(__('messages.invalid_signed_url'));
         }
 
@@ -149,10 +149,35 @@ class StudentCourseLessonController extends BaseApiController
             }
         }
 
+        $content = Storage::disk($disk)->get($lesson->media_path);
+        $totalLength = strlen($content);
+        $rangeHeader = $request->header('Range');
+
+        if ($rangeHeader && preg_match('/bytes=(\d*)-(\d*)/i', $rangeHeader, $matches)) {
+            $start = $matches[1] !== '' ? (int) $matches[1] : 0;
+            $end = $matches[2] !== '' ? (int) $matches[2] : ($totalLength - 1);
+            $start = max(0, min($start, max(0, $totalLength - 1)));
+            $end = max($start, min($end, max(0, $totalLength - 1)));
+            $length = ($end - $start) + 1;
+
+            return response(
+                substr($content, $start, $length),
+                206,
+                array_merge($headers, [
+                    'Accept-Ranges' => 'bytes',
+                    'Content-Range' => "bytes {$start}-{$end}/{$totalLength}",
+                    'Content-Length' => (string) $length,
+                ])
+            );
+        }
+
         return response(
-            Storage::disk($disk)->get($lesson->media_path),
+            $content,
             200,
-            array_merge($headers, ['Accept-Ranges' => 'bytes'])
+            array_merge($headers, [
+                'Accept-Ranges' => 'bytes',
+                'Content-Length' => (string) $totalLength,
+            ])
         );
     }
 
@@ -161,7 +186,7 @@ class StudentCourseLessonController extends BaseApiController
      */
     public function streamAttachment(Request $request, string $uuid, string $attachmentUuid): Response
     {
-        if (! $request->hasValidSignature()) {
+        if (! $request->hasValidSignature() && ! $request->hasValidRelativeSignature()) {
             return $this->forbiddenResponse(__('messages.invalid_signed_url'));
         }
 

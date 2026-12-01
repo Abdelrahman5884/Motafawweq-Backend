@@ -10,6 +10,7 @@ use App\Models\Course;
 use App\Models\Lesson;
 use App\Models\LessonAttachment;
 use App\Models\StoredFile;
+use App\Models\StudentNotification;
 use App\Models\User;
 use App\Repositories\Contracts\CourseRepositoryInterface;
 use App\Repositories\Contracts\LessonRepositoryInterface;
@@ -318,6 +319,10 @@ class TeacherStudioService extends BaseService
             $lessonUuid = $lesson->uuid;
 
             $lesson->delete();
+
+            StudentNotification::where('action_url', 'like', "%{$lessonUuid}%")->delete();
+
+            StudentNotification::where('action_url', 'like', "%{$lessonUuid}%")->delete();
 
             if ($courseId) {
                 $this->syncCourseLessonsCount($courseId);
