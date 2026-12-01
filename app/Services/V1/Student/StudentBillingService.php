@@ -980,17 +980,7 @@ class StudentBillingService extends BaseService
             $basePriceEgp = null;
             $itemTitleAr = '';
 
-            if (! empty($data['group_uuid'])) {
-                /** @var StudyGroup|null $group */
-                $group = StudyGroup::where('uuid', $data['group_uuid'])->where('status', 'active')->first();
-                if (! $group) {
-                    throw ValidationException::withMessages(['group_uuid' => ['المجموعة الدراسية غير موجودة.']]);
-                }
-                $teacherId = (int) $group->teacher_id;
-                $course = $group->course;
-                $basePriceEgp = (float) $group->price_egp;
-                $itemTitleAr = $group->name_ar;
-            } elseif (! empty($data['course_uuid'])) {
+            if (! empty($data['course_uuid'])) {
                 /** @var Course|null $course */
                 $course = Course::where('uuid', $data['course_uuid'])
                     ->where('status', CourseStatus::PUBLISHED)
@@ -1004,8 +994,35 @@ class StudentBillingService extends BaseService
                 }
                 $teacherId = (int) $course->teacher_id;
                 $itemTitleAr = $course->title_ar;
-                $groupForCourse = StudyGroup::where('course_id', $course->id)->where('status', 'active')->first();
-                $basePriceEgp = $course->price_egp !== null ? (float) $course->price_egp : ($groupForCourse ? (float) $groupForCourse->price_egp : 0.0);
+
+                // Resolve linked study group (explicitly chosen by student or default active group linked to this course)
+                if (! empty($data['group_uuid'])) {
+                    $chosenGroup = StudyGroup::where('uuid', $data['group_uuid'])
+                        ->where('teacher_id', $teacherId)
+                        ->where('status', 'active')
+                        ->first();
+                    if ($chosenGroup && ($chosenGroup->course_id === null || (int) $chosenGroup->course_id === (int) $course->id)) {
+                        $group = $chosenGroup;
+                    }
+                }
+                if (! $group) {
+                    $group = StudyGroup::where('course_id', $course->id)
+                        ->where('status', 'active')
+                        ->orderBy('id')
+                        ->first();
+                }
+
+                $basePriceEgp = $course->price_egp !== null ? (float) $course->price_egp : ($group ? (float) $group->price_egp : 0.0);
+            } elseif (! empty($data['group_uuid'])) {
+                /** @var StudyGroup|null $group */
+                $group = StudyGroup::where('uuid', $data['group_uuid'])->where('status', 'active')->first();
+                if (! $group) {
+                    throw ValidationException::withMessages(['group_uuid' => ['المجموعة الدراسية غير موجودة.']]);
+                }
+                $teacherId = (int) $group->teacher_id;
+                $course = $group->course;
+                $basePriceEgp = (float) $group->price_egp;
+                $itemTitleAr = $group->name_ar;
             } else {
                 throw ValidationException::withMessages(['target' => ['يرجى تحديد المجموعة أو الكورس المراد سداد اشتراكه.']]);
             }
@@ -1014,7 +1031,7 @@ class StudentBillingService extends BaseService
                 $basePriceEgp = 0.0;
             }
 
-            if ($course && ! $group) {
+            if ($course) {
                 $alreadyPending = StudentDirectPayment::where('student_id', $student->id)
                     ->where('course_id', $course->id)
                     ->where('status', DirectPaymentStatus::PENDING)
@@ -1080,23 +1097,21 @@ class StudentBillingService extends BaseService
                 'student_phone' => $student->phone,
                 'course_name_ar' => $itemTitleAr,
                 'receipt_image_path' => isset($data['receipt_image_path']) ? trim(strip_tags((string) $data['receipt_image_path'])) : null,
-                'status' => $isFreeEnrollment ? DirectPaymentStatus::CONFIRMED : DirectPaymentStatus::PENDING,
+                'status' => DirectPaymentStatus::PENDING,
                 'paid_at' => now(),
-                'confirmed_at' => $isFreeEnrollment ? now() : null,
+                'confirmed_at' => null,
                 'notes' => isset($data['notes']) ? trim(strip_tags((string) $data['notes'])) : null,
             ]);
 
-            if ($isFreeEnrollment) {
-                app(StudentAccessService::class)->clearCache($student);
-            }
-
             $this->logSecurityEvent(
-                $isFreeEnrollment ? 'student.free_enrollment.confirmed' : 'student.payment.created',
+                $isFreeEnrollment ? 'student.course_enrollment.requested' : 'student.payment.created',
                 [
                     'payment_uuid' => $payment->uuid,
                     'reference_num' => $payment->reference_num,
                     'amount_egp' => $finalAmount,
                     'teacher_id' => $teacherId,
+                    'course_id' => $course?->id,
+                    'study_group_id' => $group?->id,
                 ],
                 'info',
                 $payment
@@ -1105,7 +1120,7 @@ class StudentBillingService extends BaseService
             return $payment;
         });
 
-        // T15 / C10: Notify teacher OR educational center (skip fake "0 EGP payment receipt" for free enrollments)
+        // T15 / C10: Notify teacher OR educational center to review and approve/reject the enrollment request
         if ($createdPayment->wasRecentlyCreated) {
             $isFreeEnrollment = (float) $createdPayment->amount_egp <= 0;
             $amountFmt = number_format((float) $createdPayment->amount_egp, 0);
@@ -1131,23 +1146,23 @@ class StudentBillingService extends BaseService
             } elseif ($createdPayment->teacher_id) {
                 if ($isFreeEnrollment) {
                     app(TeacherNotificationService::class)->notify((int) $createdPayment->teacher_id, TeacherNotificationType::STUDENT_JOIN_REQUEST, [
-                        'title_ar' => 'انضمام طالب جديد لمقرر مجاني',
-                        'title_en' => 'New Free Course Enrollment',
-                        'body_ar' => "انضم الطالب «{$student->name}» إلى المقرر المجاني «{$itemTitle}» وتم تفعيل اشتراكه تلقائياً.",
-                        'body_en' => "{$student->name} enrolled in your free course \"{$itemTitle}\" and was activated automatically.",
-                        'action_url' => '/teacher/courses',
+                        'title_ar' => 'طلب تسجيل جديد في مقرر بانتظار موافقتك',
+                        'title_en' => 'New Course Enrollment Request',
+                        'body_ar' => "طلب الطالب «{$student->name}» التسجيل في المقرر «{$itemTitle}» وبانتظار مراجعتك وقبولك.",
+                        'body_en' => "{$student->name} requested to enroll in \"{$itemTitle}\" and is awaiting your approval.",
+                        'action_url' => '/teacher/courses?tab=requests',
                         'actor_name' => $student->name,
-                        'priority' => 'normal',
+                        'priority' => 'high',
                         'metadata' => ['paymentUuid' => $createdPayment->uuid, 'amountEgp' => 0, 'isFree' => true],
-                        'dedupe_key' => "t1:free-enroll:{$createdPayment->id}",
+                        'dedupe_key' => "t1:course-enroll:{$createdPayment->id}",
                     ]);
                 } else {
                     app(TeacherNotificationService::class)->notify((int) $createdPayment->teacher_id, TeacherNotificationType::DIRECT_PAYMENT_RECEIVED, [
-                        'title_ar' => 'إيصال دفع جديد بانتظار التأكيد',
-                        'title_en' => 'New Direct Payment Awaiting Confirmation',
-                        'body_ar' => "أرسل الطالب «{$student->name}» إيصال تحويل بمبلغ {$amountFmt} ج.م عن «{$itemTitle}» وبانتظار مراجعتك.",
-                        'body_en' => "{$student->name} submitted a {$amountFmt} EGP payment receipt for \"{$itemTitle}\" awaiting confirmation.",
-                        'action_url' => '/teacher/financials',
+                        'title_ar' => 'طلب تسجيل وإيصال دفع جديد بانتظار موافقتك',
+                        'title_en' => 'New Enrollment & Payment Awaiting Approval',
+                        'body_ar' => "أرسل الطالب «{$student->name}» طلب تسجيل وإيصال تحويل بمبلغ {$amountFmt} ج.م عن «{$itemTitle}» وبانتظار مراجعتك.",
+                        'body_en' => "{$student->name} submitted an enrollment request & {$amountFmt} EGP receipt for \"{$itemTitle}\" awaiting confirmation.",
+                        'action_url' => '/teacher/courses?tab=requests',
                         'actor_name' => $student->name,
                         'priority' => 'urgent',
                         'metadata' => ['paymentUuid' => $createdPayment->uuid, 'amountEgp' => (float) $createdPayment->amount_egp],

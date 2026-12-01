@@ -107,6 +107,10 @@ class UpdateTeacherCourseRequest extends BaseApiRequest
             'lessonsCount' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:500'],
             'lessons_count' => ['sometimes', 'nullable', 'integer', 'min:0', 'max:500'],
             'status' => ['sometimes', 'nullable', 'string', Rule::in(CourseStatus::values())],
+            'study_group_ids' => ['sometimes', 'nullable', 'array', 'max:50'],
+            'study_group_ids.*' => ['string', 'max:64'],
+            'studyGroupIds' => ['sometimes', 'nullable', 'array', 'max:50'],
+            'studyGroupIds.*' => ['string', 'max:64'],
         ];
     }
 }

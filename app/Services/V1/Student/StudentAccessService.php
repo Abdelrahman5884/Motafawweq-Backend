@@ -26,7 +26,9 @@ use Illuminate\Database\Eloquent\Model;
 class StudentAccessService extends BaseService
 {
     /** @var array<int, array<string, array<int>>> */
-    protected array $entitlementCache = [];
+    protected static array $entitlementCache = [];
+
+    protected static ?int $cachedRequestId = null;
 
     /**
      * Compute and cache all teacher IDs, group IDs, and course IDs the student is entitled to access.
@@ -35,8 +37,14 @@ class StudentAccessService extends BaseService
      */
     public function getEntitlements(User $student): array
     {
-        if (isset($this->entitlementCache[$student->id])) {
-            return $this->entitlementCache[$student->id];
+        $currentRequestId = app()->bound('request') ? spl_object_id(app('request')) : null;
+        if (self::$cachedRequestId !== $currentRequestId) {
+            self::$entitlementCache = [];
+            self::$cachedRequestId = $currentRequestId;
+        }
+
+        if (isset(self::$entitlementCache[$student->id])) {
+            return self::$entitlementCache[$student->id];
         }
 
         $enrolledGroups = StudyGroup::query()
@@ -77,7 +85,7 @@ class StudentAccessService extends BaseService
 
         $courseIds = array_values(array_unique(array_merge($directCourseIds, $teacherCourseIds)));
 
-        return $this->entitlementCache[$student->id] = [
+        return self::$entitlementCache[$student->id] = [
             'group_ids' => array_map('intval', $groupIds),
             'teacher_ids' => array_map('intval', $teacherIds),
             'direct_course_ids' => array_map('intval', $directCourseIds),
@@ -90,7 +98,7 @@ class StudentAccessService extends BaseService
      */
     public function clearCache(User $student): void
     {
-        unset($this->entitlementCache[$student->id]);
+        unset(self::$entitlementCache[$student->id]);
     }
 
     public function canAccessTeacherContent(User $student, int $teacherId, ?int $courseId = null): bool

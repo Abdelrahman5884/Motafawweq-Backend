@@ -18,6 +18,9 @@ class StudyGroupResource extends BaseJsonResource
 
         return [
             'id' => $this->uuid,
+            'courseId' => $this->course?->uuid,
+            'courseTitleAr' => $this->course?->title_ar,
+            'courseTitleEn' => $this->course?->title_en ?? $this->course?->title_ar,
             'nameAr' => $this->name_ar,
             'nameEn' => $this->name_en ?? $this->name_ar,
             'subjectAr' => $this->subject_ar,

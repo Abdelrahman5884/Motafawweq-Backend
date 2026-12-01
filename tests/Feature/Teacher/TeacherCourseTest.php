@@ -358,4 +358,163 @@ class TeacherCourseTest extends TestCase
             ->assertJsonPath('data.0.revenueEgp', 500)
             ->assertJsonPath('data.0.completionRate', 75);
     }
+
+    public function test_course_enrollment_requires_teacher_approval_and_links_with_study_group(): void
+    {
+        // Even a FREE-plan teacher must be able to review and approve/reject course enrollment requests
+        [$teacher, $teacherToken] = $this->createAuthenticatedTeacher(
+            'free.approval.teacher@motafawweq.com',
+            TeacherPlanTier::FREE
+        );
+
+        $group = StudyGroup::create([
+            'teacher_id' => $teacher->id,
+            'name_ar' => 'مجموعة الأحياء المسائية',
+            'subject_ar' => 'الأحياء',
+            'grade_ar' => 'الصف الثالث الثانوي',
+            'center_name' => 'سنتر النخبة',
+            'hall_name' => 'قاعة 1',
+            'join_code' => 'BIO-LNK-01',
+            'status' => 'active',
+        ]);
+
+        // 1. Create a FREE course linked directly to the study group
+        $courseRes = $this->withToken($teacherToken)
+            ->postJson('/api/v1/teacher/courses', [
+                'title_ar' => 'مقرر الأحياء المجاني الشامل',
+                'stage_id' => 'sec',
+                'grade_ar' => 'الصف الثالث الثانوي',
+                'subject_ar' => 'الأحياء',
+                'price_egp' => 0,
+                'status' => 'published',
+                'study_group_ids' => [$group->uuid],
+            ]);
+
+        $courseRes->assertCreated()
+            ->assertJsonPath('data.studyGroupIds.0', $group->uuid)
+            ->assertJsonPath('data.linkedGroups.0.nameAr', 'مجموعة الأحياء المسائية');
+
+        $courseUuid = $courseRes->json('data.id');
+        $course = Course::where('uuid', $courseUuid)->firstOrFail();
+
+        $this->assertDatabaseHas('study_groups', [
+            'id' => $group->id,
+            'course_id' => $course->id,
+        ]);
+
+        // Verify StudyGroup API also exposes linked course info
+        $this->withToken($teacherToken)
+            ->getJson('/api/v1/teacher/groups')
+            ->assertOk()
+            ->assertJsonPath('data.0.courseId', $courseUuid)
+            ->assertJsonPath('data.0.courseTitleAr', 'مقرر الأحياء المجاني الشامل');
+
+        // 2. Two students submit enrollment requests for the FREE course -> BOTH must stay PENDING
+        $studentA = User::factory()->create([
+            'name' => 'أحمد سامي',
+            'email' => 'student.a.enroll@motafawweq.com',
+            'role' => UserRole::STUDENT,
+            'status' => UserStatus::ACTIVE,
+            'email_verified_at' => now(),
+            'student_code' => 'STD-771122',
+        ]);
+        $studentAToken = $studentA->createToken('std-a', [TokenType::ACCESS->value])->plainTextToken;
+
+        $studentB = User::factory()->create([
+            'name' => 'مريم وائل',
+            'email' => 'student.b.enroll@motafawweq.com',
+            'role' => UserRole::STUDENT,
+            'status' => UserStatus::ACTIVE,
+            'email_verified_at' => now(),
+            'student_code' => 'STD-771133',
+        ]);
+        $studentBToken = $studentB->createToken('std-b', [TokenType::ACCESS->value])->plainTextToken;
+
+        $this->app['auth']->forgetGuards();
+        $reqA = $this->withToken($studentAToken)
+            ->postJson('/api/v1/student/billing/payments', [
+                'course_uuid' => $courseUuid,
+                'payment_method' => 'vodafone',
+            ]);
+        $reqA->assertCreated()
+            ->assertJsonPath('data.status', 'pending')
+            ->assertJsonPath('data.amountEgp', 0);
+
+        $this->app['auth']->forgetGuards();
+        $reqB = $this->withToken($studentBToken)
+            ->postJson('/api/v1/student/billing/payments', [
+                'course_uuid' => $courseUuid,
+                'payment_method' => 'vodafone',
+            ]);
+        $reqB->assertCreated()
+            ->assertJsonPath('data.status', 'pending');
+
+        // Student catalog reports isPending = true, isEnrolled = false + exposes linkedGroups
+        $this->app['auth']->forgetGuards();
+        $this->withToken($studentAToken)
+            ->getJson('/api/v1/student/courses')
+            ->assertOk()
+            ->assertJsonPath('data.0.isPending', true)
+            ->assertJsonPath('data.0.isEnrolled', false)
+            ->assertJsonPath('data.0.linkedGroups.0.id', $group->uuid);
+
+        // 3. Free-tier teacher lists pending course enrollment requests
+        $this->app['auth']->forgetGuards();
+        $requestsRes = $this->withToken($teacherToken)
+            ->getJson('/api/v1/teacher/courses/enrollment-requests');
+        $requestsRes->assertOk()
+            ->assertJsonPath('meta.pendingCount', 2)
+            ->assertJsonCount(2, 'data');
+
+        // 4. Teacher approves Student A -> auto-enrolled in linked study group + notified
+        $reqAUuid = $reqA->json('data.id');
+        $this->withToken($teacherToken)
+            ->postJson("/api/v1/teacher/courses/enrollment-requests/{$reqAUuid}/approve")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'confirmed')
+            ->assertJsonPath('data.studyGroupId', $group->uuid);
+
+        $this->assertDatabaseHas('group_enrollments', [
+            'study_group_id' => $group->id,
+            'student_id' => $studentA->id,
+            'status' => EnrollmentStatus::ENROLLED->value,
+        ]);
+
+        // Student A now sees isEnrolled = true
+        $this->app['auth']->forgetGuards();
+        $this->withToken($studentAToken)
+            ->getJson('/api/v1/student/courses')
+            ->assertOk()
+            ->assertJsonPath('data.0.isEnrolled', true)
+            ->assertJsonPath('data.0.isPending', false);
+
+        // 5. Teacher rejects Student B with a reason
+        $reqBUuid = $reqB->json('data.id');
+        $this->app['auth']->forgetGuards();
+        $this->withToken($teacherToken)
+            ->postJson("/api/v1/teacher/courses/enrollment-requests/{$reqBUuid}/reject", [
+                'reason' => 'المجموعة مكتملة حالياً',
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.status', 'rejected')
+            ->assertJsonPath('data.rejectionReason', 'المجموعة مكتملة حالياً');
+
+        $this->assertDatabaseMissing('group_enrollments', [
+            'study_group_id' => $group->id,
+            'student_id' => $studentB->id,
+        ]);
+
+        // 6. Teacher can unlink course from study group via PUT /teacher/groups/{uuid}
+        $this->withToken($teacherToken)
+            ->putJson("/api/v1/teacher/groups/{$group->uuid}", [
+                'course_id' => null,
+            ])
+            ->assertOk()
+            ->assertJsonPath('data.courseId', null);
+
+        $this->assertDatabaseHas('study_groups', [
+            'id' => $group->id,
+            'course_id' => null,
+        ]);
+    }
 }

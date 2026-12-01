@@ -75,7 +75,11 @@ class StudentCourseLessonService extends BaseService
 
         $allPublished = Course::query()
             ->where('status', CourseStatus::PUBLISHED)
-            ->with(['teacher:id,name,avatar'])
+            ->with([
+                'teacher:id,name,avatar',
+                'studyGroups' => fn ($q) => $q->where('status', 'active')
+                    ->select(['id', 'uuid', 'course_id', 'name_ar', 'name_en', 'schedule_ar', 'schedule_en', 'center_name']),
+            ])
             ->withCount(['lessons as published_lessons_count' => fn ($q) => $q->where('status', LessonStatus::PUBLISHED)])
             ->withSum(['lessons as published_duration_seconds' => fn ($q) => $q->where('status', LessonStatus::PUBLISHED)], 'duration_seconds')
             ->latest()
@@ -246,6 +250,17 @@ class StudentCourseLessonService extends BaseService
                     'studentsCount' => max(0, (int) ($course->students_count ?? 0)),
                     'nextLessonId' => $isEnrolled ? ($nextLessonByCourse[(int) $course->id] ?? null) : null,
                     'payoutAccounts' => $teacherAccounts,
+                    'linkedGroups' => $course->studyGroups
+                        ->map(fn ($g) => [
+                            'id' => $g->uuid,
+                            'nameAr' => $g->name_ar,
+                            'nameEn' => $g->name_en ?: $g->name_ar,
+                            'scheduleAr' => $g->schedule_ar ?: '',
+                            'scheduleEn' => $g->schedule_en ?: ($g->schedule_ar ?: ''),
+                            'centerName' => $g->center_name ?: '',
+                        ])
+                        ->values()
+                        ->all(),
                 ],
             ];
         })->all();

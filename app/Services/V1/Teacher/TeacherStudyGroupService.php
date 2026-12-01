@@ -144,7 +144,7 @@ class TeacherStudyGroupService extends BaseService
                 'center' => $group->center_name,
             ], 'info', $group);
 
-            return $group->load('scheduleSlots');
+            return $group->load(['scheduleSlots', 'course:id,uuid,title_ar,title_en,subject_ar,grade_ar']);
         });
     }
 
@@ -203,6 +203,29 @@ class TeacherStudyGroupService extends BaseService
             if (isset($data['status'])) {
                 $fillableData['status'] = in_array($data['status'], ['active', 'archived'], true) ? $data['status'] : 'active';
             }
+            if (
+                array_key_exists('course_id', $data)
+                || array_key_exists('courseId', $data)
+                || array_key_exists('course_uuid', $data)
+                || array_key_exists('courseUuid', $data)
+            ) {
+                $courseRef = $data['course_id'] ?? $data['courseId'] ?? $data['course_uuid'] ?? $data['courseUuid'] ?? null;
+                if ($courseRef === null || trim((string) $courseRef) === '') {
+                    $fillableData['course_id'] = null;
+                } elseif (is_string($courseRef)) {
+                    $course = Course::where('uuid', trim($courseRef))->first();
+                    if ($course) {
+                        $course->assertOwnedBy($teacher);
+                        $fillableData['course_id'] = $course->id;
+                    }
+                } elseif (is_numeric($courseRef)) {
+                    $course = Course::find((int) $courseRef);
+                    if ($course) {
+                        $course->assertOwnedBy($teacher);
+                        $fillableData['course_id'] = $course->id;
+                    }
+                }
+            }
 
             if (! empty($fillableData)) {
                 $group->update($fillableData);
@@ -236,7 +259,7 @@ class TeacherStudyGroupService extends BaseService
                 'changes' => array_keys($fillableData),
             ], 'info', $group);
 
-            return $group->fresh(['scheduleSlots'])?->loadCount([
+            return $group->fresh(['scheduleSlots', 'course:id,uuid,title_ar,title_en,subject_ar,grade_ar'])?->loadCount([
                 'enrolledEnrollments as enrolled_count',
                 'pendingEnrollments as pending_count',
             ]) ?? $group;
@@ -299,7 +322,7 @@ class TeacherStudyGroupService extends BaseService
                 'new_code' => $newCode,
             ], 'info', $group);
 
-            return $group->fresh(['scheduleSlots'])?->loadCount([
+            return $group->fresh(['scheduleSlots', 'course:id,uuid,title_ar,title_en,subject_ar,grade_ar'])?->loadCount([
                 'enrolledEnrollments as enrolled_count',
                 'pendingEnrollments as pending_count',
             ]) ?? $group;

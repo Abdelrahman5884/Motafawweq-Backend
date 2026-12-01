@@ -11,6 +11,7 @@ use App\Models\GroupEnrollment;
 use App\Models\Lesson;
 use App\Models\StudentDirectPayment;
 use App\Models\StudentLessonProgress;
+use App\Models\StudyGroup;
 use App\Models\User;
 use App\Repositories\Contracts\CourseRepositoryInterface;
 use App\Repositories\Contracts\TeacherProfileRepositoryInterface;
@@ -46,6 +47,11 @@ class TeacherCourseService extends BaseService
         $profile = $this->profileRepository->firstOrCreateForTeacher($teacher);
         $planTier = $this->billingService->resolveActivePlanTier($teacher);
         $activeCoursesCount = $this->courseRepository->countActiveForTeacher($teacher->id);
+        $pendingEnrollmentRequestsCount = StudentDirectPayment::query()
+            ->where('teacher_id', $teacher->id)
+            ->whereNotNull('course_id')
+            ->where('status', DirectPaymentStatus::PENDING->value)
+            ->count();
 
         return [
             'total' => $filteredTotal,
@@ -54,6 +60,7 @@ class TeacherCourseService extends BaseService
             'planTier' => $planTier->value,
             'defaultSubjectAr' => $profile->subject_ar ?: 'المادة الدراسية',
             'defaultSubjectEn' => $profile->subject_en ?: ($profile->subject_ar ?: 'Subject'),
+            'pendingEnrollmentRequestsCount' => $pendingEnrollmentRequestsCount,
         ];
     }
 
@@ -123,6 +130,11 @@ class TeacherCourseService extends BaseService
                 'status' => $status,
             ]);
 
+            if (array_key_exists('study_group_ids', $data) || array_key_exists('studyGroupIds', $data)) {
+                $groupUuids = $data['study_group_ids'] ?? $data['studyGroupIds'] ?? [];
+                $this->syncLinkedStudyGroups($teacher, $created, is_array($groupUuids) ? $groupUuids : []);
+            }
+
             $this->logSecurityEvent(
                 'teacher.course.created',
                 [
@@ -136,7 +148,7 @@ class TeacherCourseService extends BaseService
                 $created
             );
 
-            return $created->fresh();
+            return $created->fresh(['studyGroups' => fn ($q) => $q->select(['id', 'uuid', 'course_id', 'name_ar', 'name_en', 'grade_ar', 'join_code', 'status'])]);
         });
 
         $this->hydrateLiveMetrics($teacher, new Collection([$course]));
@@ -164,7 +176,7 @@ class TeacherCourseService extends BaseService
         // Enforce ownership BEFORE opening transaction so anti-IDOR audit logs are never rolled back
         $course = $this->courseRepository->findByUuidForTeacher($uuid, $teacher);
 
-        $updated = $this->transaction(function () use ($course, $data) {
+        $updated = $this->transaction(function () use ($teacher, $course, $data) {
             $updates = [];
 
             if (array_key_exists('title_ar', $data) || array_key_exists('titleAr', $data) || array_key_exists('title', $data)) {
@@ -253,6 +265,11 @@ class TeacherCourseService extends BaseService
                 $course->update($updates);
             }
 
+            if (array_key_exists('study_group_ids', $data) || array_key_exists('studyGroupIds', $data)) {
+                $groupUuids = $data['study_group_ids'] ?? $data['studyGroupIds'] ?? [];
+                $this->syncLinkedStudyGroups($teacher, $course, is_array($groupUuids) ? $groupUuids : []);
+            }
+
             $this->logSecurityEvent(
                 'teacher.course.updated',
                 [
@@ -263,7 +280,7 @@ class TeacherCourseService extends BaseService
                 $course
             );
 
-            return $course->fresh();
+            return $course->fresh(['studyGroups' => fn ($q) => $q->select(['id', 'uuid', 'course_id', 'name_ar', 'name_en', 'grade_ar', 'join_code', 'status'])]);
         });
 
         $this->hydrateLiveMetrics($teacher, new Collection([$updated]));
@@ -380,6 +397,15 @@ class TeacherCourseService extends BaseService
             ->groupBy('course_id')
             ->pluck('avg_progress', 'course_id');
 
+        // 5. Pending course enrollment requests count per course
+        $pendingRequestStats = StudentDirectPayment::query()
+            ->where('teacher_id', $teacher->id)
+            ->whereIn('course_id', $courseIds)
+            ->where('status', DirectPaymentStatus::PENDING->value)
+            ->selectRaw('course_id, COUNT(*) as pending_count')
+            ->groupBy('course_id')
+            ->pluck('pending_count', 'course_id');
+
         foreach ($courses as $course) {
             $lStat = $lessonStats->get($course->id);
             $course->setAttribute('live_lessons_count', (int) ($lStat?->lessons_count ?? 0));
@@ -387,9 +413,38 @@ class TeacherCourseService extends BaseService
             $course->setAttribute('live_students_count', (int) ($studentStats->get($course->id) ?? 0));
             $course->setAttribute('live_revenue_egp', (float) ($revenueStats->get($course->id) ?? 0.0));
             $course->setAttribute('live_completion_rate', $completionStats->has($course->id) ? (float) $completionStats->get($course->id) : null);
+            $course->setAttribute('live_pending_requests_count', (int) ($pendingRequestStats->get($course->id) ?? 0));
         }
 
         return $courses;
+    }
+
+    /**
+     * Strictly synchronize teacher-owned study groups linked to this course (zero cross-teacher IDOR).
+     *
+     * @param  array<int, string>  $groupUuids
+     */
+    protected function syncLinkedStudyGroups(User $teacher, Course $course, array $groupUuids): void
+    {
+        $cleanUuids = array_values(array_unique(array_filter(
+            array_map(fn ($v) => trim((string) $v), $groupUuids),
+            fn (string $v) => $v !== ''
+        )));
+
+        // Unlink previously linked groups owned by this teacher that are no longer selected
+        $unlinkQuery = StudyGroup::where('teacher_id', $teacher->id)
+            ->where('course_id', $course->id);
+        if (! empty($cleanUuids)) {
+            $unlinkQuery->whereNotIn('uuid', $cleanUuids);
+        }
+        $unlinkQuery->update(['course_id' => null]);
+
+        // Link newly selected groups strictly owned by this teacher
+        if (! empty($cleanUuids)) {
+            StudyGroup::where('teacher_id', $teacher->id)
+                ->whereIn('uuid', $cleanUuids)
+                ->update(['course_id' => $course->id]);
+        }
     }
 
     /**

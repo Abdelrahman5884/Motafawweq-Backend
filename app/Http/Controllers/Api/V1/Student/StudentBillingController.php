@@ -92,6 +92,6 @@ class StudentBillingController extends BaseApiController
             'amountEgp' => (float) $payment->amount_egp,
             'status' => $payment->status->value ?? (string) $payment->status,
             'paidAt' => $payment->paid_at?->toIso8601String(),
-        ], 'تم إرسال طلب تأكيد الدفع بنجاح.');
+        ], 'تم إرسال طلب التسجيل بنجاح وهو بانتظار موافقة المعلم.');
     }
 }

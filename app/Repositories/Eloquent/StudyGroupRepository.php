@@ -18,7 +18,7 @@ class StudyGroupRepository extends BaseRepository implements StudyGroupRepositor
     public function getForTeacher(int $teacherId, array $filters = []): Collection
     {
         $query = $this->model->forTeacher($teacherId)
-            ->with(['scheduleSlots'])
+            ->with(['scheduleSlots', 'course:id,uuid,title_ar,title_en,subject_ar,grade_ar'])
             ->withCount([
                 'enrolledEnrollments as enrolled_count',
                 'pendingEnrollments as pending_count',

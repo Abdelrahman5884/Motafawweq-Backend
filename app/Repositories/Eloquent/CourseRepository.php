@@ -20,7 +20,8 @@ class CourseRepository extends BaseRepository implements CourseRepositoryInterfa
      */
     public function getForTeacher(int $teacherId, array $filters = []): Collection
     {
-        $query = $this->model->forTeacher($teacherId);
+        $query = $this->model->forTeacher($teacherId)
+            ->with(['studyGroups' => fn ($q) => $q->select(['id', 'uuid', 'course_id', 'name_ar', 'name_en', 'grade_ar', 'join_code', 'status'])]);
 
         $search = trim((string) ($filters['search'] ?? $filters['q'] ?? ''));
         if ($search !== '') {
@@ -51,7 +52,9 @@ class CourseRepository extends BaseRepository implements CourseRepositoryInterfa
     public function findByUuidForTeacher(string $uuid, User $teacher): Course
     {
         /** @var Course|null $course */
-        $course = $this->model->where('uuid', $uuid)->first();
+        $course = $this->model->where('uuid', $uuid)
+            ->with(['studyGroups' => fn ($q) => $q->select(['id', 'uuid', 'course_id', 'name_ar', 'name_en', 'grade_ar', 'join_code', 'status'])])
+            ->first();
 
         if (! $course) {
             throw (new ModelNotFoundException)->setModel(Course::class, [$uuid]);

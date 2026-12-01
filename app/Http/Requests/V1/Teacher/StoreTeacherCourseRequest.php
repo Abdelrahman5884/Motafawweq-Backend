@@ -87,6 +87,10 @@ class StoreTeacherCourseRequest extends BaseApiRequest
             'lessonsCount' => ['nullable', 'integer', 'min:0', 'max:500'],
             'lessons_count' => ['nullable', 'integer', 'min:0', 'max:500'],
             'status' => ['nullable', 'string', Rule::in(CourseStatus::values())],
+            'study_group_ids' => ['nullable', 'array', 'max:50'],
+            'study_group_ids.*' => ['string', 'max:64'],
+            'studyGroupIds' => ['nullable', 'array', 'max:50'],
+            'studyGroupIds.*' => ['string', 'max:64'],
         ];
     }
 }

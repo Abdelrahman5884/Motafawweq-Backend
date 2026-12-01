@@ -37,6 +37,19 @@ class TeacherCourseResource extends BaseJsonResource
         $liveCompletion = $this->getAttribute('live_completion_rate');
         $completionRate = $liveCompletion !== null ? (int) round((float) $liveCompletion) : 0;
 
+        $linkedGroups = $this->relationLoaded('studyGroups')
+            ? $this->studyGroups->map(fn ($g) => [
+                'id' => $g->uuid,
+                'nameAr' => $g->name_ar,
+                'nameEn' => $g->name_en ?? $g->name_ar,
+                'gradeAr' => $g->grade_ar,
+                'joinCode' => $g->join_code,
+                'status' => $g->status,
+            ])->values()->all()
+            : [];
+
+        $pendingRequestsCount = (int) ($this->getAttribute('live_pending_requests_count') ?? 0);
+
         return [
             'id' => $this->uuid,
             'uuid' => $this->uuid,
@@ -63,6 +76,9 @@ class TeacherCourseResource extends BaseJsonResource
             'descriptionAr' => $this->description_ar,
             'descriptionEn' => $this->description_en ?? $this->description_ar,
             'cover' => $this->cover_url,
+            'linkedGroups' => $linkedGroups,
+            'studyGroupIds' => array_values(array_map(fn ($g) => $g['id'], $linkedGroups)),
+            'pendingRequestsCount' => $pendingRequestsCount,
             'createdAt' => $this->formatDate($this->created_at),
             'updatedAt' => $this->formatDate($this->updated_at),
         ];
