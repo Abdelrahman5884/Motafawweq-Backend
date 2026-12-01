@@ -113,7 +113,22 @@ class StudentMinistryCurriculumAndExamTest extends TestCase
         $this->assertArrayNotHasKey('correctBool', $firstQ);
         $this->assertArrayNotHasKey('explanationAr', $firstQ);
 
-        // 3. Submit all 6 answers correctly -> full mark (12/12 = 100%, +25 XP)
+        // 2b. Submitting a 0% failed attempt awards 0 achievement XP and 0 league XP
+        $this->postJson('/api/v1/student/ministry/exams/moe-exam-sec3-bio/submit', [
+            'tabSwitchesCount' => 0,
+            'answers' => [
+                ['questionUuid' => 'bio3-q1', 'selectedIndex' => 0],
+            ],
+        ])->assertCreated()
+            ->assertJsonPath('data.isPassed', false)
+            ->assertJsonPath('data.xpAwarded', 0)
+            ->assertJsonPath('data.achievementXpAwarded', 0)
+            ->assertJsonPath('data.leagueXpAwarded', 0);
+
+        $this->postJson('/api/v1/student/ministry/exams/moe-exam-sec3-bio/start', ['retake' => true])
+            ->assertOk();
+
+        // 3. Submit all 6 answers correctly -> full mark (12/12 = 100%, +5 achievement XP, 0 league XP)
         $submitRes = $this->postJson('/api/v1/student/ministry/exams/moe-exam-sec3-bio/submit', [
             'tabSwitchesCount' => 0,
             'answers' => [
@@ -133,7 +148,9 @@ class StudentMinistryCurriculumAndExamTest extends TestCase
             ->assertJsonPath('data.isFullMark', true)
             ->assertJsonPath('data.correctCount', 6)
             ->assertJsonPath('data.wrongCount', 0)
-            ->assertJsonPath('data.xpAwarded', 25)
+            ->assertJsonPath('data.xpAwarded', 5)
+            ->assertJsonPath('data.achievementXpAwarded', 5)
+            ->assertJsonPath('data.leagueXpAwarded', 0)
             ->assertJsonCount(6, 'data.review');
 
         $this->assertNotEmpty($submitRes->json('data.review.0.explanationAr'));

@@ -677,7 +677,8 @@ class StudentMinistryService extends BaseService
                 ->exists();
 
             $xpToAward = 0;
-            if (! $alreadyAwarded) {
+            // Only award achievement XP when the student passes the guided exam (never on 0% / failed attempts)
+            if ($isPassed && ! $alreadyAwarded) {
                 $xpToAward = 5;
                 StudentXpLedger::awardOnce(
                     $student->id,
@@ -813,6 +814,8 @@ class StudentMinistryService extends BaseService
             'essayCount' => 0,
             'totalQuestions' => count($questions),
             'xpAwarded' => (int) $attempt->xp_awarded,
+            'achievementXpAwarded' => (int) $attempt->xp_awarded,
+            'leagueXpAwarded' => 0,
             'teacherFeedback' => null,
             'startedAt' => $attempt->started_at?->toIso8601String(),
             'submittedAt' => $attempt->submitted_at?->toIso8601String(),

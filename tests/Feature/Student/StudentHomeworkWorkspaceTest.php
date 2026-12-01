@@ -214,11 +214,12 @@ class StudentHomeworkWorkspaceTest extends TestCase
             'feedbackAr' => 'المعادلة الثانية غير موزونة، يرجى إعادة التسليم.',
         ])->assertOk();
 
-        // 4. Student sees status=rejected AND teacher's feedbackAr
+        // 4. Student sees status=rejected, isLateSubmission=true, AND teacher's feedbackAr
         Sanctum::actingAs($student, [TokenType::ACCESS->value]);
         $this->getJson('/api/v1/student/homeworks')
             ->assertOk()
             ->assertJsonPath('data.0.submissionStatus', 'rejected')
+            ->assertJsonPath('data.0.isLateSubmission', true)
             ->assertJsonPath('data.0.feedbackAr', 'المعادلة الثانية غير موزونة، يرجى إعادة التسليم.')
             ->assertJsonPath('data.0.score', null);
 

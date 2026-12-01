@@ -82,9 +82,6 @@ class StudentExamSubmissionResource extends BaseJsonResource
                 ->where('source_type', 'exam_achievement')
                 ->where('source_id', $this->id)
                 ->sum('points');
-            if ($achievementXpAwarded === 0 && ($isGraded || $isPendingManualGrading)) {
-                $achievementXpAwarded = 5;
-            }
         }
         $xpAwarded = $leagueXpAwarded;
 

@@ -120,6 +120,16 @@ class TeacherExamGradingService extends BaseService
             // Recalculate student final scores and pass status
             $submission->recalculateScores();
 
+            if ($submission->is_passed) {
+                StudentXpLedger::awardOnce(
+                    (int) $submission->student_id,
+                    'exam_achievement',
+                    (int) $submission->id,
+                    5,
+                    "إنجاز اجتياز اختبار: {$exam->title_ar}"
+                );
+            }
+
             // Credit official league points for newly graded correct essays (+5 each) & full mark bonus (+3)
             $submission->load(['answers.question:id,type', 'student']);
             $correctEssayCount = $submission->answers->filter(function ($ans) {

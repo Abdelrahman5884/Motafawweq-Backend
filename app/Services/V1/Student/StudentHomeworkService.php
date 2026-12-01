@@ -117,16 +117,13 @@ class StudentHomeworkService extends BaseService
                 );
             }
 
-            $isOverdue = false;
-            if ($hw->due_date && in_array($status, ['not_submitted', HomeworkSubmissionStatus::REJECTED->value], true)) {
-                $dueTime = preg_match('/^\d{2}:\d{2}/', (string) $hw->due_time) ? substr((string) $hw->due_time, 0, 5).':59' : '23:59:59';
-                try {
-                    $deadline = Carbon::parse($hw->due_date->format('Y-m-d').' '.$dueTime);
-                    $isOverdue = $deadline->isPast();
-                } catch (\Throwable) {
-                    $isOverdue = $hw->due_date->copy()->endOfDay()->isPast();
-                }
-            }
+            $deadline = $this->resolveHomeworkDeadline($hw);
+            $isOverdue = $deadline !== null
+                && in_array($status, ['not_submitted', HomeworkSubmissionStatus::REJECTED->value], true)
+                && $deadline->isPast();
+            $isLateSubmission = $deadline !== null
+                && $sub?->submitted_at !== null
+                && $sub->submitted_at->greaterThan($deadline);
 
             $showFeedback = in_array($status, [
                 HomeworkSubmissionStatus::GRADED->value,
@@ -151,6 +148,7 @@ class StudentHomeworkService extends BaseService
                 'dueDate' => $hw->due_date?->format('Y-m-d'),
                 'dueTime' => $hw->due_time,
                 'isOverdue' => $isOverdue,
+                'isLateSubmission' => $isLateSubmission,
                 'submissionStatus' => $status,
                 'submissionId' => $sub?->uuid,
                 'submissionType' => $sub?->submission_type,
@@ -337,27 +335,52 @@ class StudentHomeworkService extends BaseService
             return $submission;
         });
 
-        // T8: Notify teacher when student submits or resubmits a homework solution
+        // T8: Notify teacher when student submits or resubmits a homework solution (flagging late submissions)
         if ($homework->teacher_id) {
+            $deadline = $this->resolveHomeworkDeadline($homework);
+            $submittedLate = $deadline !== null
+                && $savedSubmission->submitted_at !== null
+                && $savedSubmission->submitted_at->greaterThan($deadline);
+            $lateSuffixAr = $submittedLate ? ' (تسليم متأخر بعد الموعد)' : '';
+            $lateSuffixEn = $submittedLate ? ' (Submitted Late)' : '';
+
             app(TeacherNotificationService::class)->notify((int) $homework->teacher_id, TeacherNotificationType::HOMEWORK_SUBMITTED, [
-                'title_ar' => $wasResubmission ? 'إعادة تسليم واجب منزلي' : 'تسليم واجب منزلي جديد',
-                'title_en' => $wasResubmission ? 'Homework Resubmitted' : 'New Homework Submission',
+                'title_ar' => ($wasResubmission ? 'إعادة تسليم واجب منزلي' : 'تسليم واجب منزلي جديد').$lateSuffixAr,
+                'title_en' => ($wasResubmission ? 'Homework Resubmitted' : 'New Homework Submission').$lateSuffixEn,
                 'body_ar' => $wasResubmission
-                    ? "أعاد الطالب «{$student->name}» رفع حل واجب «{$homework->title_ar}» للمراجعة والتصحيح."
-                    : "سلّم الطالب «{$student->name}» حل واجب «{$homework->title_ar}» وهو جاهز للتصحيح.",
+                    ? "أعاد الطالب «{$student->name}» رفع حل واجب «{$homework->title_ar}»{$lateSuffixAr} للمراجعة والتصحيح."
+                    : "سلّم الطالب «{$student->name}» حل واجب «{$homework->title_ar}»{$lateSuffixAr} وهو جاهز للتصحيح.",
                 'body_en' => $wasResubmission
-                    ? "{$student->name} resubmitted homework \"{$homework->title_en}\" for review."
-                    : "{$student->name} submitted homework \"{$homework->title_en}\" for grading.",
+                    ? "{$student->name} resubmitted homework \"{$homework->title_en}\"{$lateSuffixEn} for review."
+                    : "{$student->name} submitted homework \"{$homework->title_en}\"{$lateSuffixEn} for grading.",
                 'action_url' => '/teacher/homework',
                 'actor_name' => $student->name,
                 'metadata' => [
                     'homeworkUuid' => $homework->uuid,
                     'submissionUuid' => $savedSubmission->uuid,
                     'resubmission' => $wasResubmission,
+                    'isLateSubmission' => $submittedLate,
                 ],
             ]);
         }
 
         return $savedSubmission;
+    }
+
+    protected function resolveHomeworkDeadline(Homework $hw): ?Carbon
+    {
+        if (! $hw->due_date) {
+            return null;
+        }
+
+        $dueTime = preg_match('/^\d{2}:\d{2}/', (string) $hw->due_time)
+            ? substr((string) $hw->due_time, 0, 5).':59'
+            : '23:59:59';
+
+        try {
+            return Carbon::parse($hw->due_date->format('Y-m-d').' '.$dueTime);
+        } catch (\Throwable) {
+            return $hw->due_date->copy()->endOfDay();
+        }
     }
 }

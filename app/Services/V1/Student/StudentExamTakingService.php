@@ -465,14 +465,18 @@ class StudentExamTakingService extends BaseService
             $exam->recalculateMetrics();
             $exam->recalculatePerformanceMetrics();
 
-            // 1. Achievement points: Completing an exam ALWAYS awards +5 achievement points (نقاط إنجازاتي)
-            $achievementEntry = StudentXpLedger::awardOnce(
-                $student->id,
-                'exam_achievement',
-                $submission->id,
-                5,
-                "إنجاز إتمام اختبار: {$exam->title_ar}"
-            );
+            // 1. Achievement points: Awarded (+5 pts) only when the student passes the exam (never on 0% / failed score)
+            $isPassedNow = ! $hasEssayQuestions && $totalScore >= $passScore;
+            $achievementEntry = null;
+            if ($isPassedNow) {
+                $achievementEntry = StudentXpLedger::awardOnce(
+                    $student->id,
+                    'exam_achievement',
+                    $submission->id,
+                    5,
+                    "إنجاز اجتياز اختبار: {$exam->title_ar}"
+                );
+            }
 
             // 2. League points: Strictly by official rules & EXCLUSIVELY to the active subject league!
             // If the subject does NOT have an active league, league points = 0.
@@ -540,7 +544,7 @@ class StudentExamTakingService extends BaseService
             $fresh = $submission->fresh(['exam', 'answers.question']);
             $fresh->xp_awarded_runtime = $xpEntry ? (int) $xpEntry->points : 0;
             $fresh->league_xp_runtime = $xpEntry ? (int) $xpEntry->points : 0;
-            $fresh->achievement_xp_runtime = $achievementEntry ? (int) $achievementEntry->points : 5;
+            $fresh->achievement_xp_runtime = $achievementEntry ? (int) $achievementEntry->points : 0;
 
             return $fresh;
         });
