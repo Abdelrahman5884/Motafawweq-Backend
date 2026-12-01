@@ -52,10 +52,28 @@ class TeacherAnalyticsService extends BaseService
         $studyGroups = $groupsQuery->get(['id', 'name_ar', 'center_name', 'price_egp']);
         $groupIds = $studyGroups->pluck('id')->all();
 
-        // 1. Total Enrolled Students & Average Attendance % via single SQL aggregate
-        $totalStudents = (int) $studyGroups->sum('enrolled_enrollments_count');
+        // 1. Total Unique Enrolled Students & Average Attendance % via SQL aggregate
+        $enrolledStudentIds = ! empty($groupIds)
+            ? GroupEnrollment::whereIn('study_group_id', $groupIds)
+                ->where('status', EnrollmentStatus::ENROLLED->value)
+                ->distinct()
+                ->pluck('student_id')
+            : collect();
+
+        $paidStudentIds = StudentDirectPayment::where('teacher_id', $teacher->id)
+            ->where('status', DirectPaymentStatus::CONFIRMED)
+            ->when($courseId, function ($q) use ($courseId) {
+                $q->where(function ($sq) use ($courseId) {
+                    $sq->where('course_id', $courseId)
+                        ->orWhereHas('course', fn ($c) => $c->where('uuid', $courseId));
+                });
+            })
+            ->distinct()
+            ->pluck('student_id');
+
+        $totalStudents = $enrolledStudentIds->merge($paidStudentIds)->unique()->count();
         $avgAttendance = 0.0;
-        if (! empty($groupIds) && $totalStudents > 0) {
+        if (! empty($groupIds) && $enrolledStudentIds->isNotEmpty()) {
             $avgAttendance = round(
                 (float) (GroupEnrollment::whereIn('study_group_id', $groupIds)
                     ->where('status', EnrollmentStatus::ENROLLED->value)
@@ -513,18 +531,31 @@ class TeacherAnalyticsService extends BaseService
 
         // 2. Cohort totals, attendance, center breakdown & estimated group revenue
         $totalEnrolledSeats = (int) $allGroups->sum('enrolled_enrollments_count');
-        $uniqueStudentsCount = 0;
+        $groupStudentIds = collect();
         $avgAttendance = 0.0;
         if (! empty($allGroupIds) && $totalEnrolledSeats > 0) {
-            $enrollAgg = GroupEnrollment::query()
+            $groupStudentIds = GroupEnrollment::query()
                 ->whereIn('study_group_id', $allGroupIds)
                 ->where('status', EnrollmentStatus::ENROLLED->value)
-                ->selectRaw('COUNT(DISTINCT student_id) as unique_students, AVG(attendance_rate) as avg_att')
-                ->first();
+                ->distinct()
+                ->pluck('student_id');
 
-            $uniqueStudentsCount = (int) ($enrollAgg?->unique_students ?? 0);
-            $avgAttendance = round((float) ($enrollAgg?->avg_att ?? 0), 1);
+            $avgAttendance = round(
+                (float) (GroupEnrollment::query()
+                    ->whereIn('study_group_id', $allGroupIds)
+                    ->where('status', EnrollmentStatus::ENROLLED->value)
+                    ->avg('attendance_rate') ?? 0),
+                1
+            );
         }
+
+        $directPaidStudentIds = StudentDirectPayment::query()
+            ->where('teacher_id', $teacher->id)
+            ->where('status', DirectPaymentStatus::CONFIRMED)
+            ->distinct()
+            ->pluck('student_id');
+
+        $uniqueStudentsCount = $groupStudentIds->merge($directPaidStudentIds)->unique()->count();
 
         $centerDistribution = [];
         $estimatedGroupRevenue = 0.0;
@@ -564,7 +595,9 @@ class TeacherAnalyticsService extends BaseService
         $classMastery = $avgExamPct !== null ? round((float) $avgExamPct, 1) : 0.0;
 
         $activeCoursesCount = Course::where('teacher_id', $teacher->id)->count();
-        $totalLessonsCount = Lesson::where('teacher_id', $teacher->id)->count();
+        $totalLessonsCount = Lesson::where('teacher_id', $teacher->id)
+            ->where(fn ($q) => $q->whereNull('course_id')->orWhereHas('course'))
+            ->count();
 
         $pendingHw = HomeworkSubmission::whereHas('homework', fn ($q) => $q->where('teacher_id', $teacher->id))
             ->where('status', HomeworkSubmissionStatus::PENDING)
@@ -595,6 +628,7 @@ class TeacherAnalyticsService extends BaseService
 
         // 6. Recent lessons (top 4) with batched StudentLessonProgress & Course Exam averages (zero N+1)
         $recentLessonModels = Lesson::where('teacher_id', $teacher->id)
+            ->where(fn ($q) => $q->whereNull('course_id')->orWhereHas('course'))
             ->with(['conceptGraph', 'course:id,title_ar,title_en'])
             ->withCount('chapters')
             ->orderByDesc('created_at')

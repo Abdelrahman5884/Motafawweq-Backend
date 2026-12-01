@@ -679,13 +679,15 @@ class LeagueRulesService
 
     /**
      * Automatically credit all matching active course leagues when a student earns exam points.
+     *
+     * @return array<int, string> Titles of leagues that were credited
      */
-    public function creditActiveLeagues(User $student, int $xpDelta, ?int $teacherId = null, ?int $courseId = null): void
+    public function creditActiveLeagues(User $student, int $xpDelta, ?int $teacherId = null, ?int $courseId = null): array
     {
         // USER RULE: Exam points go EXCLUSIVELY to the subject/course league!
         // If courseId is null or xpDelta <= 0, do not credit any generic league.
         if ($xpDelta <= 0 || $courseId === null) {
-            return;
+            return [];
         }
 
         $now = Carbon::now();
@@ -703,7 +705,7 @@ class LeagueRulesService
             ->get();
 
         if ($activeLeagues->isEmpty()) {
-            return;
+            return [];
         }
 
         $enrolledGroupIds = GroupEnrollment::where('student_id', $student->id)
@@ -711,6 +713,8 @@ class LeagueRulesService
             ->pluck('study_group_id')
             ->map(fn ($id) => (int) $id)
             ->all();
+
+        $creditedTitles = [];
 
         foreach ($activeLeagues as $league) {
             if ($league->study_group_id && ! in_array((int) $league->study_group_id, $enrolledGroupIds, true)) {
@@ -769,7 +773,10 @@ class LeagueRulesService
             }
 
             $league->recalculateRanksAndMetrics();
+            $creditedTitles[] = (string) ($league->title_ar ?: $league->course_name_ar ?: 'دوري المادة');
         }
+
+        return $creditedTitles;
     }
 
     /**

@@ -4,6 +4,7 @@ namespace App\Services\V1\Teacher;
 
 use App\Enums\AdminNotificationType;
 use App\Enums\BillingPeriod;
+use App\Enums\DirectPaymentStatus;
 use App\Enums\EnrollmentStatus;
 use App\Enums\InvoiceStatus;
 use App\Enums\PaymentMethod;
@@ -13,6 +14,7 @@ use App\Models\DiscountCoupon;
 use App\Models\GroupEnrollment;
 use App\Models\Lesson;
 use App\Models\PlatformSubscriptionPlan;
+use App\Models\StudentDirectPayment;
 use App\Models\StudyGroup;
 use App\Models\TeacherInvoice;
 use App\Models\TeacherProfile;
@@ -289,15 +291,27 @@ class TeacherBillingService
     public function getUsageStats(User $teacher): array
     {
         $coursesCount = Course::where('teacher_id', $teacher->id)->count();
-        $lessonsCount = Lesson::where('teacher_id', $teacher->id)->count();
+        $lessonsCount = Lesson::where('teacher_id', $teacher->id)
+            ->where(fn ($q) => $q->whereNull('course_id')->orWhereHas('course'))
+            ->count();
         $groupsCount = StudyGroup::where('teacher_id', $teacher->id)->count();
-        $studentsCount = GroupEnrollment::query()
+
+        $groupStudentIds = GroupEnrollment::query()
             ->join('study_groups', 'study_groups.id', '=', 'group_enrollments.study_group_id')
             ->where('study_groups.teacher_id', $teacher->id)
             ->whereNull('study_groups.deleted_at')
             ->whereNull('group_enrollments.deleted_at')
             ->where('group_enrollments.status', EnrollmentStatus::ENROLLED->value)
-            ->count();
+            ->distinct()
+            ->pluck('group_enrollments.student_id');
+
+        $directPaidStudentIds = StudentDirectPayment::query()
+            ->where('teacher_id', $teacher->id)
+            ->where('status', DirectPaymentStatus::CONFIRMED)
+            ->distinct()
+            ->pluck('student_id');
+
+        $studentsCount = $groupStudentIds->merge($directPaidStudentIds)->unique()->count();
 
         return [
             'coursesCount' => (int) $coursesCount,

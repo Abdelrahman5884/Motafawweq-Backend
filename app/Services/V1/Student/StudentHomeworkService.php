@@ -344,15 +344,18 @@ class StudentHomeworkService extends BaseService
             $lateSuffixAr = $submittedLate ? ' (تسليم متأخر بعد الموعد)' : '';
             $lateSuffixEn = $submittedLate ? ' (Submitted Late)' : '';
 
+            $hwTitleAr = trim((string) ($homework->title_ar ?: 'واجب دراسي'));
+            $hwTitleEn = trim((string) ($homework->title_en ?: $homework->title_ar ?: 'Homework'));
+
             app(TeacherNotificationService::class)->notify((int) $homework->teacher_id, TeacherNotificationType::HOMEWORK_SUBMITTED, [
                 'title_ar' => ($wasResubmission ? 'إعادة تسليم واجب منزلي' : 'تسليم واجب منزلي جديد').$lateSuffixAr,
                 'title_en' => ($wasResubmission ? 'Homework Resubmitted' : 'New Homework Submission').$lateSuffixEn,
                 'body_ar' => $wasResubmission
-                    ? "أعاد الطالب «{$student->name}» رفع حل واجب «{$homework->title_ar}»{$lateSuffixAr} للمراجعة والتصحيح."
-                    : "سلّم الطالب «{$student->name}» حل واجب «{$homework->title_ar}»{$lateSuffixAr} وهو جاهز للتصحيح.",
+                    ? "أعاد الطالب «{$student->name}» رفع حل واجب «{$hwTitleAr}»{$lateSuffixAr} للمراجعة والتصحيح."
+                    : "سلّم الطالب «{$student->name}» حل واجب «{$hwTitleAr}»{$lateSuffixAr} وهو جاهز للتصحيح.",
                 'body_en' => $wasResubmission
-                    ? "{$student->name} resubmitted homework \"{$homework->title_en}\"{$lateSuffixEn} for review."
-                    : "{$student->name} submitted homework \"{$homework->title_en}\"{$lateSuffixEn} for grading.",
+                    ? "{$student->name} resubmitted homework \"{$hwTitleEn}\"{$lateSuffixEn} for review."
+                    : "{$student->name} submitted homework \"{$hwTitleEn}\"{$lateSuffixEn} for grading.",
                 'action_url' => '/teacher/homework',
                 'actor_name' => $student->name,
                 'metadata' => [

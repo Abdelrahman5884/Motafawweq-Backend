@@ -150,7 +150,7 @@ class TeacherStudioService extends BaseService
                     'title_ar' => 'حصة جديدة متاحة للمشاهدة',
                     'title_en' => 'New Lesson Available',
                     'body_ar' => "نشر أ/ {$teacher->name} حصة {$created->title_ar}{$coursePart}. يمكنك مشاهدتها الآن.",
-                    'body_en' => "{$teacher->name} published a new lesson: \"{$created->title_en}\".",
+                    'body_en' => "{$teacher->name} published a new lesson: \"".($created->title_en ?: $created->title_ar).'".',
                     'action_url' => "/student/lesson?id={$created->uuid}",
                     'actor_name' => $teacher->name,
                     'metadata' => ['lessonUuid' => $created->uuid, 'courseUuid' => $created->course?->uuid],
@@ -193,42 +193,43 @@ class TeacherStudioService extends BaseService
             }
 
             if (array_key_exists('title_ar', $data) || array_key_exists('titleAr', $data) || array_key_exists('title', $data)) {
-                $titleAr = trim((string) ($data['title_ar'] ?? $data['titleAr'] ?? $data['title']));
+                $titleAr = trim((string) ($data['title_ar'] ?? $data['titleAr'] ?? $data['title'] ?? ''));
                 if ($titleAr !== '') {
                     $updates['title_ar'] = $titleAr;
                 }
             }
 
             if (array_key_exists('title_en', $data) || array_key_exists('titleEn', $data)) {
-                $updates['title_en'] = trim((string) ($data['title_en'] ?? $data['titleEn']));
+                $updates['title_en'] = trim((string) ($data['title_en'] ?? $data['titleEn'] ?? ''));
             }
 
             if (array_key_exists('description_ar', $data) || array_key_exists('descriptionAr', $data) || array_key_exists('description', $data)) {
-                $updates['description_ar'] = trim((string) ($data['description_ar'] ?? $data['descriptionAr'] ?? $data['description']));
+                $updates['description_ar'] = trim((string) ($data['description_ar'] ?? $data['descriptionAr'] ?? $data['description'] ?? ''));
             }
 
             if (array_key_exists('subject_ar', $data) || array_key_exists('subjectAr', $data) || array_key_exists('subject', $data)) {
-                $updates['subject_ar'] = trim((string) ($data['subject_ar'] ?? $data['subjectAr'] ?? $data['subject']));
+                $updates['subject_ar'] = trim((string) ($data['subject_ar'] ?? $data['subjectAr'] ?? $data['subject'] ?? ''));
             }
 
             if (array_key_exists('grade_ar', $data) || array_key_exists('gradeAr', $data) || array_key_exists('grade', $data)) {
-                $updates['grade_ar'] = $this->normalizeGradeAr((string) ($data['grade_ar'] ?? $data['gradeAr'] ?? $data['grade']));
+                $updates['grade_ar'] = $this->normalizeGradeAr((string) ($data['grade_ar'] ?? $data['gradeAr'] ?? $data['grade'] ?? ''));
             }
 
             if (array_key_exists('target_group_code', $data) || array_key_exists('classGroup', $data) || array_key_exists('targetGroup', $data)) {
-                $updates['target_group_code'] = trim((string) ($data['target_group_code'] ?? $data['classGroup'] ?? $data['targetGroup']));
+                $rawGroup = trim((string) ($data['target_group_code'] ?? $data['classGroup'] ?? $data['targetGroup'] ?? ''));
+                $updates['target_group_code'] = $rawGroup !== '' ? $rawGroup : null;
             }
 
             $hasExplicitMode = array_key_exists('media_mode', $data) || array_key_exists('mode', $data);
             if ($hasExplicitMode) {
-                $mode = LessonMediaMode::tryFrom((string) ($data['media_mode'] ?? $data['mode']));
+                $mode = LessonMediaMode::tryFrom((string) ($data['media_mode'] ?? $data['mode'] ?? ''));
                 if ($mode) {
                     $updates['media_mode'] = $mode;
                 }
             }
 
             if (array_key_exists('embed_url', $data) || array_key_exists('embedUrl', $data) || array_key_exists('videoUrl', $data)) {
-                $rawUrl = trim((string) ($data['embed_url'] ?? $data['embedUrl'] ?? $data['videoUrl']));
+                $rawUrl = trim((string) ($data['embed_url'] ?? $data['embedUrl'] ?? $data['videoUrl'] ?? ''));
                 [$safeUrl, $isYoutube] = $this->sanitizeEmbedUrl($rawUrl);
                 $updates['embed_url'] = $safeUrl;
                 $updates['is_youtube'] = $isYoutube;
@@ -246,7 +247,7 @@ class TeacherStudioService extends BaseService
 
             if (array_key_exists('ai_features_requested', $data) || array_key_exists('aiFeatures', $data)) {
                 $updates['ai_features_requested'] = $this->normalizeAiFeatures(
-                    $data['ai_features_requested'] ?? $data['aiFeatures'],
+                    $data['ai_features_requested'] ?? $data['aiFeatures'] ?? null,
                     $canUseAi
                 );
             }
@@ -293,7 +294,7 @@ class TeacherStudioService extends BaseService
                     'title_ar' => 'حصة جديدة متاحة للمشاهدة',
                     'title_en' => 'New Lesson Available',
                     'body_ar' => "نشر أ/ {$teacher->name} حصة {$updated->title_ar}{$coursePart}. يمكنك مشاهدتها الآن.",
-                    'body_en' => "{$teacher->name} published a new lesson: \"{$updated->title_en}\".",
+                    'body_en' => "{$teacher->name} published a new lesson: \"".($updated->title_en ?: $updated->title_ar).'".',
                     'action_url' => "/student/lesson?id={$updated->uuid}",
                     'actor_name' => $teacher->name,
                     'metadata' => ['lessonUuid' => $updated->uuid, 'courseUuid' => $updated->course?->uuid],

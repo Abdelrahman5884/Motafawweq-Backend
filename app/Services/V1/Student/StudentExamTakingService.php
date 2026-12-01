@@ -9,7 +9,6 @@ use App\Enums\ParentNotificationType;
 use App\Enums\RiskLevel;
 use App\Enums\RiskSignalStatus;
 use App\Enums\TeacherNotificationType;
-use App\Models\CourseLeague;
 use App\Models\Exam;
 use App\Models\ExamQuestion;
 use App\Models\ExamSubmission;
@@ -478,54 +477,40 @@ class StudentExamTakingService extends BaseService
                 );
             }
 
-            // 2. League points: Strictly by official rules & EXCLUSIVELY to the active subject league!
-            // If the subject does NOT have an active league, league points = 0.
+            // 2. League points: Strictly by official rules & EXCLUSIVELY to active course leagues
+            // that actually match this exam's course + teacher + student's group!
+            // If no matching league is credited, league points = 0.
             $submission->load('answers.question:id,type');
             $pointsBreakdown = $this->leagueRulesService->calculateExamSubmissionPoints($submission, includeEssay: false);
             $rawCalculatedPoints = (int) $pointsBreakdown['totalPoints'];
             $xpPoints = 0;
             $xpEntry = null;
+            $creditedLeagueTitles = [];
 
-            $now = Carbon::now();
-            $hasActiveSubjectLeague = false;
-            if ($exam->course_id) {
-                $hasActiveSubjectLeague = CourseLeague::query()
-                    ->where('is_active', true)
-                    ->whereNull('crowned_at')
-                    ->where(function ($q) use ($now) {
-                        $q->whereNull('starts_at')->orWhere('starts_at', '<=', $now);
-                    })
-                    ->where(function ($q) use ($now) {
-                        $q->whereNull('ends_at')->orWhere('ends_at', '>=', $now);
-                    })
-                    ->where(function ($q) use ($exam) {
-                        $q->where('course_id', $exam->course_id);
-                        if ($exam->course && $exam->course->subject_ar) {
-                            $q->orWhereHas('course', function ($sub) use ($exam) {
-                                $sub->where('subject_ar', $exam->course->subject_ar);
-                            });
-                        }
-                    })
-                    ->exists();
-            }
+            $alreadyCredited = StudentXpLedger::where('student_id', $student->id)
+                ->where('source_type', 'exam_submitted')
+                ->where('source_id', $submission->id)
+                ->first();
 
-            if ($hasActiveSubjectLeague && $rawCalculatedPoints > 0) {
-                $xpPoints = $rawCalculatedPoints;
-                $subjectLabel = $exam->course?->subject_ar ? "دوري مادة {$exam->course->subject_ar}" : 'دوري المادة';
-                $xpEntry = StudentXpLedger::awardOnce(
-                    $student->id,
-                    'exam_submitted',
-                    $submission->id,
-                    $xpPoints,
-                    "نقاط دوري ({$subjectLabel}): {$exam->title_ar}"
+            if ($alreadyCredited) {
+                $xpEntry = $alreadyCredited;
+            } elseif ($exam->course_id && $rawCalculatedPoints > 0) {
+                $creditedLeagueTitles = $this->leagueRulesService->creditActiveLeagues(
+                    $student,
+                    $rawCalculatedPoints,
+                    $exam->teacher_id ? (int) $exam->teacher_id : null,
+                    (int) $exam->course_id
                 );
 
-                if ($xpEntry && $xpEntry->wasRecentlyCreated) {
-                    $this->leagueRulesService->creditActiveLeagues(
-                        $student,
+                if (! empty($creditedLeagueTitles)) {
+                    $xpPoints = $rawCalculatedPoints;
+                    $leagueLabel = $creditedLeagueTitles[0];
+                    $xpEntry = StudentXpLedger::awardOnce(
+                        $student->id,
+                        'exam_submitted',
+                        $submission->id,
                         $xpPoints,
-                        $exam->teacher_id ? (int) $exam->teacher_id : null,
-                        $exam->course_id ? (int) $exam->course_id : null
+                        "نقاط دوري ({$leagueLabel}): {$exam->title_ar}"
                     );
                 }
             }
@@ -545,6 +530,7 @@ class StudentExamTakingService extends BaseService
             $fresh->xp_awarded_runtime = $xpEntry ? (int) $xpEntry->points : 0;
             $fresh->league_xp_runtime = $xpEntry ? (int) $xpEntry->points : 0;
             $fresh->achievement_xp_runtime = $achievementEntry ? (int) $achievementEntry->points : 0;
+            $fresh->credited_league_title_runtime = $creditedLeagueTitles[0] ?? null;
 
             return $fresh;
         });

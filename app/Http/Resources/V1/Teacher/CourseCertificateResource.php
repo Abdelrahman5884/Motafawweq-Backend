@@ -26,13 +26,21 @@ class CourseCertificateResource extends JsonResource
             ? sprintf('%d%%', (int) $gradePercent)
             : sprintf('%.1f%%', $gradePercent);
 
+        $meta = is_array($this->metadata) ? $this->metadata : [];
+        $issuerType = $this->issuer_type ?: 'teacher';
+        $certificateType = $meta['certificate_type']
+            ?? ($issuerType === 'league'
+                ? 'league'
+                : (str_starts_with((string) $serial, 'MTF-CRS-') ? 'course_completion' : 'general'));
+
         return [
             'id' => $this->uuid,
             'uuid' => $this->uuid,
             'certNumber' => $serial,
             'serialId' => $serial,
-            'issuerType' => $this->issuer_type ?: 'teacher',
-            'category' => $this->issuer_type ?: 'teacher',
+            'issuerType' => $issuerType,
+            'certificateType' => $certificateType,
+            'category' => $issuerType,
             'issuerNameAr' => $teacherNameAr,
             'issuerNameEn' => $teacherNameEn,
             'instructorAr' => $teacherNameAr,

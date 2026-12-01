@@ -20,6 +20,9 @@ class LessonRepository extends BaseRepository implements LessonRepositoryInterfa
     {
         $query = $this->model
             ->forTeacher($teacherId)
+            ->where(function ($q) {
+                $q->whereNull('course_id')->orWhereHas('course');
+            })
             ->with(['course', 'attachments', 'chapters', 'transcriptSegments', 'conceptGraph', 'latestSttJob', 'latestAnalysisJob']);
 
         if (! empty($filters['course_id'])) {

@@ -2,6 +2,7 @@
 
 namespace App\Repositories\Eloquent;
 
+use App\Enums\CourseStatus;
 use App\Enums\DirectPaymentStatus;
 use App\Models\Course;
 use App\Models\StudentDirectPayment;
@@ -60,9 +61,15 @@ class StudentDirectPaymentRepository extends BaseRepository implements StudentDi
             ->where('teacher_id', $teacherId)
             ->where('status', DirectPaymentStatus::CONFIRMED);
 
-        $totalRevenueEgp = (float) $confirmedPayments->sum('amount_egp');
-        $confirmedStudentsCount = (int) $confirmedPayments->distinct('student_id')->count('student_id');
-        $activeCoursesCount = (int) Course::where('teacher_id', $teacherId)->count();
+        $totalRevenueEgp = (float) (clone $confirmedPayments)->sum('amount_egp');
+        $confirmedStudentsCount = (int) (clone $confirmedPayments)
+            ->where('amount_egp', '>', 0)
+            ->distinct('student_id')
+            ->count('student_id');
+        $activeCoursesCount = (int) Course::where('teacher_id', $teacherId)
+            ->where('status', CourseStatus::PUBLISHED)
+            ->where('price_egp', '>', 0)
+            ->count();
 
         return [
             'totalRevenueEgp' => $totalRevenueEgp,

@@ -234,7 +234,7 @@ class TeacherCertificateService
         $certificateType = $this->resolveCertificateType($data);
         $issuerType = 'teacher';
         $certPrefix = 'BIO';
-        $metadata = null;
+        $metadata = ['certificate_type' => $certificateType];
 
         // ── Strict Rule 1: League certificates ONLY allowed after league ends or teacher crowns it ──
         if ($certificateType === 'league') {
@@ -278,6 +278,7 @@ class TeacherCertificateService
             $certPrefix = 'LGE';
             $courseId ??= $league->course_id;
             $metadata = [
+                'certificate_type' => 'league',
                 'league_key' => 'course:'.$league->uuid,
                 'league_uuid' => $league->uuid,
                 'is_republic' => false,
@@ -518,6 +519,10 @@ class TeacherCertificateService
             ? $cert->issuer_type
             : 'teacher';
         $meta = is_array($cert->metadata) ? $cert->metadata : [];
+        $certificateType = $meta['certificate_type']
+            ?? ($issuerType === 'league'
+                ? 'league'
+                : (str_starts_with((string) $cert->certificate_number, 'MTF-CRS-') ? 'course_completion' : 'general'));
         $gradePercent = (float) $cert->grade_percent;
         $scoreLabel = fmod($gradePercent, 1.0) === 0.0
             ? sprintf('%d%%', (int) $gradePercent)
@@ -530,6 +535,7 @@ class TeacherCertificateService
             'serialId' => $cert->certificate_number,
             'signatureHash' => $cert->signature_hash,
             'issuerType' => $issuerType,
+            'certificateType' => $certificateType,
             'category' => $issuerType,
             'issuerNameAr' => $issuerType === 'teacher' ? $teacherName : 'إدارة منصة متفوّق التعليمية',
             'issuerNameEn' => $issuerType === 'teacher' ? ($teacherProfile?->name_en ?? $teacherName) : 'Motafawweq Platform Administration',

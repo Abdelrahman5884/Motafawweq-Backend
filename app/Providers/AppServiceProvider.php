@@ -72,9 +72,9 @@ class AppServiceProvider extends ServiceProvider
             'message' => __($translationKey),
         ], 429);
 
-        // General API rate limiter (60 requests per minute per authenticated user / IP)
+        // General API rate limiter (240 requests per minute per authenticated user / IP for multi-request SPA navigation)
         RateLimiter::for('api', function (Request $request) use ($tooMany) {
-            return Limit::perMinute(60)
+            return Limit::perMinute(240)
                 ->by($request->user()?->id ?: $request->ip())
                 ->response($tooMany('messages.rate_limit_api'));
         });
@@ -147,9 +147,9 @@ class AppServiceProvider extends ServiceProvider
                 ->response($tooMany('messages.rate_limit_exam_submit'));
         });
 
-        // Student read endpoints: 120 per minute per student
+        // Student read endpoints: 240 per minute per student
         RateLimiter::for('student-read', function (Request $request) use ($tooMany) {
-            return Limit::perMinute(120)
+            return Limit::perMinute(240)
                 ->by('std-read:'.($request->user()?->id ?: $request->ip()))
                 ->response($tooMany('messages.rate_limit_api'));
         });

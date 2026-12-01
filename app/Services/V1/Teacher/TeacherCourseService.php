@@ -276,6 +276,9 @@ class TeacherCourseService extends BaseService
             $courseUuid = $course->uuid;
             $titleAr = $course->title_ar;
 
+            // Cascade soft-delete to all lessons belonging to this course so no orphaned lessons remain in Workspace
+            Lesson::where('course_id', $course->id)->delete();
+
             $course->delete();
 
             $this->logSecurityEvent(
@@ -310,16 +313,49 @@ class TeacherCourseService extends BaseService
             ->get()
             ->keyBy('course_id');
 
-        // 2. Real distinct enrolled students via study groups linked to each course
-        $studentStats = GroupEnrollment::query()
+        // 2. Real distinct enrolled students via study groups (course-linked or teacher-wide cohorts) + confirmed direct payments
+        $groupEnrollmentRows = GroupEnrollment::query()
             ->join('study_groups as sg', 'sg.id', '=', 'group_enrollments.study_group_id')
             ->where('sg.teacher_id', $teacher->id)
             ->whereNull('sg.deleted_at')
-            ->whereIn('sg.course_id', $courseIds)
+            ->where(function ($q) use ($courseIds) {
+                $q->whereIn('sg.course_id', $courseIds)
+                    ->orWhereNull('sg.course_id');
+            })
             ->where('group_enrollments.status', EnrollmentStatus::ENROLLED->value)
-            ->selectRaw('sg.course_id as course_id, COUNT(DISTINCT group_enrollments.student_id) as students_count')
-            ->groupBy('sg.course_id')
-            ->pluck('students_count', 'course_id');
+            ->get(['sg.course_id', 'group_enrollments.student_id']);
+
+        $teacherWideStudentIds = $groupEnrollmentRows
+            ->whereNull('course_id')
+            ->pluck('student_id')
+            ->unique();
+
+        $courseGroupStudentMap = $groupEnrollmentRows
+            ->whereNotNull('course_id')
+            ->groupBy('course_id')
+            ->map(fn ($rows) => $rows->pluck('student_id')->unique());
+
+        $directPaidStudentMap = StudentDirectPayment::query()
+            ->where('teacher_id', $teacher->id)
+            ->whereIn('course_id', $courseIds)
+            ->where('status', DirectPaymentStatus::CONFIRMED->value)
+            ->get(['course_id', 'student_id'])
+            ->groupBy('course_id')
+            ->map(fn ($rows) => $rows->pluck('student_id')->unique());
+
+        $studentStats = collect();
+        foreach ($courses as $course) {
+            $ids = collect()
+                ->merge($courseGroupStudentMap->get($course->id, collect()))
+                ->merge($directPaidStudentMap->get($course->id, collect()));
+
+            // Students in teacher-wide cohorts (sg.course_id IS NULL) have access to all published courses of this teacher
+            if ($course->status === CourseStatus::PUBLISHED) {
+                $ids = $ids->merge($teacherWideStudentIds);
+            }
+
+            $studentStats->put($course->id, $ids->unique()->count());
+        }
 
         // 3. Real confirmed direct payments revenue per course
         $revenueStats = StudentDirectPayment::query()

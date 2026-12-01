@@ -1066,25 +1066,32 @@ class StudentBillingService extends BaseService
                 $method = PaymentMethod::VODAFONE->value;
             }
 
+            $isFreeEnrollment = $finalAmount <= 0;
+
             $payment = StudentDirectPayment::create([
                 'teacher_id' => $teacherId,
                 'student_id' => $student->id,
                 'course_id' => $course?->id,
                 'study_group_id' => $group?->id,
-                'payout_account_id' => $payoutAccountId,
+                'payout_account_id' => $isFreeEnrollment ? null : $payoutAccountId,
                 'amount_egp' => $finalAmount,
                 'payment_method' => $method,
                 'student_name_ar' => $student->name,
                 'student_phone' => $student->phone,
                 'course_name_ar' => $itemTitleAr,
                 'receipt_image_path' => isset($data['receipt_image_path']) ? trim(strip_tags((string) $data['receipt_image_path'])) : null,
-                'status' => DirectPaymentStatus::PENDING,
+                'status' => $isFreeEnrollment ? DirectPaymentStatus::CONFIRMED : DirectPaymentStatus::PENDING,
                 'paid_at' => now(),
+                'confirmed_at' => $isFreeEnrollment ? now() : null,
                 'notes' => isset($data['notes']) ? trim(strip_tags((string) $data['notes'])) : null,
             ]);
 
+            if ($isFreeEnrollment) {
+                app(StudentAccessService::class)->clearCache($student);
+            }
+
             $this->logSecurityEvent(
-                'student.payment.created',
+                $isFreeEnrollment ? 'student.free_enrollment.confirmed' : 'student.payment.created',
                 [
                     'payment_uuid' => $payment->uuid,
                     'reference_num' => $payment->reference_num,
@@ -1098,8 +1105,9 @@ class StudentBillingService extends BaseService
             return $payment;
         });
 
-        // T15 / C10: Notify teacher OR educational center of newly submitted direct payment receipt
+        // T15 / C10: Notify teacher OR educational center (skip fake "0 EGP payment receipt" for free enrollments)
         if ($createdPayment->wasRecentlyCreated) {
+            $isFreeEnrollment = (float) $createdPayment->amount_egp <= 0;
             $amountFmt = number_format((float) $createdPayment->amount_egp, 0);
             $itemTitle = $createdPayment->course_name_ar ?: 'الاشتراك الدراسي';
             $targetGroup = $createdPayment->study_group_id
@@ -1107,29 +1115,45 @@ class StudentBillingService extends BaseService
                 : null;
 
             if ($targetGroup?->center_id) {
-                app(CenterNotificationService::class)->notify((int) $targetGroup->center_id, CenterNotificationType::STUDENT_PAYMENT_RECEIVED, [
-                    'title_ar' => 'إيصال سداد مصروفات جديد بانتظار التأكيد',
-                    'title_en' => 'New Student Payment Receipt Received',
-                    'body_ar' => "أرسل الطالب «{$student->name}» إيصال سداد بمبلغ {$amountFmt} ج.م عن «{$itemTitle}» وبانتظار المراجعة.",
-                    'body_en' => "{$student->name} submitted a {$amountFmt} EGP payment receipt for \"{$itemTitle}\".",
-                    'action_url' => '/center/operations',
-                    'actor_name' => $student->name,
-                    'priority' => 'urgent',
-                    'metadata' => ['paymentUuid' => $createdPayment->uuid, 'amountEgp' => (float) $createdPayment->amount_egp],
-                    'dedupe_key' => "c10:pay:{$createdPayment->id}",
-                ]);
+                if (! $isFreeEnrollment) {
+                    app(CenterNotificationService::class)->notify((int) $targetGroup->center_id, CenterNotificationType::STUDENT_PAYMENT_RECEIVED, [
+                        'title_ar' => 'إيصال سداد مصروفات جديد بانتظار التأكيد',
+                        'title_en' => 'New Student Payment Receipt Received',
+                        'body_ar' => "أرسل الطالب «{$student->name}» إيصال سداد بمبلغ {$amountFmt} ج.م عن «{$itemTitle}» وبانتظار المراجعة.",
+                        'body_en' => "{$student->name} submitted a {$amountFmt} EGP payment receipt for \"{$itemTitle}\".",
+                        'action_url' => '/center/operations',
+                        'actor_name' => $student->name,
+                        'priority' => 'urgent',
+                        'metadata' => ['paymentUuid' => $createdPayment->uuid, 'amountEgp' => (float) $createdPayment->amount_egp],
+                        'dedupe_key' => "c10:pay:{$createdPayment->id}",
+                    ]);
+                }
             } elseif ($createdPayment->teacher_id) {
-                app(TeacherNotificationService::class)->notify((int) $createdPayment->teacher_id, TeacherNotificationType::DIRECT_PAYMENT_RECEIVED, [
-                    'title_ar' => 'إيصال دفع جديد بانتظار التأكيد',
-                    'title_en' => 'New Direct Payment Awaiting Confirmation',
-                    'body_ar' => "أرسل الطالب «{$student->name}» إيصال تحويل بمبلغ {$amountFmt} ج.م عن «{$itemTitle}» وبانتظار مراجعتك.",
-                    'body_en' => "{$student->name} submitted a {$amountFmt} EGP payment receipt for \"{$itemTitle}\" awaiting confirmation.",
-                    'action_url' => '/teacher/financials',
-                    'actor_name' => $student->name,
-                    'priority' => 'urgent',
-                    'metadata' => ['paymentUuid' => $createdPayment->uuid, 'amountEgp' => (float) $createdPayment->amount_egp],
-                    'dedupe_key' => "t15:pay:{$createdPayment->id}",
-                ]);
+                if ($isFreeEnrollment) {
+                    app(TeacherNotificationService::class)->notify((int) $createdPayment->teacher_id, TeacherNotificationType::STUDENT_JOIN_REQUEST, [
+                        'title_ar' => 'انضمام طالب جديد لمقرر مجاني',
+                        'title_en' => 'New Free Course Enrollment',
+                        'body_ar' => "انضم الطالب «{$student->name}» إلى المقرر المجاني «{$itemTitle}» وتم تفعيل اشتراكه تلقائياً.",
+                        'body_en' => "{$student->name} enrolled in your free course \"{$itemTitle}\" and was activated automatically.",
+                        'action_url' => '/teacher/courses',
+                        'actor_name' => $student->name,
+                        'priority' => 'normal',
+                        'metadata' => ['paymentUuid' => $createdPayment->uuid, 'amountEgp' => 0, 'isFree' => true],
+                        'dedupe_key' => "t1:free-enroll:{$createdPayment->id}",
+                    ]);
+                } else {
+                    app(TeacherNotificationService::class)->notify((int) $createdPayment->teacher_id, TeacherNotificationType::DIRECT_PAYMENT_RECEIVED, [
+                        'title_ar' => 'إيصال دفع جديد بانتظار التأكيد',
+                        'title_en' => 'New Direct Payment Awaiting Confirmation',
+                        'body_ar' => "أرسل الطالب «{$student->name}» إيصال تحويل بمبلغ {$amountFmt} ج.م عن «{$itemTitle}» وبانتظار مراجعتك.",
+                        'body_en' => "{$student->name} submitted a {$amountFmt} EGP payment receipt for \"{$itemTitle}\" awaiting confirmation.",
+                        'action_url' => '/teacher/financials',
+                        'actor_name' => $student->name,
+                        'priority' => 'urgent',
+                        'metadata' => ['paymentUuid' => $createdPayment->uuid, 'amountEgp' => (float) $createdPayment->amount_egp],
+                        'dedupe_key' => "t15:pay:{$createdPayment->id}",
+                    ]);
+                }
             }
         }
 

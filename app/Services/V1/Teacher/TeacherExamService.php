@@ -283,7 +283,7 @@ class TeacherExamService extends BaseService
                 'course_id' => $sourceExam->course_id,
                 'course_title_ar' => $sourceExam->course_title_ar,
                 'title_ar' => $sourceExam->title_ar.' (نسخة مكررة)',
-                'title_en' => $sourceExam->title_en ? $sourceExam->title_en.' (Copy)' : null,
+                'title_en' => ($sourceExam->title_en ?: $sourceExam->title_ar).' (Copy)',
                 'stage' => $sourceExam->stage,
                 'grade_ar' => $sourceExam->grade_ar,
                 'duration_minutes' => $sourceExam->duration_minutes,

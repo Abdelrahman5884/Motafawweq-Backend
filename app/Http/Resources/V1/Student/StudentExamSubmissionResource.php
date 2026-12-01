@@ -138,6 +138,7 @@ class StudentExamSubmissionResource extends BaseJsonResource
             'totalQuestions' => $answersLoaded->count() ?: (int) ($this->exam?->questions_count ?? 0),
             'xpAwarded' => $xpAwarded,
             'leagueXpAwarded' => $leagueXpAwarded,
+            'creditedLeagueTitle' => $this->credited_league_title_runtime ?? null,
             'achievementXpAwarded' => $achievementXpAwarded,
             'teacherFeedback' => $canRevealDetails ? $this->teacher_feedback : null,
             'startedAt' => $this->formatDate($this->started_at),
