@@ -254,4 +254,12 @@ class RepublicLeague extends Model
 
         return $anyActive;
     }
+
+    /**
+     * Whether this Republic League round has concluded (deactivated or past ends_at).
+     */
+    public function isConcluded(): bool
+    {
+        return ! $this->is_active || ($this->ends_at !== null && $this->ends_at->isPast());
+    }
 }
