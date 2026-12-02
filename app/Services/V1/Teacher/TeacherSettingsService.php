@@ -316,6 +316,12 @@ class TeacherSettingsService extends BaseService
             return Storage::disk('public')->url($filename);
         }
 
+        if (! preg_match('/^(https?:\/\/[^\s"\'<>]+|\/storage\/[a-zA-Z0-9_\/.\-]+)$/', $avatarValue)) {
+            throw ValidationException::withMessages([
+                'avatar' => [__('messages.invalid_image_signature')],
+            ]);
+        }
+
         return $avatarValue;
     }
 

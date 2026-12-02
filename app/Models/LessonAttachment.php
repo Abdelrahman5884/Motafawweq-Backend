@@ -15,6 +15,7 @@ class LessonAttachment extends Model
     protected $fillable = [
         'lesson_id',
         'teacher_id',
+        'uploaded_by_user_id',
         'type',
         'title',
         'caption',
@@ -51,5 +52,10 @@ class LessonAttachment extends Model
     public function lesson(): BelongsTo
     {
         return $this->belongsTo(Lesson::class);
+    }
+
+    public function uploadedBy(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'uploaded_by_user_id');
     }
 }

@@ -14,7 +14,12 @@ class UpdateProfileRequest extends BaseApiRequest
         return [
             'name' => ['sometimes', 'required', 'string', 'min:3', 'max:100'],
             'phone' => ['nullable', 'string', 'max:20', Rule::unique('users', 'phone')->ignore($userId)],
-            'avatar' => ['nullable', 'string', 'max:2048'],
+            'avatar' => [
+                'nullable',
+                'string',
+                'max:2048',
+                'regex:/^(https?:\/\/[^\s"\'<>]+|\/storage\/[a-zA-Z0-9_\/.\-]+)$/',
+            ],
         ];
     }
 }

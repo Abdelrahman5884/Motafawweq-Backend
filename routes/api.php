@@ -266,6 +266,12 @@ Route::prefix('v1')->group(function () {
                 Route::delete('/lessons/notes/{noteUuid}', [StudentCourseLessonController::class, 'destroyNote'])
                     ->whereUuid('noteUuid')
                     ->middleware('throttle:student-write');
+                Route::post('/lessons/{uuid}/attachments', [StudentCourseLessonController::class, 'uploadAttachment'])
+                    ->whereUuid('uuid')
+                    ->middleware('throttle:student-uploads');
+                Route::delete('/lessons/{uuid}/attachments/{attachmentUuid}', [StudentCourseLessonController::class, 'destroyAttachment'])
+                    ->whereUuid(['uuid', 'attachmentUuid'])
+                    ->middleware('throttle:student-write');
 
                 // Phase 5: Exams, Server-Timed Attempts, Auto-Graded Submission & Mistake Bank
                 Route::get('/exams', [StudentExamTakingController::class, 'index'])

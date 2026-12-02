@@ -20,6 +20,7 @@ class StudentDirectPaymentRepository extends BaseRepository implements StudentDi
     {
         $query = $this->model->newQuery()
             ->where('teacher_id', $teacherId)
+            ->where('amount_egp', '>', 0)
             ->with(['student', 'course', 'studyGroup', 'payoutAccount'])
             ->orderByDesc('paid_at')
             ->orderByDesc('id');

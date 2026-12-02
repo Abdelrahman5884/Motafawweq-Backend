@@ -480,13 +480,19 @@ class TeacherCourseTest extends TestCase
             'status' => EnrollmentStatus::ENROLLED->value,
         ]);
 
-        // Student A now sees isEnrolled = true
+        // Student A now sees isEnrolled = true, and NO phantom 0 EGP paid invoice in billing history
         $this->app['auth']->forgetGuards();
         $this->withToken($studentAToken)
             ->getJson('/api/v1/student/courses')
             ->assertOk()
             ->assertJsonPath('data.0.isEnrolled', true)
             ->assertJsonPath('data.0.isPending', false);
+
+        $this->withToken($studentAToken)
+            ->getJson('/api/v1/student/billing')
+            ->assertOk()
+            ->assertJsonCount(0, 'data.invoices')
+            ->assertJsonCount(0, 'data.payments');
 
         // 5. Teacher rejects Student B with a reason
         $reqBUuid = $reqB->json('data.id');

@@ -114,6 +114,35 @@ class StudentCourseLessonController extends BaseApiController
         return $this->successResponse(null, 'تم حذف الملاحظة بنجاح.');
     }
 
+    public function uploadAttachment(Request $request, string $uuid): JsonResponse
+    {
+        $validated = $request->validate([
+            'file' => ['required', 'file', 'max:20480', 'mimes:pdf,jpg,jpeg,png,webp'],
+            'title' => ['nullable', 'string', 'max:200'],
+            'caption' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $attachment = $this->courseLessonService->uploadStudentAttachment(
+            $this->authenticatedUser(),
+            $uuid,
+            $request->file('file'),
+            $validated
+        );
+
+        return $this->createdResponse($attachment, 'تم رفع الملف ومشاركته مع طلاب الحصة بنجاح.');
+    }
+
+    public function destroyAttachment(string $uuid, string $attachmentUuid): JsonResponse
+    {
+        $this->courseLessonService->deleteStudentAttachment(
+            $this->authenticatedUser(),
+            $uuid,
+            $attachmentUuid
+        );
+
+        return $this->successResponse(null, 'تم حذف الملف بنجاح.');
+    }
+
     /**
      * GET /api/v1/media/student-lessons/{uuid}/media/stream (signed URL)
      */

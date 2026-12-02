@@ -6,6 +6,7 @@ use App\Enums\AdminNotificationType;
 use App\Enums\CenterNotificationType;
 use App\Enums\LoginStatus;
 use App\Enums\ParentNotificationType;
+use App\Enums\StageType;
 use App\Enums\StudentNotificationType;
 use App\Enums\TeacherNotificationType;
 use App\Enums\UserRole;
@@ -16,6 +17,8 @@ use App\Models\CenterBranch;
 use App\Models\CenterProfile;
 use App\Models\PersonalAccessToken;
 use App\Models\StoredFile;
+use App\Models\StudentProfile;
+use App\Models\TeacherProfile;
 use App\Models\User;
 use App\Notifications\Auth\NewDeviceLoginNotification;
 use App\Notifications\Auth\PasswordChangedNotification;
@@ -101,6 +104,84 @@ class AuthService extends BaseService
 
             if ($linkedStudent) {
                 $user->children()->syncWithoutDetaching([$linkedStudent->id]);
+            }
+
+            if ($role === UserRole::STUDENT) {
+                $gradeMap = [
+                    '1st Primary' => 'الصف الأول الابتدائي',
+                    '2nd Primary' => 'الصف الثاني الابتدائي',
+                    '3rd Primary' => 'الصف الثالث الابتدائي',
+                    '4th Primary' => 'الصف الرابع الابتدائي',
+                    '5th Primary' => 'الصف الخامس الابتدائي',
+                    '6th Primary' => 'الصف السادس الابتدائي',
+                    '1st Preparatory' => 'الصف الأول الإعدادي',
+                    '2nd Preparatory' => 'الصف الثاني الإعدادي',
+                    '3rd Preparatory' => 'الصف الثالث الإعدادي',
+                    '3rd Preparatory (Certificate)' => 'الصف الثالث الإعدادي',
+                    '1st Secondary' => 'الصف الأول الثانوي',
+                    '2nd Secondary' => 'الصف الثاني الثانوي',
+                    '3rd Secondary' => 'الصف الثالث الثانوي',
+                    '3rd Secondary (Thanawya Amma)' => 'الصف الثالث الثانوي',
+                ];
+                $rawGrade = trim(strip_tags((string) ($data['grade'] ?? '')));
+                $gradeAr = $rawGrade !== '' ? ($gradeMap[$rawGrade] ?? $rawGrade) : 'الصف الثالث الثانوي';
+                $stage = str_contains($gradeAr, 'الثالث الثانوي')
+                    ? StageType::THANAWYA->value
+                    : (str_contains($gradeAr, 'الثانوي')
+                        ? StageType::SECONDARY->value
+                        : (str_contains($gradeAr, 'الإعدادي')
+                            ? StageType::PREP->value
+                            : (str_contains($gradeAr, 'الابتدائي')
+                                ? StageType::PRIMARY->value
+                                : StageType::THANAWYA->value)));
+                $rawTrack = trim(strip_tags((string) ($data['track'] ?? '')));
+                $rawGov = trim(strip_tags((string) ($data['governorate'] ?? '')));
+                $rawParentPhone = trim(strip_tags((string) ($data['parent_phone'] ?? '')));
+
+                StudentProfile::firstOrCreate(
+                    ['student_id' => $user->id],
+                    [
+                        'stage' => $stage,
+                        'grade_ar' => $gradeAr,
+                        'track_ar' => $rawTrack !== '' ? $rawTrack : 'علمي علوم',
+                        'governorate' => $rawGov !== '' ? $rawGov : null,
+                        'parent_phone' => $rawParentPhone !== '' ? $rawParentPhone : null,
+                        'daily_study_goal_minutes' => 120,
+                        'weekly_exams_goal' => 3,
+                        'target_score_percent' => 90,
+                        'show_on_leaderboard' => true,
+                        'display_name_mode' => 'full',
+                        'preferences' => ['playbackSpeed' => '1.0x'],
+                    ]
+                );
+            }
+
+            if ($role === UserRole::TEACHER) {
+                $subjectMap = [
+                    'Biology' => ['الأحياء', 'Biology'],
+                    'Physics' => ['الفيزياء', 'Physics'],
+                    'Chemistry' => ['الكيمياء', 'Chemistry'],
+                    'Mathematics' => ['الرياضيات', 'Mathematics'],
+                    'Arabic' => ['اللغة العربية', 'Arabic Language'],
+                    'English' => ['اللغة الإنجليزية', 'English'],
+                ];
+                $rawSubject = trim(strip_tags((string) ($data['subject'] ?? '')));
+                [$subjectAr, $subjectEn] = $rawSubject !== ''
+                    ? ($subjectMap[$rawSubject] ?? [$rawSubject, $rawSubject])
+                    : [null, null];
+                $rawCenter = trim(strip_tags((string) ($data['center_name'] ?? '')));
+
+                TeacherProfile::firstOrCreate(
+                    ['user_id' => $user->id],
+                    [
+                        'name_ar' => $user->name,
+                        'name_en' => $user->name,
+                        'subject_ar' => $subjectAr,
+                        'subject_en' => $subjectEn,
+                        'title_ar' => $rawCenter !== '' ? $rawCenter : null,
+                        'whatsapp_phone' => $user->phone,
+                    ]
+                );
             }
 
             if ($role === UserRole::CENTER) {

@@ -33,6 +33,10 @@ class UserResource extends BaseJsonResource
             ? app(CenterBillingService::class)->resolveActivePlanTier($this->resource)
             : null;
 
+        $teacherProfile = $this->role === UserRole::TEACHER
+            ? ($this->relationLoaded('teacherProfile') ? $this->teacherProfile : $this->teacherProfile()->first(['user_id', 'name_ar', 'name_en']))
+            : null;
+
         $centerProfile = $this->role === UserRole::CENTER
             ? ($this->relationLoaded('centerProfile') ? $this->centerProfile : $this->centerProfile()->first())
             : null;
@@ -42,6 +46,8 @@ class UserResource extends BaseJsonResource
         return [
             'id' => $this->id,
             'name' => $this->name,
+            'name_ar' => $this->when($this->role === UserRole::TEACHER, fn () => $teacherProfile?->name_ar ?: $this->name),
+            'name_en' => $this->when($this->role === UserRole::TEACHER, fn () => $teacherProfile?->name_en ?: $this->name),
             'email' => $this->email,
             'email_verified' => $this->email_verified_at !== null,
             'email_verified_at' => $this->formatDate($this->email_verified_at),

@@ -458,6 +458,7 @@ class StudentBillingService extends BaseService
 
         $payments = StudentDirectPayment::query()
             ->where('student_id', $student->id)
+            ->where('amount_egp', '>', 0)
             ->with(['teacher:id,name'])
             ->latest('paid_at')
             ->get()

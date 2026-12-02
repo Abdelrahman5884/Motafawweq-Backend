@@ -85,7 +85,7 @@ class StudentGroupScheduleService extends BaseService
                 'centerName' => $group?->center_name,
                 'hallName' => $group?->hall_name,
                 'scheduleAr' => $group?->schedule_ar,
-                'scheduleEn' => $group?->schedule_en ?: $group?->schedule_ar,
+                'scheduleEn' => $this->formatEnglishSchedule($group?->schedule_en, $group?->schedule_ar, $group?->scheduleSlots),
                 'priceEgp' => (float) ($group?->price_egp ?? 0),
                 'joinCode' => strtoupper(trim((string) ($group?->join_code ?? ''))),
                 'maxStudents' => (int) ($group?->max_students ?? 50),
@@ -98,7 +98,7 @@ class StudentGroupScheduleService extends BaseService
                 'joinMethodLabelAr' => $joinMethodEnum?->labelAr() ?? 'كود الانضمام',
                 'isTeacherInvite' => $isTeacherInvite,
                 'studentBarcode' => $isEnrolled ? $enrollment->student_barcode : null,
-                'attendanceRate' => (int) $enrollment->attendance_rate,
+                'attendanceRate' => (int) $enrollment->total_sessions > 0 ? (int) $enrollment->attendance_rate : null,
                 'attendedSessions' => (int) $enrollment->attended_sessions,
                 'totalSessions' => (int) $enrollment->total_sessions,
                 'enrolledAt' => $enrollment->enrolled_at?->toIso8601String(),
@@ -643,7 +643,6 @@ class StudentGroupScheduleService extends BaseService
         $primaryBarcode = $firstEnrollment?->student_barcode
             ? strtoupper(trim((string) $firstEnrollment->student_barcode))
             : $canonicalStudentCode;
-        $primaryPasscode = $firstEnrollment?->student_passcode;
 
         $timestamp = now()->timestamp;
         $secret = (string) config('app.key', 'motafawweq-secret');
@@ -659,7 +658,6 @@ class StudentGroupScheduleService extends BaseService
             'centerName' => $firstEnrollment?->group?->center_name ?: ($profile?->center_name ?: ''),
             'studentCode' => $canonicalStudentCode,
             'primaryBarcode' => $primaryBarcode,
-            'primaryPasscode' => $primaryPasscode,
             // Permanent QR payload that works across all active groups even when printed on physical paper/plastic cards
             'permanentQrPayload' => "MOTAFAWWEQ:STUDENT:{$canonicalStudentCode}",
             // Live HMAC-signed QR token for on-screen gate check-in
@@ -678,8 +676,7 @@ class StudentGroupScheduleService extends BaseService
                 'scheduleAr' => $e->group?->schedule_ar,
                 'joinCode' => strtoupper(trim((string) ($e->group?->join_code ?? ''))),
                 'barcode' => $e->student_barcode ?: $canonicalStudentCode,
-                'passcode' => $e->student_passcode,
-                'attendanceRate' => (int) $e->attendance_rate,
+                'attendanceRate' => (int) $e->total_sessions > 0 ? (int) $e->attendance_rate : null,
                 'attendedSessions' => (int) $e->attended_sessions,
                 'totalSessions' => (int) $e->total_sessions,
             ])->values()->all(),
@@ -787,5 +784,47 @@ class StudentGroupScheduleService extends BaseService
         }
 
         return ($h * 60) + $m;
+    }
+
+    protected function formatEnglishSchedule(?string $storedEn, ?string $storedAr, $slots): string
+    {
+        $cleanEn = trim((string) $storedEn);
+        if ($cleanEn !== '' && ! preg_match('/\p{Arabic}/u', $cleanEn)) {
+            return $cleanEn;
+        }
+
+        if ($slots && $slots->isNotEmpty()) {
+            $dayMap = [
+                'saturday' => 'Sat',
+                'sunday' => 'Sun',
+                'monday' => 'Mon',
+                'tuesday' => 'Tue',
+                'wednesday' => 'Wed',
+                'thursday' => 'Thu',
+                'friday' => 'Fri',
+            ];
+            $days = $slots->map(function ($s) use ($dayMap) {
+                $key = strtolower((string) ($s->day_of_week instanceof \BackedEnum ? $s->day_of_week->value : $s->day_of_week));
+
+                return $dayMap[$key] ?? ucfirst($key);
+            })->unique()->values()->all();
+
+            $first = $slots->first();
+            $formatTime = static function (?string $t): string {
+                if (! $t || ! str_contains($t, ':')) {
+                    return (string) $t;
+                }
+                [$h, $m] = array_map('intval', explode(':', $t));
+                $ampm = $h >= 12 ? 'PM' : 'AM';
+                $h12 = $h % 12 ?: 12;
+
+                return sprintf('%d:%02d %s', $h12, $m, $ampm);
+            };
+            $timeRange = trim($formatTime($first->start_time).' - '.$formatTime($first->end_time));
+
+            return implode(' & ', $days).($timeRange !== '-' ? " • {$timeRange}" : '');
+        }
+
+        return $cleanEn !== '' ? $cleanEn : (string) ($storedAr ?? '');
     }
 }

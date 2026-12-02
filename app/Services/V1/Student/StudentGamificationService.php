@@ -2060,6 +2060,10 @@ class StudentGamificationService extends BaseService
             ? $c->issuer_type
             : 'teacher';
         $meta = is_array($c->metadata) ? $c->metadata : [];
+        $certificateType = $meta['certificate_type']
+            ?? ($issuerType === 'league'
+                ? 'league'
+                : (str_starts_with((string) $c->certificate_number, 'MTF-CRS-') ? 'course_completion' : 'general'));
 
         return [
             'id' => $c->uuid,
@@ -2067,6 +2071,7 @@ class StudentGamificationService extends BaseService
             'certificateNumber' => $c->certificate_number,
             'signatureHash' => $c->signature_hash,
             'issuerType' => $issuerType,
+            'certificateType' => $certificateType,
             'category' => $issuerType,
             'issuerNameAr' => $issuerType === 'teacher' ? $teacherNameAr : 'إدارة منصة متفوّق التعليمية',
             'issuerNameEn' => $issuerType === 'teacher' ? $teacherNameEn : 'Motafawweq Platform Administration',
@@ -2078,7 +2083,7 @@ class StudentGamificationService extends BaseService
             'studentNameEn' => $c->student_name_en ?: $c->student_name_ar,
             'courseId' => $c->course?->uuid,
             'courseNameAr' => $c->course_name_ar,
-            'courseNameEn' => $c->course_name_en ?: ($c->course?->title_en ?: $c->course_name_ar),
+            'courseNameEn' => $c->course_name_en ?: $c->course_name_ar,
             'gradeAr' => $c->grade_ar ?: 'الصف الثالث الثانوي',
             'gradePercent' => $gradePercent,
             'score' => $scoreLabel,

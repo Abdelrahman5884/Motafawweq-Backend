@@ -19,6 +19,8 @@ use App\Models\StudyGroup;
 use App\Models\TeacherPayoutAccount;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -372,5 +374,143 @@ class StudentCoursesCatalogTest extends TestCase
             ->assertJsonPath('data.0.isSameGrade', true)
             ->assertJsonPath('data.1.id', $otherGradeCourse->uuid)
             ->assertJsonPath('data.1.isSameGrade', false);
+    }
+
+    public function test_non_enrolled_student_cannot_access_lesson_or_unsigned_media_stream(): void
+    {
+        $teacher = $this->createTeacher('د. وليد الأحياء');
+        $outsider = $this->createStudent('طالب غير مسجل');
+
+        $course = Course::create([
+            'teacher_id' => $teacher->id,
+            'title_ar' => 'كورس خاص بالمسجلين فقط',
+            'subject_ar' => 'الأحياء',
+            'grade_ar' => 'الصف الثالث الثانوي',
+            'price_egp' => 300,
+            'status' => CourseStatus::PUBLISHED,
+        ]);
+
+        $lesson = Lesson::create([
+            'course_id' => $course->id,
+            'teacher_id' => $teacher->id,
+            'title_ar' => 'حصة مدفوعة محمية',
+            'duration_seconds' => 1200,
+            'status' => LessonStatus::PUBLISHED,
+        ]);
+
+        Sanctum::actingAs($outsider, [TokenType::ACCESS->value]);
+
+        // Non-enrolled student is strictly blocked (403) from course detail, lesson detail, and unsigned media stream
+        $this->getJson("/api/v1/student/courses/{$course->uuid}")->assertForbidden();
+        $this->getJson("/api/v1/student/lessons/{$lesson->uuid}")->assertForbidden();
+        $this->getJson("/api/v1/media/student-lessons/{$lesson->uuid}/media/stream")->assertForbidden();
+    }
+
+    public function test_enrolled_students_can_upload_and_share_lesson_files_and_images_with_classmates(): void
+    {
+        Storage::fake('local');
+
+        $teacher = $this->createTeacher('أ. محمد الفيزياء');
+        $studentA = $this->createStudent('يوسف طارق');
+        $studentB = $this->createStudent('نور حسام');
+        $outsider = $this->createStudent('طالب خارجي');
+
+        $course = Course::create([
+            'teacher_id' => $teacher->id,
+            'title_ar' => 'الفيزياء الحديثة',
+            'subject_ar' => 'الفيزياء',
+            'grade_ar' => 'الصف الثالث الثانوي',
+            'price_egp' => 0,
+            'status' => CourseStatus::PUBLISHED,
+        ]);
+
+        $lesson = Lesson::create([
+            'course_id' => $course->id,
+            'teacher_id' => $teacher->id,
+            'title_ar' => 'الدرس الأول: التأثير الكهروضوئي',
+            'duration_seconds' => 1200,
+            'status' => LessonStatus::PUBLISHED,
+        ]);
+
+        $group = StudyGroup::create([
+            'teacher_id' => $teacher->id,
+            'course_id' => $course->id,
+            'name_ar' => 'مجموعة الفيزياء',
+            'subject_ar' => 'الفيزياء',
+            'grade_ar' => 'الصف الثالث الثانوي',
+            'center_name' => 'سنتر النور',
+            'hall_name' => 'قاعة 1',
+            'join_code' => 'PHY-SH-01',
+            'status' => 'active',
+        ]);
+
+        foreach ([$studentA, $studentB] as $st) {
+            GroupEnrollment::create([
+                'study_group_id' => $group->id,
+                'teacher_id' => $teacher->id,
+                'student_id' => $st->id,
+                'status' => EnrollmentStatus::ENROLLED,
+                'enrolled_at' => now(),
+            ]);
+        }
+
+        // 1. Outsider cannot upload to lesson (403)
+        Sanctum::actingAs($outsider, [TokenType::ACCESS->value]);
+        $this->post("/api/v1/student/lessons/{$lesson->uuid}/attachments", [
+            'file' => UploadedFile::fake()->create('notes.pdf', 120, 'application/pdf'),
+        ], ['Accept' => 'application/json'])->assertForbidden();
+
+        // 2. Enrolled Student A uploads a PDF and an image
+        Sanctum::actingAs($studentA, [TokenType::ACCESS->value]);
+        $pdfRes = $this->post("/api/v1/student/lessons/{$lesson->uuid}/attachments", [
+            'file' => UploadedFile::fake()->create('summary.pdf', 250, 'application/pdf'),
+            'title' => 'ملخص الفصل الأول',
+        ], ['Accept' => 'application/json']);
+
+        $pdfRes->assertCreated()
+            ->assertJsonPath('data.category', 'pdf')
+            ->assertJsonPath('data.item.titleAr', 'ملخص الفصل الأول')
+            ->assertJsonPath('data.item.isStudentUpload', true)
+            ->assertJsonPath('data.item.uploadedByName', 'يوسف طارق')
+            ->assertJsonPath('data.item.canDelete', true);
+
+        $pdfUuid = $pdfRes->json('data.item.id');
+
+        $tinyPng = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=');
+        $imgRes = $this->post("/api/v1/student/lessons/{$lesson->uuid}/attachments", [
+            'file' => UploadedFile::fake()->createWithContent('board-notes.png', $tinyPng),
+            'title' => 'صورة السبورة كاملة',
+            'caption' => 'القوانين المهمة',
+        ], ['Accept' => 'application/json']);
+
+        $imgRes->assertCreated()
+            ->assertJsonPath('data.category', 'image')
+            ->assertJsonPath('data.item.titleAr', 'صورة السبورة كاملة')
+            ->assertJsonPath('data.item.isStudentUpload', true);
+
+        // 3. Enrolled Student B sees BOTH shared attachments (with canDelete = false) and can stream them
+        Sanctum::actingAs($studentB, [TokenType::ACCESS->value]);
+        $lessonViewRes = $this->getJson("/api/v1/student/lessons/{$lesson->uuid}")->assertOk();
+        $lessonViewRes->assertJsonCount(1, 'data.attachments')
+            ->assertJsonPath('data.attachments.0.id', $pdfUuid)
+            ->assertJsonPath('data.attachments.0.uploadedByName', 'يوسف طارق')
+            ->assertJsonPath('data.attachments.0.canDelete', false)
+            ->assertJsonCount(1, 'data.whiteboardImages')
+            ->assertJsonPath('data.whiteboardImages.0.titleAr', 'صورة السبورة كاملة')
+            ->assertJsonPath('data.whiteboardImages.0.canDelete', false);
+
+        $signedPdfUrl = $lessonViewRes->json('data.attachments.0.url');
+        $this->get($signedPdfUrl)->assertOk();
+
+        // 4. Student B cannot delete Student A's upload (403)
+        $this->deleteJson("/api/v1/student/lessons/{$lesson->uuid}/attachments/{$pdfUuid}")
+            ->assertForbidden();
+
+        // 5. Student A CAN delete their own upload (200)
+        Sanctum::actingAs($studentA, [TokenType::ACCESS->value]);
+        $this->deleteJson("/api/v1/student/lessons/{$lesson->uuid}/attachments/{$pdfUuid}")
+            ->assertOk();
+
+        $this->assertDatabaseMissing('lesson_attachments', ['uuid' => $pdfUuid]);
     }
 }

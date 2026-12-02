@@ -173,9 +173,13 @@ class TeacherRosterService extends BaseService
             ->all();
 
         $builder = User::query()
+            ->select(['id', 'name', 'email', 'phone', 'avatar', 'student_code', 'role', 'status'])
             ->where('role', UserRole::STUDENT->value)
             ->where('status', UserStatus::ACTIVE->value)
-            ->with(['parents', 'studentProfile:student_id,grade_ar']);
+            ->with([
+                'parents:users.id,users.name,users.phone',
+                'studentProfile:student_id,grade_ar',
+            ]);
 
         if ($clean === '') {
             if (empty($myStudentIds)) {
@@ -184,7 +188,8 @@ class TeacherRosterService extends BaseService
             $builder->whereIn('id', $myStudentIds);
         } else {
             $cleanLower = mb_strtolower($clean);
-            $builder->where(function ($q) use ($clean, $cleanLower, $myStudentIds) {
+            $cleanUpper = strtoupper($clean);
+            $builder->where(function ($q) use ($clean, $cleanLower, $cleanUpper, $myStudentIds) {
                 if (! empty($myStudentIds)) {
                     $q->where(function ($own) use ($clean, $myStudentIds) {
                         $own->whereIn('id', $myStudentIds)
@@ -197,9 +202,9 @@ class TeacherRosterService extends BaseService
                     });
                 }
 
-                // Exact student_code or exact email lookup for inviting a new student
-                $q->orWhereRaw('LOWER(student_code) = ?', [$cleanLower])
-                    ->orWhereRaw('LOWER(email) = ?', [$cleanLower]);
+                // Exact student_code or exact email lookup for inviting a new student (index-friendly)
+                $q->orWhere('student_code', $cleanUpper)
+                    ->orWhere('email', $cleanLower);
             });
         }
 

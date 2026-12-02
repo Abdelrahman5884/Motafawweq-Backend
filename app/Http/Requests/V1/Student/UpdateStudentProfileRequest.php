@@ -119,7 +119,12 @@ class UpdateStudentProfileRequest extends BaseApiRequest
                 'regex:/^[0-9+\-\s()]{7,20}$/',
                 Rule::unique('users', 'phone')->ignore($userId),
             ],
-            'avatar' => ['nullable', 'string', 'max:2048'],
+            'avatar' => [
+                'nullable',
+                'string',
+                'max:2048',
+                'regex:/^(https?:\/\/[^\s"\'<>]+|\/storage\/[a-zA-Z0-9_\/.\-]+)$/',
+            ],
             'stage' => ['nullable', 'string', Rule::in(StageType::values())],
             'grade_ar' => ['nullable', 'string', 'max:100'],
             'track_ar' => ['nullable', 'string', 'max:100'],

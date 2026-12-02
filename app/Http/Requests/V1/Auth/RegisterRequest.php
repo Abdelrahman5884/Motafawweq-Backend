@@ -20,6 +20,10 @@ class RegisterRequest extends BaseApiRequest
             'student_code' => ['required_if:role,parent', 'nullable', 'string', 'max:20'],
             'center_name' => ['nullable', 'string', 'min:2', 'max:180'],
             'governorate' => ['nullable', 'string', 'max:120'],
+            'grade' => ['nullable', 'string', 'max:120'],
+            'track' => ['nullable', 'string', 'max:120'],
+            'parent_phone' => ['nullable', 'string', 'regex:/^\+?[0-9]{8,15}$/'],
+            'subject' => ['nullable', 'string', 'max:120'],
         ];
     }
 
@@ -27,8 +31,29 @@ class RegisterRequest extends BaseApiRequest
     {
         parent::prepareForValidation();
 
+        $normalizePhone = static function ($value): ?string {
+            $raw = trim((string) $value);
+            if ($raw === '') {
+                return null;
+            }
+            $arabicDigits = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩', '۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
+            $asciiDigits = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+            $converted = str_replace($arabicDigits, $asciiDigits, $raw);
+            $cleaned = preg_replace('/[\s\-().]+/', '', $converted) ?? '';
+
+            return $cleaned !== '' ? $cleaned : null;
+        };
+
         if ($this->filled('email')) {
-            $this->merge(['email' => strtolower((string) $this->input('email'))]);
+            $this->merge(['email' => strtolower(trim((string) $this->input('email')))]);
+        }
+
+        if ($this->has('phone')) {
+            $this->merge(['phone' => $normalizePhone($this->input('phone'))]);
+        }
+
+        if ($this->has('parent_phone')) {
+            $this->merge(['parent_phone' => $normalizePhone($this->input('parent_phone'))]);
         }
 
         if ($this->filled('student_code')) {
@@ -41,6 +66,18 @@ class RegisterRequest extends BaseApiRequest
 
         if ($this->filled('governorate')) {
             $this->merge(['governorate' => trim((string) $this->input('governorate'))]);
+        }
+
+        if ($this->filled('grade')) {
+            $this->merge(['grade' => trim((string) $this->input('grade'))]);
+        }
+
+        if ($this->filled('track')) {
+            $this->merge(['track' => trim((string) $this->input('track'))]);
+        }
+
+        if ($this->filled('subject')) {
+            $this->merge(['subject' => trim((string) $this->input('subject'))]);
         }
     }
 }

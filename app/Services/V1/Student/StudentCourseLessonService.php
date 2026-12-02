@@ -28,8 +28,12 @@ use App\Services\BaseService;
 use App\Services\V1\Teacher\TeacherCourseService;
 use App\Support\MinistryCurriculumCatalog;
 use Carbon\Carbon;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class StudentCourseLessonService extends BaseService
@@ -341,7 +345,7 @@ class StudentCourseLessonService extends BaseService
                 'chapters',
                 'transcriptSegments',
                 'conceptGraph',
-                'attachments',
+                'attachments.uploadedBy:id,name',
             ])
             ->first();
 
@@ -404,6 +408,9 @@ class StudentCourseLessonService extends BaseService
             $sizeKb = max(1, (int) round(((int) $att->file_size_bytes) / 1024));
             $sizeLabel = $att->file_size_label ?: ($sizeKb >= 1024 ? round($sizeKb / 1024, 1).' MB' : "{$sizeKb} KB");
             $displayTitle = $att->title ?: ($att->original_file_name ?: 'ملف مرفق');
+            $isStudentUpload = $att->uploaded_by_user_id !== null && (int) $att->uploaded_by_user_id !== (int) $lesson->teacher_id;
+            $uploadedByName = $isStudentUpload ? ($att->uploadedBy?->name ?: 'طالب') : null;
+            $canDelete = $isStudentUpload && (int) $att->uploaded_by_user_id === (int) $student->id;
 
             if ($att->type === LessonAttachmentType::WHITEBOARD_IMAGE) {
                 $whiteboardImages[] = [
@@ -414,6 +421,9 @@ class StudentCourseLessonService extends BaseService
                     'size' => $sizeLabel,
                     'url' => $inlineUrl,
                     'downloadUrl' => $downloadUrl,
+                    'isStudentUpload' => $isStudentUpload,
+                    'uploadedByName' => $uploadedByName,
+                    'canDelete' => $canDelete,
                 ];
             } else {
                 $pagesLabel = $att->pages_count ? "{$att->pages_count} صفحة" : 'PDF';
@@ -426,6 +436,9 @@ class StudentCourseLessonService extends BaseService
                     'mimeType' => $att->mime_type ?: 'application/pdf',
                     'url' => $inlineUrl,
                     'downloadUrl' => $downloadUrl,
+                    'isStudentUpload' => $isStudentUpload,
+                    'uploadedByName' => $uploadedByName,
+                    'canDelete' => $canDelete,
                 ];
             }
         }
@@ -1040,5 +1053,160 @@ class StudentCourseLessonService extends BaseService
             ->all();
 
         return [$relatedExams, $questions];
+    }
+
+    /**
+     * Allow an enrolled student to upload a shared PDF or image to a lesson's materials section
+     * so all students enrolled in the same lesson can preview and download it.
+     *
+     * @return array<string, mixed>
+     */
+    public function uploadStudentAttachment(User $student, string $lessonUuid, UploadedFile $file, array $meta = []): array
+    {
+        /** @var Lesson|null $lesson */
+        $lesson = Lesson::where('uuid', $lessonUuid)->first();
+
+        if (! $lesson || $lesson->status !== LessonStatus::PUBLISHED) {
+            throw (new ModelNotFoundException)->setModel(Lesson::class, [$lessonUuid]);
+        }
+
+        $this->accessService->assertCanAccess($student, $lesson, (int) $lesson->teacher_id, (int) $lesson->course_id);
+
+        $mime = strtolower((string) ($file->getMimeType() ?: $file->getClientMimeType() ?: 'application/octet-stream'));
+        $isImage = str_starts_with($mime, 'image/');
+        $attachmentType = $isImage ? LessonAttachmentType::WHITEBOARD_IMAGE : LessonAttachmentType::PDF;
+
+        $ext = strtolower((string) ($file->guessExtension() ?: $file->getClientOriginalExtension() ?: ($isImage ? 'jpg' : 'pdf')));
+        $safeExt = in_array($ext, ['pdf', 'jpg', 'jpeg', 'png', 'webp'], true) ? $ext : ($isImage ? 'jpg' : 'pdf');
+
+        $originalName = trim(strip_tags((string) $file->getClientOriginalName())) ?: ("shared-file.{$safeExt}");
+        $cleanTitle = trim(strip_tags((string) ($meta['title'] ?? '')));
+        $displayTitle = $cleanTitle !== '' ? mb_substr($cleanTitle, 0, 200) : mb_substr(pathinfo($originalName, PATHINFO_FILENAME) ?: $originalName, 0, 200);
+        $cleanCaption = trim(strip_tags((string) ($meta['caption'] ?? '')));
+
+        $sizeBytes = max(1, (int) ($file->getSize() ?: 0));
+        $sizeKb = max(1, (int) round($sizeBytes / 1024));
+        $sizeLabel = $sizeKb >= 1024 ? round($sizeKb / 1024, 1).' MB' : "{$sizeKb} KB";
+
+        $storageName = Str::uuid()->toString().".{$safeExt}";
+        $storagePath = $file->storeAs("lessons/{$lesson->uuid}/student-attachments", $storageName, 'local');
+
+        $nextOrder = (int) LessonAttachment::where('lesson_id', $lesson->id)
+            ->where('type', $attachmentType->value)
+            ->max('display_order') + 1;
+
+        /** @var LessonAttachment $attachment */
+        $attachment = LessonAttachment::create([
+            'lesson_id' => $lesson->id,
+            'teacher_id' => $lesson->teacher_id,
+            'uploaded_by_user_id' => $student->id,
+            'type' => $attachmentType,
+            'title' => $displayTitle,
+            'caption' => $cleanCaption !== '' ? $cleanCaption : null,
+            'original_file_name' => mb_substr($originalName, 0, 255),
+            'storage_disk' => 'local',
+            'storage_path' => $storagePath,
+            'mime_type' => $mime,
+            'file_size_bytes' => $sizeBytes,
+            'file_size_label' => $sizeLabel,
+            'pages_count' => null,
+            'display_order' => max(1, $nextOrder),
+        ]);
+
+        $inlineUrl = URL::temporarySignedRoute(
+            'api.v1.student.lessons.attachments.stream',
+            now()->addMinutes(120),
+            ['uuid' => $lesson->uuid, 'attachmentUuid' => $attachment->uuid],
+            absolute: false
+        );
+        $downloadUrl = URL::temporarySignedRoute(
+            'api.v1.student.lessons.attachments.stream',
+            now()->addMinutes(120),
+            ['uuid' => $lesson->uuid, 'attachmentUuid' => $attachment->uuid, 'download' => 1],
+            absolute: false
+        );
+
+        $this->logSecurityEvent(
+            'student.lesson_attachment.uploaded',
+            [
+                'lesson_uuid' => $lesson->uuid,
+                'attachment_uuid' => $attachment->uuid,
+                'student_id' => $student->id,
+                'type' => $attachmentType->value,
+                'size_bytes' => $sizeBytes,
+            ],
+            'info',
+            $attachment
+        );
+
+        if ($isImage) {
+            return [
+                'category' => 'image',
+                'item' => [
+                    'id' => $attachment->uuid,
+                    'order' => (int) $attachment->display_order,
+                    'titleAr' => $displayTitle,
+                    'caption' => $attachment->caption ?: '',
+                    'size' => $sizeLabel,
+                    'url' => $inlineUrl,
+                    'downloadUrl' => $downloadUrl,
+                    'isStudentUpload' => true,
+                    'uploadedByName' => $student->name,
+                    'canDelete' => true,
+                ],
+            ];
+        }
+
+        return [
+            'category' => 'pdf',
+            'item' => [
+                'id' => $attachment->uuid,
+                'titleAr' => $displayTitle,
+                'size' => $sizeLabel,
+                'pages' => 'PDF',
+                'type' => 'PDF',
+                'mimeType' => $mime,
+                'url' => $inlineUrl,
+                'downloadUrl' => $downloadUrl,
+                'isStudentUpload' => true,
+                'uploadedByName' => $student->name,
+                'canDelete' => true,
+            ],
+        ];
+    }
+
+    /**
+     * Delete a shared attachment previously uploaded by the authenticated student.
+     */
+    public function deleteStudentAttachment(User $student, string $lessonUuid, string $attachmentUuid): void
+    {
+        /** @var Lesson|null $lesson */
+        $lesson = Lesson::where('uuid', $lessonUuid)->first();
+
+        if (! $lesson || $lesson->status !== LessonStatus::PUBLISHED) {
+            throw (new ModelNotFoundException)->setModel(Lesson::class, [$lessonUuid]);
+        }
+
+        $this->accessService->assertCanAccess($student, $lesson, (int) $lesson->teacher_id, (int) $lesson->course_id);
+
+        /** @var LessonAttachment|null $attachment */
+        $attachment = LessonAttachment::where('lesson_id', $lesson->id)
+            ->where('uuid', $attachmentUuid)
+            ->first();
+
+        if (! $attachment) {
+            throw (new ModelNotFoundException)->setModel(LessonAttachment::class, [$attachmentUuid]);
+        }
+
+        if ((int) $attachment->uploaded_by_user_id !== (int) $student->id) {
+            throw new AuthorizationException('يمكنك فقط حذف الملفات التي قمت برفعها بنفسك.');
+        }
+
+        $disk = $attachment->storage_disk ?? 'local';
+        if ($attachment->storage_path && Storage::disk($disk)->exists($attachment->storage_path)) {
+            Storage::disk($disk)->delete($attachment->storage_path);
+        }
+
+        $attachment->delete();
     }
 }
