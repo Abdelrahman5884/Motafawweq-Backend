@@ -1007,52 +1007,9 @@ class StudentCourseLessonService extends BaseService
             ];
         }
 
-        if (empty($reviewableExamIds)) {
-            return [$relatedExams, []];
-        }
-
-        $examTitles = $exams->pluck('title_ar', 'id');
-
-        $questions = ExamQuestion::query()
-            ->whereIn('exam_id', $reviewableExamIds)
-            ->orderBy('exam_id')
-            ->orderBy('question_number')
-            ->limit(25)
-            ->get()
-            ->map(function (ExamQuestion $q) use ($examTitles) {
-                $difficultyMap = [
-                    'easy' => 'سهل',
-                    'medium' => 'متوسط',
-                    'hard' => 'صعب',
-                ];
-                $rawDiff = strtolower((string) ($q->difficulty ?? 'medium'));
-                $diffLabel = $difficultyMap[$rawDiff] ?? ($q->difficulty ?: 'متوسط');
-
-                $answerText = $q->model_answer_ar ?: '';
-                $qType = $q->type instanceof ExamQuestionType ? $q->type : null;
-                if ($qType === ExamQuestionType::MCQ && is_array($q->options_ar) && $q->correct_index !== null) {
-                    $answerText = (string) ($q->options_ar[$q->correct_index] ?? $answerText);
-                } elseif ($qType === ExamQuestionType::TRUE_FALSE && $q->correct_bool !== null) {
-                    $answerText = $q->correct_bool ? 'صواب (True)' : 'خطأ (False)';
-                }
-
-                if ($q->explanation_ar) {
-                    $answerText = trim($answerText !== '' ? "{$answerText} — {$q->explanation_ar}" : $q->explanation_ar);
-                }
-
-                return [
-                    'id' => $q->uuid,
-                    'diff' => $diffLabel,
-                    'src' => (string) ($examTitles[$q->exam_id] ?? 'تدريب المقرر'),
-                    'q' => $q->question_ar,
-                    'options' => is_array($q->options_ar) ? array_values($q->options_ar) : [],
-                    'a' => $answerText !== '' ? $answerText : 'راجع نموذج الإجابة مع المعلم.',
-                ];
-            })
-            ->values()
-            ->all();
-
-        return [$relatedExams, $questions];
+        // Teacher exam questions must NEVER be shown inside the student lesson Questions tab.
+        // Formal teacher exams belong exclusively to /student/exams.
+        return [$relatedExams, []];
     }
 
     /**

@@ -17,11 +17,21 @@ class StoreTeacherLessonRequest extends BaseApiRequest
     protected function prepareForValidation(): void
     {
         $titleAr = $this->input('title_ar') ?? $this->input('titleAr') ?? $this->input('title');
+        $courseId = $this->input('course_id')
+            ?? $this->input('courseId')
+            ?? $this->input('course_uuid')
+            ?? $this->input('courseUuid');
 
+        $merged = [];
         if ($titleAr !== null) {
-            $this->merge([
-                'title_ar' => trim(strip_tags((string) $titleAr)),
-            ]);
+            $merged['title_ar'] = trim(strip_tags((string) $titleAr));
+        }
+        if ($courseId !== null && trim((string) $courseId) !== '') {
+            $merged['course_id'] = trim((string) $courseId);
+        }
+
+        if (! empty($merged)) {
+            $this->merge($merged);
         }
     }
 
@@ -39,7 +49,7 @@ class StoreTeacherLessonRequest extends BaseApiRequest
             'descriptionEn' => ['nullable', 'string', 'max:4000'],
             'description_en' => ['nullable', 'string', 'max:4000'],
             'courseId' => ['nullable', 'uuid'],
-            'course_id' => ['nullable', 'uuid'],
+            'course_id' => ['required', 'uuid'],
             'courseUuid' => ['nullable', 'uuid'],
             'course_uuid' => ['nullable', 'uuid'],
             'subject' => ['nullable', 'string', 'max:120'],
@@ -63,6 +73,14 @@ class StoreTeacherLessonRequest extends BaseApiRequest
             'aiFeatures' => ['nullable', 'array'],
             'ai_features_requested' => ['nullable', 'array'],
             'status' => ['nullable', 'string', Rule::in(LessonStatus::values())],
+        ];
+    }
+
+    public function messages(): array
+    {
+        return [
+            'course_id.required' => 'يجب اختيار مقرر دراسي أولاً قبل إنشاء الحصة.',
+            'course_id.uuid' => 'المقرر الدراسي المختار غير صالح.',
         ];
     }
 }

@@ -273,9 +273,23 @@ class TeacherStudioTest extends TestCase
             'name_ar' => $freeTeacher->name,
         ]);
         $freeProfile->forceFill(['plan_tier' => 'plus'])->save();
+        $freeCourse = Course::create([
+            'teacher_id' => $freeTeacher->id,
+            'title_ar' => 'مقرر المعلم بلس',
+            'stage' => 'thanawya',
+            'grade_ar' => 'الصف الثالث الثانوي',
+            'subject_ar' => 'الأحياء',
+        ]);
+
+        // Creating a lesson without selecting a course is strictly rejected (422)
+        $this->withToken($freeToken)->postJson('/api/v1/teacher/lessons', [
+            'title_ar' => 'حصة بدون مقرر',
+            'media_mode' => 'audio',
+        ])->assertStatus(422)->assertJsonValidationErrors(['course_id']);
 
         $freeRes = $this->withToken($freeToken)->postJson('/api/v1/teacher/lessons', [
             'title_ar' => 'حصة بدون برو',
+            'course_id' => $freeCourse->uuid,
             'media_mode' => 'audio',
             'ai_features_requested' => [
                 'speechToText' => true,
@@ -297,9 +311,17 @@ class TeacherStudioTest extends TestCase
             'name_ar' => $proTeacher->name,
         ]);
         $proProfile->forceFill(['plan_tier' => 'pro'])->save();
+        $proCourse = Course::create([
+            'teacher_id' => $proTeacher->id,
+            'title_ar' => 'مقرر المعلم برو',
+            'stage' => 'thanawya',
+            'grade_ar' => 'الصف الثالث الثانوي',
+            'subject_ar' => 'الأحياء',
+        ]);
 
         $proRes = $this->withToken($proToken)->postJson('/api/v1/teacher/lessons', [
             'title_ar' => 'حصة مع برو',
+            'course_id' => $proCourse->uuid,
             'media_mode' => 'audio',
             'ai_features_requested' => [
                 'speechToText' => true,
@@ -319,10 +341,18 @@ class TeacherStudioTest extends TestCase
         Storage::fake('supabase');
 
         [$teacher, $token] = $this->createAuthenticatedTeacher('teacher.cloud.studio@motafawweq.com');
+        $cloudCourse = Course::create([
+            'teacher_id' => $teacher->id,
+            'title_ar' => 'مقرر الخلية',
+            'stage' => 'thanawya',
+            'grade_ar' => 'الصف الثالث الثانوي',
+            'subject_ar' => 'الأحياء',
+        ]);
 
         // 1. YouTube Shorts embed sanitization
         $shortsRes = $this->withToken($token)->postJson('/api/v1/teacher/lessons', [
             'title_ar' => 'مراجعة سريعة على الخلية',
+            'course_id' => $cloudCourse->uuid,
             'media_mode' => 'embed',
             'embed_url' => 'https://www.youtube.com/shorts/AbCdEf12345',
         ])->assertCreated()
@@ -385,6 +415,7 @@ class TeacherStudioTest extends TestCase
         // 4. Vimeo embed sanitization
         $this->withToken($token)->postJson('/api/v1/teacher/lessons', [
             'title_ar' => 'شرح فيميو',
+            'course_id' => $cloudCourse->uuid,
             'media_mode' => 'embed',
             'embed_url' => 'https://vimeo.com/987654321',
         ])->assertCreated()

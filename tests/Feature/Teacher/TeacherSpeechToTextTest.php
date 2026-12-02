@@ -338,10 +338,16 @@ class TeacherSpeechToTextTest extends TestCase
 
         Sanctum::actingAs($student, [TokenType::ACCESS->value]);
 
+        $aiCourse = \App\Models\StudentAiCourse::create([
+            'student_id' => $student->id,
+            'title_ar' => 'الفيزياء',
+        ]);
+
         $audioUpload = UploadedFile::fake()->create('physics_lecture.mp3', 120, 'audio/mpeg');
 
         $createRes = $this->post('/api/v1/student/converted-lectures', [
             'title_ar' => 'قوانين نيوتن',
+            'ai_course_uuid' => $aiCourse->uuid,
             'outputs' => ['transcript'],
             'file' => $audioUpload,
         ], ['Accept' => 'application/json']);

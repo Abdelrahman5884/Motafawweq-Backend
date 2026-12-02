@@ -49,6 +49,14 @@ class StudentAiCoursesTest extends TestCase
         $student = $this->makeProStudent('pro.courses@motafawweq.test');
         Sanctum::actingAs($student, [TokenType::ACCESS->value]);
 
+        // 0. Creating a converted lecture without selecting an AI course is strictly rejected (422)
+        $this->postJson('/api/v1/student/converted-lectures', [
+            'title_ar' => 'محاضرة بدون مقرر',
+            'file_name' => 'no-course.mp3',
+            'outputs' => ['transcript'],
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['ai_course_uuid']);
+
         // 1. Create a personal AI course before adding any lecture
         $courseRes = $this->postJson('/api/v1/student/ai-courses', [
             'title_ar' => 'الفيزياء - الفصل الأول',

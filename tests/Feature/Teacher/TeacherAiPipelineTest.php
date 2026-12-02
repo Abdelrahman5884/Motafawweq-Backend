@@ -391,9 +391,15 @@ class TeacherAiPipelineTest extends TestCase
 
         Sanctum::actingAs($student, [TokenType::ACCESS->value]);
 
+        $aiCourse = \App\Models\StudentAiCourse::create([
+            'student_id' => $student->id,
+            'title_ar' => 'الكيمياء العضوية',
+        ]);
+
         $audio = UploadedFile::fake()->create('organic.mp3', 200, 'audio/mpeg');
         $createRes = $this->post('/api/v1/student/converted-lectures', [
             'title_ar' => 'الكيمياء العضوية',
+            'ai_course_uuid' => $aiCourse->uuid,
             'outputs' => ['graph', 'transcript', 'topics', 'quiz'],
             'file' => $audio,
         ], ['Accept' => 'application/json', 'Idempotency-Key' => 'std-ai-pipe-1']);

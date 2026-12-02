@@ -268,11 +268,9 @@ class StudentLessonWorkspaceTest extends TestCase
             ->assertJsonPath('data.notebookMindMap.labelAr', 'الجهاز الهيكلي')
             ->assertJsonPath('data.notebookMindMap.children.0.labelAr', 'الهيكل المحوري');
 
-        // Related exams include both, while practiceQuestions ONLY include the already-graded exam (never leaks unsubmitted!)
+        // Teacher exam questions must NEVER appear in the lesson's practiceQuestions tab
         $res->assertJsonCount(2, 'data.relatedExams')
-            ->assertJsonCount(1, 'data.practiceQuestions')
-            ->assertJsonPath('data.practiceQuestions.0.q', 'كم عدد فقرات العمود الفقري؟')
-            ->assertJsonPath('data.practiceQuestions.0.diff', 'سهل');
+            ->assertJsonCount(0, 'data.practiceQuestions');
 
         // Signed attachment download URL returns attachment disposition with UTF-8 filename
         $res->assertJsonPath('data.attachments.0.titleAr', 'ملخص الدعامة في الإنسان')

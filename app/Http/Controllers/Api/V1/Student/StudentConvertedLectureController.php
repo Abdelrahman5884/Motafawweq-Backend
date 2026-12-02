@@ -113,7 +113,7 @@ class StudentConvertedLectureController extends BaseApiController
             'subject_ar' => ['nullable', 'string', 'max:120'],
             'grade_ar' => ['nullable', 'string', 'max:120'],
             'lesson_uuid' => ['nullable', 'uuid'],
-            'ai_course_uuid' => ['nullable', 'uuid'],
+            'ai_course_uuid' => ['required', 'uuid'],
             'embed_url' => ['nullable', 'url:https', 'max:500'],
             'language' => ['nullable', 'string', 'max:16', 'regex:/^(auto|mix|mixed|bilingual|[a-zA-Z]{2,3})$/'],
             'explanation_language' => ['nullable', 'string', 'in:ar,mix,en,auto'],
@@ -125,6 +125,9 @@ class StudentConvertedLectureController extends BaseApiController
             'file' => ['nullable', 'file', 'max:204800'],
             'files' => ['nullable', 'array', 'max:10'],
             'files.*' => ['file', 'max:204800'],
+        ], [
+            'ai_course_uuid.required' => 'يرجى اختيار مقرر أو إنشاء مقرر جديد أولاً قبل تحويل المحاضرة.',
+            'ai_course_uuid.uuid' => 'المقرر المختار غير صالح.',
         ]);
 
         $extraFiles = $request->file('files', []);
