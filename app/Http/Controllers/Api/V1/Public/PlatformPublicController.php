@@ -7,6 +7,7 @@ use App\Services\V1\Admin\AdminAnnouncementService;
 use App\Services\V1\Admin\AdminChampionService;
 use App\Services\V1\Admin\AdminFinancialService;
 use App\Services\V1\Admin\PlatformSettingsService;
+use App\Services\V1\Public\PublicMarketplaceService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -16,7 +17,8 @@ class PlatformPublicController extends BaseApiController
         protected AdminChampionService $championService,
         protected AdminAnnouncementService $announcementService,
         protected AdminFinancialService $financialService,
-        protected PlatformSettingsService $settingsService
+        protected PlatformSettingsService $settingsService,
+        protected PublicMarketplaceService $marketplaceService
     ) {}
 
     /**
@@ -66,5 +68,25 @@ class PlatformPublicController extends BaseApiController
             'allowTeacherRegistration' => $this->settingsService->allowTeacherRegistration(),
             'autoCertificates' => (bool) $this->settingsService->get('auto_certificates', true),
         ], __('messages.data_retrieved'));
+    }
+
+    /**
+     * GET /api/v1/public/marketplace
+     */
+    public function marketplace(Request $request): JsonResponse
+    {
+        $payload = $this->marketplaceService->listTeachers([
+            'search' => $request->query('search') ?? $request->query('q'),
+            'subject' => $request->query('subject'),
+            'grade' => $request->query('grade'),
+            'page' => (int) $request->query('page', 1),
+            'per_page' => (int) $request->query('per_page', 12),
+        ]);
+
+        return $this->successResponse(
+            $payload,
+            __('messages.data_retrieved'),
+            meta: $payload['meta']
+        );
     }
 }

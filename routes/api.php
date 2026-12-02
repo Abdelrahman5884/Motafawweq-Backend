@@ -102,6 +102,7 @@ Route::prefix('v1')->group(function () {
         Route::get('/announcements', [PlatformPublicController::class, 'announcements']);
         Route::get('/pricing-plans', [PlatformPublicController::class, 'pricingPlans']);
         Route::get('/status', [PlatformPublicController::class, 'status']);
+        Route::get('/marketplace', [PlatformPublicController::class, 'marketplace']);
     });
 
     /*
