@@ -67,10 +67,12 @@ class CenterSecurityAndTenancyTest extends TestCase
             $this->getJson('/api/v1/center/billing')->assertStatus(403);
         }
 
-        // Unverified center blocked
+        // Unverified center blocked when email verification enforcement is enabled
+        config(['auth_security.require_email_verification' => true]);
         $unverified = User::factory()->center()->unverified()->create();
         Sanctum::actingAs($unverified, ['access']);
         $this->getJson('/api/v1/center/dashboard')->assertStatus(403);
+        config(['auth_security.require_email_verification' => false]);
 
         // Suspended center blocked
         $suspended = User::factory()->center()->suspended()->create();

@@ -233,7 +233,7 @@ class StudentAndTeacherFullJourneyQaTest extends TestCase
         $this->withToken($teacherToken)
             ->putJson('/api/v1/teacher/settings', ['email' => 'qa.teacher.new@motafawweq.test'])
             ->assertOk()
-            ->assertJsonPath('data.emailVerificationRequired', false);
+            ->assertJsonPath('data.emailVerified', true);
         $this->assertNotNull($teacher->fresh()->email_verified_at);
         Notification::assertNotSentTo($teacher->fresh(), VerifyEmailOtpNotification::class);
     }

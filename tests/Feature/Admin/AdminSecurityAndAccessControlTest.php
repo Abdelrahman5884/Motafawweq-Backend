@@ -60,10 +60,12 @@ class AdminSecurityAndAccessControlTest extends TestCase
             }
         }
 
-        // 3. Unverified admin -> 403
+        // 3. Unverified admin -> 403 when email verification enforcement is enabled
+        config(['auth_security.require_email_verification' => true]);
         $unverifiedAdmin = User::factory()->admin()->unverified()->create();
         Sanctum::actingAs($unverifiedAdmin, ['access']);
         $this->getJson('/api/v1/admin/dashboard')->assertStatus(403);
+        config(['auth_security.require_email_verification' => false]);
 
         // 4. Suspended admin using real Bearer token -> 403 + tokens wiped
         app('auth')->forgetGuards();
