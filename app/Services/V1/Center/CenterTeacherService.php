@@ -37,8 +37,12 @@ class CenterTeacherService extends BaseService
             ->orderByDesc('created_at');
 
         if (! empty($filters['branch_id']) && $filters['branch_id'] !== 'all') {
-            $branch = $this->branchService->findOwnedBranch($center, (string) $filters['branch_id']);
-            $query->where('branch_id', $branch->id);
+            if ($filters['branch_id'] === 'main') {
+                $query->whereNull('branch_id');
+            } else {
+                $branch = $this->branchService->findOwnedBranch($center, (string) $filters['branch_id']);
+                $query->where('branch_id', $branch->id);
+            }
         }
 
         if (! empty($filters['status'])) {
@@ -181,11 +185,12 @@ class CenterTeacherService extends BaseService
             $centerProfile = CenterProfile::where('user_id', $center->id)->first();
             $centerNameAr = $centerProfile?->name_ar ?: $center->name;
             $centerNameEn = $centerProfile?->name_en ?: $center->name;
+            $ratePct = (int) round((float) $teacher->settlement_rate * 100);
             app(TeacherNotificationService::class)->notify((int) $teacher->teacher_user_id, TeacherNotificationType::CENTER_INVITATION_RECEIVED, [
                 'title_ar' => 'دعوة انضمام جديدة من سنتر تعليمي',
                 'title_en' => 'New Educational Center Invitation',
-                'body_ar' => "دعاك سنتر «{$centerNameAr}» للانضمام والتدريس عبر مجموعاته (نسبة التسوية {$teacher->settlement_rate}%). يمكنك القبول أو الرفض من لوحتك.",
-                'body_en' => "\"{$centerNameEn}\" invited you to teach on their center schedule ({$teacher->settlement_rate}% share). Review and respond now.",
+                'body_ar' => "دعاك سنتر «{$centerNameAr}» للانضمام والتدريس عبر مجموعاته (نسبة التسوية {$ratePct}%). يمكنك القبول أو الرفض من لوحتك.",
+                'body_en' => "\"{$centerNameEn}\" invited you to teach on their center schedule ({$ratePct}% share). Review and respond now.",
                 'action_url' => '/teacher/classes',
                 'actor_name' => $centerNameAr,
                 'priority' => 'urgent',
@@ -403,6 +408,13 @@ class CenterTeacherService extends BaseService
             default => 'نشط',
         };
 
+        $hidePendingContact = $isPlatformLinked && $teacher->status === 'invited';
+        $rawPhone = (string) ($teacher->phone ?? '');
+        $safePhone = $hidePendingContact && $rawPhone !== ''
+            ? (mb_strlen($rawPhone) > 6 ? mb_substr($rawPhone, 0, 3).'****'.mb_substr($rawPhone, -3) : '****')
+            : $rawPhone;
+        $safeEmail = $hidePendingContact ? '' : $teacher->email;
+
         return [
             'id' => $teacher->uuid,
             'uuid' => $teacher->uuid,
@@ -411,8 +423,8 @@ class CenterTeacherService extends BaseService
             'nameEn' => $teacher->name_en ?: $teacher->name_ar,
             'subjectAr' => $teacher->subject_ar,
             'subjectEn' => $teacher->subject_en ?: $teacher->subject_ar,
-            'phone' => $teacher->phone ?? '',
-            'email' => $teacher->email,
+            'phone' => $safePhone,
+            'email' => $safeEmail,
             'branchId' => $teacher->branch?->uuid,
             'branchNameAr' => $teacher->branch?->name_ar ?? 'الفرع الرئيسي',
             'settlementRate' => (float) $teacher->settlement_rate,
@@ -437,7 +449,7 @@ class CenterTeacherService extends BaseService
 
     protected function resolveOwnedBranchId(User $center, mixed $branchUuid): ?int
     {
-        if (empty($branchUuid) || $branchUuid === 'all') {
+        if (empty($branchUuid) || $branchUuid === 'all' || $branchUuid === 'main') {
             return CenterBranch::forCenter($center->id)->orderByDesc('is_main')->value('id');
         }
 

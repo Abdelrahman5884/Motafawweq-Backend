@@ -345,6 +345,26 @@ class StudentActivityService extends BaseService
      */
     protected function syncStreakFromActivities(User $student, StudentProfile $profile, string $todayDate): array
     {
+        // Fast path: streak was already computed & synced for today — skip full historical date scan on routine heartbeats.
+        $lastActiveStr = $profile->last_active_date instanceof Carbon
+            ? $profile->last_active_date->toDateString()
+            : ($profile->last_active_date ? substr((string) $profile->last_active_date, 0, 10) : null);
+
+        if ($lastActiveStr === $todayDate && (int) $profile->current_streak_days > 0) {
+            if ($profile->isDirty()) {
+                $profile->save();
+            }
+
+            return [
+                'currentStreakDays' => (int) $profile->current_streak_days,
+                'longestStreakDays' => max((int) $profile->longest_streak_days, (int) $profile->current_streak_days),
+                'isActiveToday' => true,
+                'lastActiveDate' => $todayDate,
+                'streakWasReset' => false,
+                'previousStreakDays' => (int) $profile->current_streak_days,
+            ];
+        }
+
         $dates = $this->getDistinctActivityDatesAsc($student->id, $todayDate);
         $computed = $this->computeStreakFromDates($dates, $todayDate);
 

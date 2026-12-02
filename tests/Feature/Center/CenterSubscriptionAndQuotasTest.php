@@ -198,14 +198,19 @@ class CenterSubscriptionAndQuotasTest extends TestCase
             'used_count' => 0,
         ]);
 
-        // Validate DB coupon & fallback promo code
+        // Validate active DB coupon (VIPCENTER30 -> 30% off 800 = 560 EGP) and ensure removed hardcoded backdoor is rejected
         $this->postJson('/api/v1/center/billing/validate-coupon', [
-            'code' => 'CENTER2026',
+            'code' => 'VIPCENTER30',
             'order_amount' => 800,
         ])->assertOk()
             ->assertJsonPath('data.isValid', true)
-            ->assertJsonPath('data.discountPercent', 20)
-            ->assertJsonPath('data.finalAmountEgp', 640);
+            ->assertJsonPath('data.discountPercent', 30)
+            ->assertJsonPath('data.finalAmountEgp', 560);
+
+        $this->postJson('/api/v1/center/billing/validate-coupon', [
+            'code' => 'CENTER2026',
+            'order_amount' => 800,
+        ])->assertStatus(422);
 
         // Subscribe to Plus Term with receipt + transaction_ref (authoritative base = 800 EGP, 30% coupon => 560 EGP)
         $subRes = $this->post('/api/v1/center/billing/subscribe', [

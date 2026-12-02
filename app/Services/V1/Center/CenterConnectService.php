@@ -120,8 +120,12 @@ class CenterConnectService extends BaseService
         }
 
         if ($branchUuid && $branchUuid !== 'all') {
-            $branch = $this->branchService->findOwnedBranch($center, $branchUuid);
-            $query->where('branch_id', $branch->id);
+            if ($branchUuid === 'main') {
+                $query->whereNull('branch_id');
+            } else {
+                $branch = $this->branchService->findOwnedBranch($center, $branchUuid);
+                $query->where('branch_id', $branch->id);
+            }
         }
 
         $connections = $query->get();
@@ -191,7 +195,7 @@ class CenterConnectService extends BaseService
         $this->billingService->assertUsersQuotaAvailable($center, 1);
 
         $branchId = null;
-        if ($branchUuid && $branchUuid !== 'all') {
+        if ($branchUuid && $branchUuid !== 'all' && $branchUuid !== 'main') {
             $branchId = $this->branchService->findOwnedBranch($center, $branchUuid)->id;
         } else {
             $branchId = CenterBranch::forCenter($center->id)->orderByDesc('is_main')->value('id');
@@ -340,15 +344,38 @@ class CenterConnectService extends BaseService
             }
         }
 
+        // Check whether a connected student has actually consented by enrolling in a group owned by this center
+        $studentEnrolledInCenter = false;
+        if (! $isTeacher && $u) {
+            $studentEnrolledInCenter = \App\Models\GroupEnrollment::query()
+                ->where('student_id', $u->id)
+                ->where('status', \App\Enums\EnrollmentStatus::ENROLLED->value)
+                ->whereHas('group', fn ($q) => $q->where('center_id', $conn->center_id))
+                ->exists();
+        }
+
+        // PRIVACY GUARD: Never leak student_code via Connect, and mask phone/email until target consents
+        $canViewDirectContact = $isTeacher
+            ? ($connectionStatus === 'active')
+            : $studentEnrolledInCenter;
+
+        $maskedPhone = '';
+        if ($u?->phone) {
+            $rawPhone = (string) $u->phone;
+            $maskedPhone = $canViewDirectContact
+                ? $rawPhone
+                : (mb_strlen($rawPhone) > 6 ? mb_substr($rawPhone, 0, 3).'****'.mb_substr($rawPhone, -3) : '****');
+        }
+
         return [
             'id' => $conn->uuid,
             'uuid' => $conn->uuid,
             'userId' => $conn->user_id,
             'centerTeacherId' => $centerTeacher?->uuid,
             'nameAr' => $u?->name ?? '',
-            'email' => $u?->email ?? '',
-            'phone' => $u?->phone ?? '',
-            'studentCode' => $u?->student_code,
+            'email' => $canViewDirectContact ? ($u?->email ?? '') : '',
+            'phone' => $maskedPhone,
+            'studentCode' => null,
             'role' => $conn->connected_role,
             'roleAr' => $isTeacher ? 'معلم معتمد' : 'طالب مسجل',
             'subjectAr' => $isTeacher ? ($u?->teacherProfile?->subject_ar ?? '') : null,

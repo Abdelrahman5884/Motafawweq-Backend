@@ -39,7 +39,10 @@ class CenterFinancialService extends BaseService
         [$periodStart, $periodEnd] = $this->periodBounds($resolvedPeriod);
 
         $branchId = null;
-        if ($branchUuid && $branchUuid !== 'all') {
+        $onlyUnassignedBranch = false;
+        if ($branchUuid === 'main') {
+            $onlyUnassignedBranch = true;
+        } elseif ($branchUuid && $branchUuid !== 'all') {
             $branchId = $this->branchService->findOwnedBranch($center, $branchUuid)->id;
         }
 
@@ -47,8 +50,11 @@ class CenterFinancialService extends BaseService
 
         $groups = StudyGroup::where('center_id', $center->id)
             ->where('status', 'active')
+            ->when($onlyUnassignedBranch, fn ($q) => $q->whereNull('center_branch_id'))
             ->when($branchId !== null, fn ($q) => $q->where('center_branch_id', $branchId))
-            ->with(['centerTeacher:id,settlement_rate', 'enrolledEnrollments:id,study_group_id,payment_status,due_amount_egp'])
+            ->with('centerTeacher:id,settlement_rate')
+            ->withCount('enrolledEnrollments')
+            ->withSum('enrolledEnrollments', 'due_amount_egp')
             ->get();
 
         $grossCollectedRevenue = 0.0;
@@ -56,9 +62,9 @@ class CenterFinancialService extends BaseService
         $outstandingReceivables = 0.0;
 
         foreach ($groups as $group) {
-            $enrolledCount = $group->enrolledEnrollments->count();
+            $enrolledCount = (int) ($group->enrolled_enrollments_count ?? 0);
             $expectedTuition = $enrolledCount * (float) $group->price_egp;
-            $groupDues = (float) $group->enrolledEnrollments->sum('due_amount_egp');
+            $groupDues = (float) ($group->enrolled_enrollments_sum_due_amount_egp ?? 0.0);
             $collected = max(0.0, $expectedTuition - $groupDues);
 
             $rate = (float) ($group->centerTeacher?->settlement_rate ?? $defaultRate);
@@ -129,8 +135,12 @@ class CenterFinancialService extends BaseService
             ->orderByDesc('id');
 
         if (! empty($filters['branch_id']) && $filters['branch_id'] !== 'all') {
-            $branch = $this->branchService->findOwnedBranch($center, (string) $filters['branch_id']);
-            $query->where('branch_id', $branch->id);
+            if ($filters['branch_id'] === 'main') {
+                $query->whereNull('branch_id');
+            } else {
+                $branch = $this->branchService->findOwnedBranch($center, (string) $filters['branch_id']);
+                $query->where('branch_id', $branch->id);
+            }
         }
 
         if (! empty($filters['category']) && in_array($filters['category'], CenterExpenseCategory::values(), true)) {
@@ -232,7 +242,7 @@ class CenterFinancialService extends BaseService
 
         $escape = function (mixed $val): string {
             $s = (string) ($val ?? '');
-            if ($s !== '' && preg_match('/^[=+\-@\t\r]/', $s)) {
+            if ($s !== '' && preg_match('/^[\s\r\n]*[=+\-@]|^[\t\r\n]/', $s)) {
                 $s = "'".$s;
             }
 
@@ -268,7 +278,8 @@ class CenterFinancialService extends BaseService
             ->with([
                 'branch:id,uuid,name_ar',
                 'studyGroups' => fn ($q) => $q->where('center_id', $center->id)->where('status', 'active')
-                    ->with('enrolledEnrollments:id,study_group_id,payment_status,due_amount_egp'),
+                    ->withCount('enrolledEnrollments')
+                    ->withSum('enrolledEnrollments', 'due_amount_egp'),
             ])
             ->get();
 
@@ -320,7 +331,8 @@ class CenterFinancialService extends BaseService
         $teacher->load([
             'branch:id,uuid,name_ar',
             'studyGroups' => fn ($q) => $q->where('center_id', $center->id)->where('status', 'active')
-                ->with('enrolledEnrollments:id,study_group_id,payment_status,due_amount_egp'),
+                ->withCount('enrolledEnrollments')
+                ->withSum('enrolledEnrollments', 'due_amount_egp'),
         ]);
 
         $resolvedPeriod = $this->normalizePeriodKey($periodKey);
@@ -416,15 +428,19 @@ class CenterFinancialService extends BaseService
     public function listOutstandingDues(User $center, ?string $branchUuid = null): array
     {
         $branchId = null;
-        if ($branchUuid && $branchUuid !== 'all') {
+        $onlyUnassignedBranch = false;
+        if ($branchUuid === 'main') {
+            $onlyUnassignedBranch = true;
+        } elseif ($branchUuid && $branchUuid !== 'all') {
             $branchId = $this->branchService->findOwnedBranch($center, $branchUuid)->id;
         }
 
         $dues = GroupEnrollment::query()
             ->where('status', EnrollmentStatus::ENROLLED->value)
             ->where('due_amount_egp', '>', 0)
-            ->whereHas('group', function ($q) use ($center, $branchId) {
+            ->whereHas('group', function ($q) use ($center, $branchId, $onlyUnassignedBranch) {
                 $q->where('center_id', $center->id)
+                    ->when($onlyUnassignedBranch, fn ($sub) => $sub->whereNull('center_branch_id'))
                     ->when($branchId !== null, fn ($sub) => $sub->where('center_branch_id', $branchId));
             })
             ->with([
@@ -555,6 +571,7 @@ class CenterFinancialService extends BaseService
     {
         /** @var GroupEnrollment|null $enrollment */
         $enrollment = GroupEnrollment::where('uuid', $enrollmentUuid)
+            ->where('status', EnrollmentStatus::ENROLLED->value)
             ->with(['group', 'student:id,name,phone'])
             ->first();
 
@@ -578,11 +595,16 @@ class CenterFinancialService extends BaseService
         $gross = 0.0;
 
         foreach ($groups as $g) {
-            $enrolled = $g->enrolledEnrollments ?? collect();
-            $count = $enrolled->count();
+            if (isset($g->enrolled_enrollments_count)) {
+                $count = (int) $g->enrolled_enrollments_count;
+                $dues = (float) ($g->enrolled_enrollments_sum_due_amount_egp ?? 0.0);
+            } else {
+                $enrolled = $g->enrolledEnrollments ?? collect();
+                $count = $enrolled->count();
+                $dues = (float) $enrolled->sum('due_amount_egp');
+            }
             $payingStudents += $count;
             $expected = $count * (float) $g->price_egp;
-            $dues = (float) $enrolled->sum('due_amount_egp');
             $gross += max(0.0, $expected - $dues);
         }
 
@@ -630,7 +652,7 @@ class CenterFinancialService extends BaseService
 
     protected function resolveOwnedBranchId(User $center, mixed $branchUuid): ?int
     {
-        if (empty($branchUuid) || $branchUuid === 'all') {
+        if (empty($branchUuid) || $branchUuid === 'all' || $branchUuid === 'main') {
             return CenterBranch::forCenter($center->id)->orderByDesc('is_main')->value('id');
         }
 

@@ -52,8 +52,12 @@ class CenterScheduleService extends BaseService
             ->orderBy('name_ar');
 
         if ($branchUuid && $branchUuid !== 'all') {
-            $branch = $this->branchService->findOwnedBranch($center, $branchUuid);
-            $roomsQuery->where('branch_id', $branch->id);
+            if ($branchUuid === 'main') {
+                $roomsQuery->whereNull('branch_id');
+            } else {
+                $branch = $this->branchService->findOwnedBranch($center, $branchUuid);
+                $roomsQuery->where('branch_id', $branch->id);
+            }
         }
 
         $rooms = $roomsQuery->get();

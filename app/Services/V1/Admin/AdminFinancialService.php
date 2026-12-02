@@ -1365,6 +1365,13 @@ class AdminFinancialService extends BaseService
                 $centerTargetId = $userId;
             }
 
+            // Release single-use / limited coupon quota so rejected subscribers can reuse their coupon
+            if (! empty($sub->coupon_code)) {
+                DiscountCoupon::where('code', strtoupper(trim((string) $sub->coupon_code)))
+                    ->where('used_count', '>', 0)
+                    ->decrement('used_count');
+            }
+
             $this->logSecurityEvent('admin.subscription.rejected', [
                 'admin_id' => $admin->id,
                 'role' => $role,

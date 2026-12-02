@@ -78,7 +78,7 @@ class SaveAdminSubscriptionPlanRequest extends BaseApiRequest
             'original_price_egp' => ['nullable', 'numeric', 'min:0', 'max:500000'],
             'term_price_egp' => ['nullable', 'numeric', 'min:0', 'max:2000000'],
             'original_term_price_egp' => ['nullable', 'numeric', 'min:0', 'max:2000000'],
-            'annual_price_egp' => ['sometimes', 'numeric', 'min:0', 'max:5000000'],
+            'annual_price_egp' => ['sometimes', 'nullable', 'numeric', 'min:0', 'max:5000000'],
             'original_annual_price_egp' => ['nullable', 'numeric', 'min:0', 'max:5000000'],
             'discount_percent' => ['nullable', 'numeric', 'min:0', 'max:99.9'],
             'commission_percent' => ['nullable', 'numeric', 'min:0', 'max:50'],

@@ -514,27 +514,9 @@ class CenterBillingService extends BaseService
             ];
         }
 
-        // Promotional platform center coupons matching CenterBillingView.jsx
-        $knownCoupons = ['CENTER2026', 'MOTAFAWWEQ2026'];
-        if (in_array($clean, $knownCoupons, true)) {
-            $discountPct = 20;
-            $discountAmt = round($orderAmount * 0.20, 2);
-            $finalAmt = max(0.0, round($orderAmount - $discountAmt, 2));
-
-            return [
-                'isValid' => true,
-                'code' => $clean,
-                'couponCode' => $clean,
-                'discountPercent' => $discountPct,
-                'discountAmount' => $discountAmt,
-                'finalAmountEgp' => $finalAmt,
-                'messageAr' => "تم تطبيق خصم {$discountPct}% بنجاح!",
-            ];
-        }
-
         return [
             'isValid' => false,
-            'messageAr' => 'كود الخصم غير صحيح. جرب كود: CENTER2026',
+            'messageAr' => 'كود الخصم غير صحيح أو منتهي الصلاحية.',
             'discountPercent' => 0,
             'discountAmount' => 0.0,
             'finalAmountEgp' => $orderAmount,
@@ -667,18 +649,10 @@ class CenterBillingService extends BaseService
                 /** @var DiscountCoupon|null $dbCoupon */
                 $dbCoupon = DiscountCoupon::where('code', $cleanCode)->lockForUpdate()->first();
 
-                if ($dbCoupon) {
-                    if ($dbCoupon->isValid($basePrice)) {
-                        $discountAmount = $dbCoupon->calculateDiscount($basePrice);
-                        $appliedCoupon = $dbCoupon->code;
-                        $dbCoupon->increment('used_count');
-                    }
-                } else {
-                    $couponResult = $this->validateCoupon($cleanCode, $basePrice);
-                    if ($couponResult['isValid']) {
-                        $discountAmount = (float) $couponResult['discountAmount'];
-                        $appliedCoupon = $couponResult['couponCode'];
-                    }
+                if ($dbCoupon && $dbCoupon->isValid($basePrice)) {
+                    $discountAmount = $dbCoupon->calculateDiscount($basePrice);
+                    $appliedCoupon = $dbCoupon->code;
+                    $dbCoupon->increment('used_count');
                 }
             }
 

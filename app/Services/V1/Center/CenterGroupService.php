@@ -61,8 +61,12 @@ class CenterGroupService extends BaseService
             ->orderByDesc('created_at');
 
         if (! empty($filters['branch_id']) && $filters['branch_id'] !== 'all') {
-            $branch = $this->branchService->findOwnedBranch($center, (string) $filters['branch_id']);
-            $query->where('center_branch_id', $branch->id);
+            if ($filters['branch_id'] === 'main') {
+                $query->whereNull('center_branch_id');
+            } else {
+                $branch = $this->branchService->findOwnedBranch($center, (string) $filters['branch_id']);
+                $query->where('center_branch_id', $branch->id);
+            }
         }
 
         if (! empty($filters['room_id']) && $filters['room_id'] !== 'all') {
@@ -207,7 +211,7 @@ class CenterGroupService extends BaseService
 
             /** @var StudyGroup $created */
             $created = StudyGroup::create([
-                'teacher_id' => $center->id,
+                'teacher_id' => $centerTeacher?->teacher_user_id ?? $center->id,
                 'center_id' => $center->id,
                 'center_branch_id' => $branch?->id,
                 'center_room_id' => $room?->id,
@@ -1002,6 +1006,7 @@ class CenterGroupService extends BaseService
         /** @var GroupEnrollment|null $enrollment */
         $enrollment = GroupEnrollment::where('study_group_id', $group->id)
             ->where('uuid', $enrollmentUuid)
+            ->where('status', EnrollmentStatus::ENROLLED->value)
             ->with(['student:id,name,email,phone,student_code,avatar', 'student.studentProfile:student_id,grade_ar'])
             ->first();
 
@@ -1226,9 +1231,8 @@ class CenterGroupService extends BaseService
             $existingByPhone = User::where('phone', $phone)->first();
             if ($existingByPhone) {
                 if ($existingByPhone->role === UserRole::STUDENT) {
-                    $isPlatformAccount = ! str_ends_with((string) $existingByPhone->email, '@student.motafawweq.local');
-
-                    return [$existingByPhone, $isPlatformAccount];
+                    // Always require student consent for any pre-existing student account (prevents cross-center hijacking)
+                    return [$existingByPhone, true];
                 }
                 throw ValidationException::withMessages([
                     'phone' => ['رقم الهاتف مسجل بالفعل لحساب غير طالب على المنصة.'],
@@ -1244,9 +1248,7 @@ class CenterGroupService extends BaseService
             $existingByEmail = User::whereRaw('LOWER(email) = ?', [$email])->first();
             if ($existingByEmail) {
                 if ($existingByEmail->role === UserRole::STUDENT) {
-                    $isPlatformAccount = ! str_ends_with((string) $existingByEmail->email, '@student.motafawweq.local');
-
-                    return [$existingByEmail, $isPlatformAccount];
+                    return [$existingByEmail, true];
                 }
                 throw ValidationException::withMessages([
                     'email' => ['البريد الإلكتروني مسجل بالفعل لحساب غير طالب على المنصة.'],
@@ -1255,7 +1257,8 @@ class CenterGroupService extends BaseService
         }
 
         $name = trim(strip_tags((string) ($data['name_ar'] ?? $data['nameAr'] ?? 'طالب جديد')));
-        $safeEmail = $email ?: ('std_'.time().'_'.Str::random(6).'@student.motafawweq.local');
+        // Always assign a synthetic unverified local email for walk-in students so Centers cannot pre-squat real user emails
+        $safeEmail = 'std_'.time().'_'.Str::random(8).'@student.motafawweq.local';
 
         do {
             $studentCode = 'STD-'.random_int(100000, 999999);
@@ -1270,7 +1273,7 @@ class CenterGroupService extends BaseService
             'role' => UserRole::STUDENT,
             'status' => UserStatus::ACTIVE,
             'student_code' => $studentCode,
-            'email_verified_at' => now(),
+            'email_verified_at' => null,
         ]);
         $user->save();
 

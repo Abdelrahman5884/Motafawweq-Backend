@@ -101,10 +101,15 @@ class AppServiceProvider extends ServiceProvider
             ];
         });
 
-        // Token refresh: 10 per minute per IP
+        // Token refresh: NAT-friendly per-IP ceiling (shared school/center Wi-Fi) + strict per-user limit
         RateLimiter::for('refresh', function (Request $request) use ($tooMany) {
-            return Limit::perMinute(10)->by('refresh:'.$request->ip())
-                ->response($tooMany('messages.rate_limit_refresh'));
+            $response = $tooMany('messages.rate_limit_refresh');
+            $userId = $request->user()?->id;
+
+            return [
+                Limit::perMinute(15)->by('refresh-user:'.($userId ?: $request->ip()))->response($response),
+                Limit::perMinute(120)->by('refresh-ip:'.$request->ip())->response($response),
+            ];
         });
 
         // Generic strict limiter for other sensitive operations

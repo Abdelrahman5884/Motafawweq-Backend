@@ -108,11 +108,15 @@ class CenterGroupsRosterAndSmartAttendanceTest extends TestCase
             ->json('data');
         $this->assertSame('enrolled', $acceptedInv['enrollmentStatus']);
         $this->assertNotEmpty($acceptedInv['studentBarcode']);
-        $this->assertNotEmpty($acceptedInv['studentPasscode']);
         $enr1['barcode'] = $acceptedInv['studentBarcode'];
-        $enr1['passcode'] = $acceptedInv['studentPasscode'];
 
         Sanctum::actingAs($center, ['access']);
+
+        $enr1Card = $this->getJson("/api/v1/center/groups/{$group['id']}/enrollments/{$enr1['enrollmentId']}/card")
+            ->assertOk()
+            ->json('data');
+        $this->assertNotEmpty($enr1Card['passcode']);
+        $enr1['passcode'] = $enr1Card['passcode'];
 
         // Duplicate enrollment after acceptance is rejected
         $this->postJson("/api/v1/center/groups/{$group['id']}/students", [

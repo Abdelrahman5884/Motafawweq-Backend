@@ -390,7 +390,7 @@ class CenterBranchService extends BaseService
     protected function escapeCsvCell(mixed $value): string
     {
         $str = (string) ($value ?? '');
-        if ($str !== '' && preg_match('/^[=+\-@\t\r]/', $str)) {
+        if ($str !== '' && preg_match('/^[\s\r\n]*[=+\-@]|^[\t\r\n]/', $str)) {
             $str = "'".$str;
         }
 

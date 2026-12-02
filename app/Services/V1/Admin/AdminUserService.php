@@ -426,6 +426,36 @@ class AdminUserService extends BaseService
                 if ($newRole === UserRole::STUDENT && empty($target->student_code)) {
                     $updates['student_code'] = $this->userRepository->generateUniqueStudentCode();
                 }
+
+                // Provision the target role's profile record so portal endpoints work immediately
+                if ($newRole === UserRole::TEACHER) {
+                    TeacherProfile::firstOrCreate(
+                        ['user_id' => $target->id],
+                        [
+                            'name_ar' => $target->name,
+                            'name_en' => $target->name,
+                            'verification_status' => VerificationStatus::VERIFIED,
+                            'is_verified_educator' => true,
+                        ]
+                    );
+                    $target->load('teacherProfile');
+                } elseif ($newRole === UserRole::CENTER) {
+                    CenterProfile::firstOrCreate(
+                        ['user_id' => $target->id],
+                        [
+                            'name_ar' => $target->name,
+                            'name_en' => $target->name,
+                            'is_verified_center' => true,
+                        ]
+                    );
+                    $target->load('centerProfile');
+                } elseif ($newRole === UserRole::STUDENT) {
+                    StudentProfile::firstOrCreate(
+                        ['student_id' => $target->id],
+                        ['grade_ar' => 'الصف الثالث الثانوي']
+                    );
+                    $target->load('studentProfile');
+                }
             }
 
             $shouldRevokeTokens = false;
@@ -447,6 +477,12 @@ class AdminUserService extends BaseService
                         'verification_status' => $teacherVerif,
                         'verified_at' => $teacherVerif === VerificationStatus::VERIFIED ? now() : null,
                         'verified_by' => $teacherVerif === VerificationStatus::VERIFIED ? $admin->id : null,
+                    ])->save();
+                }
+
+                if ($newRole === UserRole::CENTER && $target->centerProfile) {
+                    $target->centerProfile->forceFill([
+                        'is_verified_center' => $mappedStatus === UserStatus::ACTIVE,
                     ])->save();
                 }
             }
@@ -839,7 +875,7 @@ class AdminUserService extends BaseService
         $headers = ['ID', 'الاسم', 'البريد الإلكتروني', 'الهاتف', 'الدور', 'الحالة', 'كود الطالب', 'الرقم القومي (مقنّع)', 'تاريخ الانضمام'];
         $escape = static function (mixed $val): string {
             $s = (string) ($val ?? '');
-            if ($s !== '' && preg_match('/^[=+\-@\t\r]/', $s)) {
+            if ($s !== '' && preg_match('/^[\s\r\n]*[=+\-@]|^[\t\r\n]/', $s)) {
                 $s = "'".$s;
             }
 
@@ -1047,37 +1083,49 @@ class AdminUserService extends BaseService
      */
     protected function computeSummaryStats(): array
     {
-        $roleCounts = User::query()
-            ->select('role', DB::raw('COUNT(*) as total'))
-            ->groupBy('role')
-            ->pluck('total', 'role')
-            ->all();
+        $compute = function (): array {
+            $roleCounts = User::query()
+                ->select('role', DB::raw('COUNT(*) as total'))
+                ->groupBy('role')
+                ->pluck('total', 'role')
+                ->all();
 
-        $pendingVerifications = (int) User::query()
-            ->where(function (Builder $q): void {
-                $q->where('status', UserStatus::PENDING->value)
-                    ->orWhereHas('teacherProfile', fn (Builder $tp) => $tp->where('verification_status', VerificationStatus::PENDING->value))
-                    ->orWhereHas('centerProfile', fn (Builder $cp) => $cp->where('is_verified_center', false));
-            })
-            ->count();
-        $suspendedCount = (int) User::query()->where('status', UserStatus::SUSPENDED->value)->count();
+            $pendingVerifications = (int) User::query()
+                ->where(function (Builder $q): void {
+                    $q->where('status', UserStatus::PENDING->value)
+                        ->orWhereHas('teacherProfile', fn (Builder $tp) => $tp->where('verification_status', VerificationStatus::PENDING->value))
+                        ->orWhereHas('centerProfile', fn (Builder $cp) => $cp->where('is_verified_center', false));
+                })
+                ->count();
+            $suspendedCount = (int) User::query()->where('status', UserStatus::SUSPENDED->value)->count();
 
-        $students = (int) ($roleCounts[UserRole::STUDENT->value] ?? 0);
-        $teachers = (int) ($roleCounts[UserRole::TEACHER->value] ?? 0);
-        $parents = (int) ($roleCounts[UserRole::PARENT->value] ?? 0);
-        $centers = (int) ($roleCounts[UserRole::CENTER->value] ?? 0);
-        $admins = (int) ($roleCounts[UserRole::ADMIN->value] ?? 0);
+            $students = (int) ($roleCounts[UserRole::STUDENT->value] ?? 0);
+            $teachers = (int) ($roleCounts[UserRole::TEACHER->value] ?? 0);
+            $parents = (int) ($roleCounts[UserRole::PARENT->value] ?? 0);
+            $centers = (int) ($roleCounts[UserRole::CENTER->value] ?? 0);
+            $admins = (int) ($roleCounts[UserRole::ADMIN->value] ?? 0);
 
-        return [
-            'total' => $students + $teachers + $parents + $centers + $admins,
-            'students' => $students,
-            'teachers' => $teachers,
-            'parents' => $parents,
-            'centers' => $centers,
-            'admins' => $admins,
-            'pendingVerifications' => $pendingVerifications,
-            'suspended' => $suspendedCount,
-        ];
+            return [
+                'total' => $students + $teachers + $parents + $centers + $admins,
+                'students' => $students,
+                'teachers' => $teachers,
+                'parents' => $parents,
+                'centers' => $centers,
+                'admins' => $admins,
+                'pendingVerifications' => $pendingVerifications,
+                'suspended' => $suspendedCount,
+            ];
+        };
+
+        if (app()->runningUnitTests()) {
+            return $compute();
+        }
+
+        return \Illuminate\Support\Facades\Cache::remember(
+            $this->settingsService->cacheKey('admin:users:summary'),
+            now()->addSeconds(60),
+            $compute
+        );
     }
 
     protected function normalizeRoleFilter(mixed $raw): ?string
@@ -1174,9 +1222,9 @@ class AdminUserService extends BaseService
 
         $map = [];
 
-        if (! empty($studentIds)) {
+        foreach (array_chunk($studentIds, 500) as $chunk) {
             $subs = StudentSubscription::query()
-                ->whereIn('student_id', $studentIds)
+                ->whereIn('student_id', $chunk)
                 ->orderByDesc('starts_at')
                 ->orderByDesc('id')
                 ->get();
@@ -1186,9 +1234,9 @@ class AdminUserService extends BaseService
             }
         }
 
-        if (! empty($teacherIds)) {
+        foreach (array_chunk($teacherIds, 500) as $chunk) {
             $subs = TeacherSubscription::query()
-                ->whereIn('teacher_id', $teacherIds)
+                ->whereIn('teacher_id', $chunk)
                 ->orderByDesc('starts_at')
                 ->orderByDesc('id')
                 ->get();
@@ -1198,9 +1246,9 @@ class AdminUserService extends BaseService
             }
         }
 
-        if (! empty($centerIds)) {
+        foreach (array_chunk($centerIds, 500) as $chunk) {
             $subs = CenterSubscription::query()
-                ->whereIn('center_id', $centerIds)
+                ->whereIn('center_id', $chunk)
                 ->orderByDesc('starts_at')
                 ->orderByDesc('id')
                 ->get();

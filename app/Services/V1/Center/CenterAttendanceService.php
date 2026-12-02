@@ -323,8 +323,12 @@ class CenterAttendanceService extends BaseService
 
         $groupsQuery = StudyGroup::where('center_id', $center->id)->where('status', 'active');
         if (! empty($filters['branch_id']) && $filters['branch_id'] !== 'all') {
-            $branch = $this->branchService->findOwnedBranch($center, (string) $filters['branch_id']);
-            $groupsQuery->where('center_branch_id', $branch->id);
+            if ($filters['branch_id'] === 'main') {
+                $groupsQuery->whereNull('center_branch_id');
+            } else {
+                $branch = $this->branchService->findOwnedBranch($center, (string) $filters['branch_id']);
+                $groupsQuery->where('center_branch_id', $branch->id);
+            }
         }
         if (! empty($filters['group_id']) && $filters['group_id'] !== 'all') {
             $grp = $this->groupService->findOwnedGroup($center, (string) $filters['group_id']);
@@ -509,6 +513,7 @@ class CenterAttendanceService extends BaseService
         /** @var GroupEnrollment|null $enrollment */
         $enrollment = GroupEnrollment::where('study_group_id', $group->id)
             ->where('uuid', (string) $data['enrollment_id'])
+            ->where('status', EnrollmentStatus::ENROLLED->value)
             ->with('student:id,name,phone')
             ->first();
 
@@ -604,7 +609,7 @@ class CenterAttendanceService extends BaseService
 
         $escape = function (mixed $val): string {
             $s = (string) ($val ?? '');
-            if ($s !== '' && preg_match('/^[=+\-@\t\r]/', $s)) {
+            if ($s !== '' && preg_match('/^[\s\r\n]*[=+\-@]|^[\t\r\n]/', $s)) {
                 $s = "'".$s;
             }
 

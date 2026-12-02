@@ -146,7 +146,7 @@ class AdminAttendanceService extends BaseService
         $headers = ['الطالب', 'الباركود', 'السنتر', 'القاعة', 'المادة / المجموعة', 'وقت المسح', 'الحالة', 'السبب'];
         $escape = static function (mixed $val): string {
             $s = (string) ($val ?? '');
-            if ($s !== '' && preg_match('/^[=+\-@\t\r]/', $s)) {
+            if ($s !== '' && preg_match('/^[\s\r\n]*[=+\-@]|^[\t\r\n]/', $s)) {
                 $s = "'".$s;
             }
 

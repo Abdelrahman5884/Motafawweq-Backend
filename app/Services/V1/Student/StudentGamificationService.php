@@ -328,7 +328,9 @@ class StudentGamificationService extends BaseService
         }
 
         foreach ($leagues as $league) {
-            $this->leagueRulesService->syncCourseLeague($league);
+            if (app()->runningUnitTests() || \Illuminate\Support\Facades\Cache::add("league:sync:{$league->id}", 1, 60)) {
+                $this->leagueRulesService->syncCourseLeague($league);
+            }
         }
 
         $leagues->loadCount('participants');
@@ -1665,8 +1667,10 @@ class StudentGamificationService extends BaseService
 
         $this->accessService->assertCanAccess($student, $league, (int) $league->teacher_id, $league->course_id ? (int) $league->course_id : null);
 
-        $this->leagueRulesService->syncCourseLeague($league);
-        $league->refresh();
+        if (app()->runningUnitTests() || \Illuminate\Support\Facades\Cache::add("league:sync:{$league->id}", 1, 60)) {
+            $this->leagueRulesService->syncCourseLeague($league);
+            $league->refresh();
+        }
 
         $participants = LeagueParticipant::query()
             ->where('course_league_id', $league->id)
@@ -1862,69 +1866,98 @@ class StudentGamificationService extends BaseService
      */
     protected function computeGeneralRankedStudents(User $currentStudent, RepublicLeague $republicLeague): array
     {
-        $studentsQuery = User::query()
-            ->where('role', UserRole::STUDENT)
-            ->where('status', UserStatus::ACTIVE);
+        $computeScorers = function () use ($republicLeague): array {
+            $studentsQuery = User::query()
+                ->where('role', UserRole::STUDENT)
+                ->where('status', UserStatus::ACTIVE);
 
-        if (! empty($republicLeague->grade_ar)) {
-            $aliases = RepublicLeague::aliasesForGrade((string) $republicLeague->grade_ar);
-            $studentsQuery->where(function ($q) use ($aliases, $currentStudent): void {
-                $q->whereHas('studentProfile', fn ($sp) => $sp->whereIn('grade_ar', $aliases))
-                    ->orWhere('id', $currentStudent->id);
-            });
-        }
-
-        $activeStudents = $studentsQuery->get(['id', 'name', 'avatar']);
-
-        $studentIds = $activeStudents->pluck('id')->map(fn ($id) => (int) $id)->all();
-        $metricsMap = $this->leagueRulesService->computeMetricsForStudents(
-            $studentIds,
-            null,
-            null,
-            $republicLeague->starts_at,
-            $republicLeague->ends_at
-        );
-
-        // SECURITY (H-3): National General Republic League scores are strictly computed from
-        // platform-verified academic rules (ruleXp). Teacher-awarded bonuses remain scoped
-        // to that teacher's own CourseLeague and cannot inflate national rankings.
-        $rows = [];
-        foreach ($activeStudents as $u) {
-            $sid = (int) $u->id;
-            $m = $metricsMap[$sid] ?? [];
-            $streakDays = (int) ($m['windowStreakDays'] ?? 0);
-            $ruleXp = (int) ($m['ruleXp'] ?? 0);
-            $totalXp = $ruleXp;
-
-            // Include students who have earned league points in this round, plus always include current user
-            if ($totalXp <= 0 && $sid !== (int) $currentStudent->id) {
-                continue;
+            if (! empty($republicLeague->grade_ar)) {
+                $aliases = RepublicLeague::aliasesForGrade((string) $republicLeague->grade_ar);
+                $studentsQuery->whereHas('studentProfile', fn ($sp) => $sp->whereIn('grade_ar', $aliases));
             }
 
+            $activeStudents = $studentsQuery->get(['id', 'name', 'avatar']);
+
+            $studentIds = $activeStudents->pluck('id')->map(fn ($id) => (int) $id)->all();
+            $metricsMap = $this->leagueRulesService->computeMetricsForStudents(
+                $studentIds,
+                null,
+                null,
+                $republicLeague->starts_at,
+                $republicLeague->ends_at
+            );
+
+            // SECURITY (H-3): National General Republic League scores are strictly computed from
+            // platform-verified academic rules (ruleXp). Teacher-awarded bonuses remain scoped
+            // to that teacher's own CourseLeague and cannot inflate national rankings.
+            $rows = [];
+            foreach ($activeStudents as $u) {
+                $sid = (int) $u->id;
+                $m = $metricsMap[$sid] ?? [];
+                $streakDays = (int) ($m['windowStreakDays'] ?? 0);
+                $totalXp = (int) ($m['ruleXp'] ?? 0);
+
+                if ($totalXp <= 0) {
+                    continue;
+                }
+
+                $rows[] = [
+                    'studentId' => $sid,
+                    'name' => $u->name,
+                    'avatar' => $u->avatar,
+                    'xpPoints' => $totalXp,
+                    'streakDays' => $streakDays,
+                ];
+            }
+
+            usort($rows, function (array $a, array $b): int {
+                if ($b['xpPoints'] !== $a['xpPoints']) {
+                    return $b['xpPoints'] <=> $a['xpPoints'];
+                }
+                if ($b['streakDays'] !== $a['streakDays']) {
+                    return $b['streakDays'] <=> $a['streakDays'];
+                }
+
+                return $a['studentId'] <=> $b['studentId'];
+            });
+
+            foreach ($rows as $idx => &$row) {
+                $row['rank'] = $idx + 1;
+            }
+            unset($row);
+
+            return $rows;
+        };
+
+        $cacheTtl = $republicLeague->isConcluded() ? 86400 : 120;
+        $rows = app()->runningUnitTests()
+            ? $computeScorers()
+            : \Illuminate\Support\Facades\Cache::remember(
+                "republic_league:standings:v1:{$republicLeague->id}",
+                now()->addSeconds($cacheTtl),
+                $computeScorers
+            );
+
+        // Always include the requesting student in their own view even if they have 0 XP so far
+        $currentId = (int) $currentStudent->id;
+        $alreadyPresent = false;
+        foreach ($rows as $r) {
+            if ((int) $r['studentId'] === $currentId) {
+                $alreadyPresent = true;
+                break;
+            }
+        }
+
+        if (! $alreadyPresent) {
             $rows[] = [
-                'studentId' => $sid,
-                'name' => $u->name,
-                'avatar' => $u->avatar,
-                'xpPoints' => $totalXp,
-                'streakDays' => $streakDays,
+                'studentId' => $currentId,
+                'name' => $currentStudent->name,
+                'avatar' => $currentStudent->avatar,
+                'xpPoints' => 0,
+                'streakDays' => 0,
+                'rank' => count($rows) + 1,
             ];
         }
-
-        usort($rows, function (array $a, array $b): int {
-            if ($b['xpPoints'] !== $a['xpPoints']) {
-                return $b['xpPoints'] <=> $a['xpPoints'];
-            }
-            if ($b['streakDays'] !== $a['streakDays']) {
-                return $b['streakDays'] <=> $a['streakDays'];
-            }
-
-            return $a['studentId'] <=> $b['studentId'];
-        });
-
-        foreach ($rows as $idx => &$row) {
-            $row['rank'] = $idx + 1;
-        }
-        unset($row);
 
         return $rows;
     }

@@ -442,6 +442,7 @@ Route::prefix('v1')->group(function () {
                     Route::get('/unread-count', [StudentNotificationController::class, 'unreadCount'])
                         ->middleware('throttle:student-read');
                     Route::get('/live', [StudentNotificationController::class, 'live'])
+                        ->withoutMiddleware('throttle:api')
                         ->middleware('throttle:notif-live');
                     Route::get('/preferences', [StudentNotificationController::class, 'preferences'])
                         ->middleware('throttle:student-read');
@@ -469,6 +470,7 @@ Route::prefix('v1')->group(function () {
                     Route::get('/unread-count', [AdminNotificationController::class, 'unreadCount'])
                         ->middleware('throttle:admin-read');
                     Route::get('/live', [AdminNotificationController::class, 'live'])
+                        ->withoutMiddleware('throttle:api')
                         ->middleware('throttle:notif-live');
                     Route::post('/acknowledge-alarms', [AdminNotificationController::class, 'acknowledgeAlarms'])
                         ->middleware('throttle:admin-write');
@@ -776,6 +778,7 @@ Route::prefix('v1')->group(function () {
                     Route::get('/unread-count', [ParentNotificationController::class, 'unreadCount'])
                         ->middleware('throttle:parent-read');
                     Route::get('/live', [ParentNotificationController::class, 'live'])
+                        ->withoutMiddleware('throttle:api')
                         ->middleware('throttle:notif-live');
                     Route::get('/preferences', [ParentNotificationController::class, 'preferences'])
                         ->middleware('throttle:parent-read');
@@ -851,6 +854,7 @@ Route::prefix('v1')->group(function () {
                     Route::get('/', [TeacherNotificationController::class, 'index']);
                     Route::get('/unread-count', [TeacherNotificationController::class, 'unreadCount']);
                     Route::get('/live', [TeacherNotificationController::class, 'live'])
+                        ->withoutMiddleware('throttle:api')
                         ->middleware('throttle:notif-live');
                     Route::get('/preferences', [TeacherNotificationController::class, 'preferences']);
                     Route::put('/preferences', [TeacherNotificationController::class, 'updatePreferences']);
@@ -1158,6 +1162,7 @@ Route::prefix('v1')->group(function () {
                     Route::get('/unread-count', [CenterNotificationController::class, 'unreadCount'])
                         ->middleware('throttle:center-read');
                     Route::get('/live', [CenterNotificationController::class, 'live'])
+                        ->withoutMiddleware('throttle:api')
                         ->middleware('throttle:notif-live');
                     Route::get('/preferences', [CenterNotificationController::class, 'preferences'])
                         ->middleware('throttle:center-read');

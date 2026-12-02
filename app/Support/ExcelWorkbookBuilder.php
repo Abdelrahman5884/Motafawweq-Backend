@@ -100,7 +100,7 @@ class ExcelWorkbookBuilder
         // Strip disallowed XML 1.0 control characters (keep tab/LF/CR)
         $str = preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $str) ?? $str;
 
-        if ($str !== '' && preg_match('/^[=+\-@\t\r]/', $str) === 1) {
+        if ($str !== '' && preg_match('/^[\s\r\n]*[=+\-@]|^[\t\r\n]/', $str) === 1) {
             $str = "'".$str;
         }
 

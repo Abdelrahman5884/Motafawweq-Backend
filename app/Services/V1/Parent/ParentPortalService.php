@@ -423,29 +423,42 @@ class ParentPortalService extends BaseService
                 ->first();
         }
 
+        $recipientType = (string) ($data['recipient_type'] ?? 'center');
+        $wantsCenter = in_array($recipientType, ['center', 'both'], true);
+        $wantsTeacher = in_array($recipientType, ['teacher', 'both'], true);
+
+        if (! $child) {
+            throw ValidationException::withMessages([
+                'student_id' => ['يرجى ربط طالب واحد على الأقل بحسابك قبل إرسال استفسار.'],
+            ]);
+        }
+
         $centerId = null;
         $teacherId = null;
 
-        if ($child) {
-            $activeEnrollments = GroupEnrollment::query()
-                ->where('student_id', $child->id)
-                ->where('status', EnrollmentStatus::ENROLLED)
-                ->with('group:id,center_id,teacher_id')
-                ->get();
+        $activeEnrollments = GroupEnrollment::query()
+            ->where('student_id', $child->id)
+            ->where('status', EnrollmentStatus::ENROLLED)
+            ->with(['group:id,center_id,teacher_id', 'group.teacher:id,role'])
+            ->get();
 
+        if ($wantsCenter) {
             $centerId = $activeEnrollments
                 ->pluck('group.center_id')
                 ->filter()
                 ->first();
+        }
 
-            $allowedTeacherIds = $activeEnrollments
-                ->pluck('group.teacher_id')
-                ->filter()
-                ->unique()
-                ->map(fn ($id) => (int) $id)
-                ->values()
-                ->all();
+        $allowedTeacherIds = $activeEnrollments
+            ->filter(fn (GroupEnrollment $e) => $e->group?->teacher && $e->group->teacher->role === UserRole::TEACHER)
+            ->pluck('group.teacher_id')
+            ->filter()
+            ->unique()
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
 
+        if ($wantsTeacher) {
             if (! empty($data['teacher_id'])) {
                 $requestedTeacherId = (int) $data['teacher_id'];
                 if (! in_array($requestedTeacherId, $allowedTeacherIds, true)) {
@@ -454,7 +467,7 @@ class ParentPortalService extends BaseService
                     ]);
                 }
                 $teacherId = $requestedTeacherId;
-            } elseif (in_array($data['recipient_type'], ['teacher', 'both'], true) && ! empty($allowedTeacherIds)) {
+            } elseif (! empty($allowedTeacherIds)) {
                 $teacherId = $allowedTeacherIds[0];
             }
         } elseif (! empty($data['teacher_id'])) {
@@ -550,8 +563,9 @@ class ParentPortalService extends BaseService
         $profile = $this->ensureParentProfile($parent);
 
         $changedFields = [];
+        $emailChanged = false;
 
-        $this->transaction(function () use ($parent, $profile, $data, &$changedFields): void {
+        $this->transaction(function () use ($parent, $profile, $data, &$changedFields, &$emailChanged): void {
             $userUpdates = [];
             if (array_key_exists('name', $data) && $data['name'] !== $parent->name) {
                 $userUpdates['name'] = $data['name'];
@@ -562,7 +576,6 @@ class ParentPortalService extends BaseService
                     $userUpdates['phone'] = $normalizedPhone;
                 }
             }
-            $emailChanged = false;
             if (array_key_exists('email', $data) && $data['email'] !== $parent->email) {
                 $userUpdates['email'] = $data['email'];
                 $emailChanged = true;
@@ -634,7 +647,10 @@ class ParentPortalService extends BaseService
             );
         }
 
-        return $this->formatParentSettings($parent, $profile);
+        return array_merge(
+            $this->formatParentSettings($parent, $profile),
+            ['emailVerificationRequired' => $emailChanged]
+        );
     }
 
     /* ===================================================================== */
@@ -984,7 +1000,7 @@ class ParentPortalService extends BaseService
             ->map(function (GroupEnrollment $enrollment) {
                 $group = $enrollment->group;
                 $teacher = $group?->teacher;
-                if (! $teacher) {
+                if (! $teacher || $teacher->role !== UserRole::TEACHER) {
                     return null;
                 }
 
@@ -1304,18 +1320,22 @@ class ParentPortalService extends BaseService
         $submissions = collect($paginator->items());
         $examIds = $submissions->pluck('exam_id')->filter()->unique()->values()->all();
 
-        // Batch cohort scores per exam to compute accurate ranks without N+1 queries
-        $scoresByExam = ! empty($examIds)
+        // Batch cohort sizes per exam via SQL GROUP BY + indexed COUNT(*) for higher scores (avoids loading all students' submissions into PHP memory)
+        $cohortCountByExam = ! empty($examIds)
             ? ExamSubmission::query()
                 ->whereIn('exam_id', $examIds)
                 ->where('status', ExamSubmissionStatus::GRADED->value)
                 ->whereNotNull('score')
-                ->select(['exam_id', 'student_id', 'score'])
-                ->get()
+                ->selectRaw('exam_id, COUNT(*) as cnt')
                 ->groupBy('exam_id')
-            : collect();
+                ->pluck('cnt', 'exam_id')
+                ->map(fn ($v) => (int) $v)
+                ->all()
+            : [];
 
-        $items = $submissions->map(function (ExamSubmission $sub) use ($scoresByExam) {
+        $higherCountCache = [];
+
+        $items = $submissions->map(function (ExamSubmission $sub) use ($cohortCountByExam, &$higherCountCache) {
             $exam = $sub->exam;
             $statusVal = $sub->status instanceof ExamSubmissionStatus ? $sub->status->value : (string) $sub->status;
             $isGraded = $statusVal === ExamSubmissionStatus::GRADED->value;
@@ -1328,11 +1348,18 @@ class ParentPortalService extends BaseService
             $rankAr = $isGraded ? 'تم الرصد' : 'بانتظار التصحيح';
             $rankEn = $isGraded ? 'Graded' : 'Pending grading';
 
-            if ($isGraded && $scoreVal !== null && $scoresByExam->has($sub->exam_id)) {
-                $cohort = $scoresByExam->get($sub->exam_id);
-                $higherCount = $cohort->filter(fn ($row) => (float) $row->score > (float) $sub->score)->count();
-                $rank = $higherCount + 1;
-                $totalCohort = $cohort->count();
+            $totalCohort = $cohortCountByExam[$sub->exam_id] ?? 0;
+            if ($isGraded && $scoreVal !== null && $totalCohort > 0) {
+                $cacheKey = $sub->exam_id.':'.(float) $sub->score;
+                if (! array_key_exists($cacheKey, $higherCountCache)) {
+                    $higherCountCache[$cacheKey] = ExamSubmission::query()
+                        ->where('exam_id', $sub->exam_id)
+                        ->where('status', ExamSubmissionStatus::GRADED->value)
+                        ->whereNotNull('score')
+                        ->where('score', '>', (float) $sub->score)
+                        ->count();
+                }
+                $rank = $higherCountCache[$cacheKey] + 1;
                 $rankAr = "المركز {$rank} من {$totalCohort}";
                 $rankEn = "Rank #{$rank} of {$totalCohort}";
             }
@@ -1858,6 +1885,7 @@ class ParentPortalService extends BaseService
                 $candidate = $now->copy()->addDays($daysAhead)->setTimeFromTimeString($timeStr);
                 if ($candidate->lessThanOrEqualTo($now)) {
                     $candidate->addDays(7);
+                    $daysAhead += 7;
                 }
 
                 $diffMinutes = $now->diffInMinutes($candidate);
@@ -1869,8 +1897,10 @@ class ParentPortalService extends BaseService
                     $timeAr = str_replace(['AM', 'PM'], ['ص', 'م'], $candidate->format('h:i A'));
                     $timeEn = $candidate->format('h:i A');
                     $hallSuffix = $hall ? " ({$hall})" : '';
-                    $dayPrefixAr = $daysAhead === 0 ? 'اليوم' : ($daysAhead === 1 ? 'غداً' : $dayEnum->labelAr());
-                    $dayPrefixEn = $daysAhead === 0 ? 'Today' : ($daysAhead === 1 ? 'Tomorrow' : $dayEnum->labelEn());
+                    $isToday = $candidate->isSameDay($now);
+                    $isTomorrow = $candidate->isSameDay($now->copy()->addDay());
+                    $dayPrefixAr = $isToday ? 'اليوم' : ($isTomorrow ? 'غداً' : $dayEnum->labelAr());
+                    $dayPrefixEn = $isToday ? 'Today' : ($isTomorrow ? 'Tomorrow' : $dayEnum->labelEn());
 
                     $bestAr = "{$dayPrefixAr} {$timeAr} — {$subjectAr}{$hallSuffix}";
                     $bestEn = "{$dayPrefixEn} {$timeEn} — {$subjectEn}{$hallSuffix}";
@@ -2029,7 +2059,7 @@ class ParentPortalService extends BaseService
     protected function sanitizeCsvCell(mixed $value): string
     {
         $str = (string) ($value ?? '');
-        if ($str !== '' && in_array($str[0], ['=', '+', '-', '@', "\t", "\r"], true)) {
+        if ($str !== '' && preg_match('/^[\s\r\n]*[=+\-@]|^[\t\r\n]/', $str)) {
             return "'".$str;
         }
 

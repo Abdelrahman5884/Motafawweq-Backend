@@ -454,6 +454,18 @@ class LeagueRulesService
             return [];
         }
 
+        // Prevent SQLite (999) / MySQL placeholder overflow and huge IN-lists at scale by chunking into batches of 500
+        if (count($ids) > 500) {
+            $merged = [];
+            foreach (array_chunk($ids, 500) as $chunk) {
+                foreach ($this->computeMetricsForStudents($chunk, $teacherId, $courseId, $since, $until) as $sid => $metrics) {
+                    $merged[$sid] = $metrics;
+                }
+            }
+
+            return $merged;
+        }
+
         // 1. Profiles (real streak & school name)
         $profiles = StudentProfile::whereIn('student_id', $ids)
             ->get(['student_id', 'current_streak_days', 'last_active_date', 'timezone', 'school_name', 'center_name', 'governorate'])

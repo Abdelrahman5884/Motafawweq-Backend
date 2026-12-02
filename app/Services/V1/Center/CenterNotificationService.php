@@ -96,6 +96,15 @@ class CenterNotificationService extends BaseService
                 return 0;
             }
 
+            if (count($cleanIds) > 500) {
+                $totalSent = 0;
+                foreach (array_chunk($cleanIds, 500) as $chunk) {
+                    $totalSent += $this->notifyMany($chunk, $type, $payload);
+                }
+
+                return $totalSent;
+            }
+
             $category = $type->category();
 
             // Verify target IDs are educational center accounts

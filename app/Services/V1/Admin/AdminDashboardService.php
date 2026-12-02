@@ -246,22 +246,11 @@ class AdminDashboardService extends BaseService
     protected function computeMrrMetrics(): array
     {
         $normalizeSubMrr = static function (string $table): float {
-            $rows = DB::table($table)
+            return (float) DB::table($table)
                 ->where('status', 'active')
                 ->where('amount_egp', '>', 0)
-                ->get(['billing_period', 'amount_egp']);
-
-            $sum = 0.0;
-            foreach ($rows as $row) {
-                $divisor = match ((string) $row->billing_period) {
-                    'term' => 5.0,
-                    'annual' => 10.0,
-                    default => 1.0,
-                };
-                $sum += ((float) $row->amount_egp) / $divisor;
-            }
-
-            return $sum;
+                ->selectRaw("COALESCE(SUM(CASE billing_period WHEN 'term' THEN amount_egp / 5.0 WHEN 'annual' THEN amount_egp / 10.0 ELSE amount_egp END), 0) as mrr")
+                ->value('mrr');
         };
 
         $activeMrr = round(
@@ -350,16 +339,34 @@ class AdminDashboardService extends BaseService
     {
         $daysAr = ['Sun' => 'الأحد', 'Mon' => 'الإثنين', 'Tue' => 'الثلاثاء', 'Wed' => 'الأربعاء', 'Thu' => 'الخميس', 'Fri' => 'الجمعة', 'Sat' => 'السبت'];
         $start = now()->subDays(6)->startOfDay();
+        $startDate = $start->toDateString();
 
-        $logins = LoginHistory::query()
+        // SQL UNION + COUNT(DISTINCT) per day avoids hydrating every login & activity row into PHP memory
+        $loginPairs = DB::table('login_histories')
             ->where('status', LoginStatus::SUCCESS->value)
             ->where('created_at', '>=', $start)
             ->whereNotNull('user_id')
-            ->get(['user_id', 'created_at']);
+            ->selectRaw('DATE(created_at) as d, user_id as uid');
 
-        $studyActivities = StudentDailyActivity::query()
-            ->where('activity_date', '>=', $start->toDateString())
-            ->get(['student_id', 'activity_date', 'active_seconds']);
+        $activityPairs = DB::table('student_daily_activities')
+            ->where('activity_date', '>=', $startDate)
+            ->selectRaw('DATE(activity_date) as d, student_id as uid');
+
+        $distinctUsersByDay = DB::query()
+            ->fromSub($loginPairs->union($activityPairs), 'u')
+            ->selectRaw('u.d as d, COUNT(DISTINCT u.uid) as cnt')
+            ->groupBy('u.d')
+            ->pluck('cnt', 'd')
+            ->map(fn ($v) => (int) $v)
+            ->all();
+
+        $secondsByDay = DB::table('student_daily_activities')
+            ->where('activity_date', '>=', $startDate)
+            ->selectRaw('DATE(activity_date) as d, COALESCE(SUM(active_seconds), 0) as total_seconds')
+            ->groupBy('d')
+            ->pluck('total_seconds', 'd')
+            ->map(fn ($v) => (int) $v)
+            ->all();
 
         $dayBuckets = [];
         for ($i = 6; $i >= 0; $i--) {
@@ -370,33 +377,17 @@ class AdminDashboardService extends BaseService
                 'date' => $dateStr,
                 'dayAr' => $daysAr[$shortEn] ?? $shortEn,
                 'dayEn' => $shortEn,
-                'userIds' => [],
-                'seconds' => 0,
+                'users' => (int) ($distinctUsersByDay[$dateStr] ?? 0),
+                'seconds' => (int) ($secondsByDay[$dateStr] ?? 0),
                 'isToday' => $i === 0,
             ];
-        }
-
-        foreach ($logins as $l) {
-            $d = $l->created_at?->toDateString();
-            if ($d && isset($dayBuckets[$d])) {
-                $dayBuckets[$d]['userIds'][$l->user_id] = true;
-            }
-        }
-
-        foreach ($studyActivities as $act) {
-            $d = $act->activity_date?->toDateString();
-            if ($d && isset($dayBuckets[$d])) {
-                $dayBuckets[$d]['userIds'][$act->student_id] = true;
-                $dayBuckets[$d]['seconds'] += (int) $act->active_seconds;
-            }
         }
 
         $peakCount = -1;
         $peakDate = null;
         foreach ($dayBuckets as $dateStr => $b) {
-            $cnt = count($b['userIds']);
-            if ($cnt > $peakCount) {
-                $peakCount = $cnt;
+            if ($b['users'] > $peakCount) {
+                $peakCount = $b['users'];
                 $peakDate = $dateStr;
             }
         }
@@ -406,7 +397,7 @@ class AdminDashboardService extends BaseService
         $totalDistinct = 0;
 
         foreach ($dayBuckets as $dateStr => $b) {
-            $cnt = count($b['userIds']);
+            $cnt = $b['users'];
             $hrs = round($b['seconds'] / 3600, 1);
             $totalActiveHours += $hrs;
             $totalDistinct += $cnt;
@@ -441,57 +432,65 @@ class AdminDashboardService extends BaseService
         $now = now();
         $start = $now->copy()->subHours(24);
 
-        $rows = LoginHistory::query()
-            ->join('users', 'users.id', '=', 'login_histories.user_id')
-            ->where('login_histories.status', LoginStatus::SUCCESS->value)
-            ->where('login_histories.created_at', '>=', $start)
-            ->get(['login_histories.user_id', 'login_histories.created_at', 'users.role']);
-
         $buckets = [];
+        $caseParts = [];
+        $caseBindings = [];
+
         for ($i = 7; $i >= 0; $i--) {
+            $idx = 7 - $i;
             $slotEnd = $now->copy()->subHours($i * 3);
+            $slotStart = $slotEnd->copy()->subHours(3);
             $hour = (int) $slotEnd->format('G');
             $ampmEn = $slotEnd->format('g A');
             $ampmAr = $slotEnd->format('g').($hour < 12 ? ' ص' : ' م');
 
-            $buckets[] = [
-                'startTs' => $slotEnd->copy()->subHours(3)->timestamp,
-                'endTs' => $slotEnd->timestamp,
+            $buckets[$idx] = [
                 'timeAr' => $ampmAr,
                 'timeEn' => $ampmEn,
-                'students' => [],
-                'teachers' => [],
-                'centers' => [],
-                'others' => [],
+                'students' => 0,
+                'teachers' => 0,
+                'centers' => 0,
+                'others' => 0,
                 'isCurrent' => $i === 0,
             ];
+
+            $caseParts[] = 'WHEN login_histories.created_at >= ? AND login_histories.created_at <= ? THEN '.$idx;
+            $caseBindings[] = $slotStart->toDateTimeString();
+            $caseBindings[] = $slotEnd->toDateTimeString();
         }
 
+        $caseSql = 'CASE '.implode(' ', $caseParts).' ELSE -1 END';
+
+        $rows = DB::table('login_histories')
+            ->join('users', 'users.id', '=', 'login_histories.user_id')
+            ->where('login_histories.status', LoginStatus::SUCCESS->value)
+            ->where('login_histories.created_at', '>=', $start)
+            ->selectRaw("{$caseSql} as bucket_idx, users.role as role, COUNT(DISTINCT login_histories.user_id) as cnt", $caseBindings)
+            ->groupBy('bucket_idx', 'users.role')
+            ->get();
+
         foreach ($rows as $row) {
-            $ts = Carbon::parse($row->created_at)->timestamp;
-            foreach ($buckets as &$b) {
-                if ($ts >= $b['startTs'] && $ts <= $b['endTs']) {
-                    $uid = (int) $row->user_id;
-                    match ((string) $row->role) {
-                        UserRole::STUDENT->value => $b['students'][$uid] = true,
-                        UserRole::TEACHER->value => $b['teachers'][$uid] = true,
-                        UserRole::CENTER->value => $b['centers'][$uid] = true,
-                        default => $b['others'][$uid] = true,
-                    };
-                    break;
-                }
+            $idx = (int) $row->bucket_idx;
+            if (! isset($buckets[$idx])) {
+                continue;
             }
-            unset($b);
+            $cnt = (int) $row->cnt;
+            match ((string) $row->role) {
+                UserRole::STUDENT->value => $buckets[$idx]['students'] += $cnt,
+                UserRole::TEACHER->value => $buckets[$idx]['teachers'] += $cnt,
+                UserRole::CENTER->value => $buckets[$idx]['centers'] += $cnt,
+                default => $buckets[$idx]['others'] += $cnt,
+            };
         }
 
         $peakUsers = 0;
         $peakIdx = -1;
         $formatted = [];
         foreach ($buckets as $idx => $b) {
-            $s = count($b['students']);
-            $t = count($b['teachers']);
-            $c = count($b['centers']);
-            $total = $s + $t + $c + count($b['others']);
+            $s = $b['students'];
+            $t = $b['teachers'];
+            $c = $b['centers'];
+            $total = $s + $t + $c + $b['others'];
             if ($total > $peakUsers) {
                 $peakUsers = $total;
                 $peakIdx = $idx;
@@ -525,11 +524,13 @@ class AdminDashboardService extends BaseService
         $daysAr = ['Sun' => 'الأحد', 'Mon' => 'الإثنين', 'Tue' => 'الثلاثاء', 'Wed' => 'الأربعاء', 'Thu' => 'الخميس', 'Fri' => 'الجمعة', 'Sat' => 'السبت'];
         $start = now()->subDays(6)->startOfDay();
 
-        $rows = LoginHistory::query()
+        $rows = DB::table('login_histories')
             ->join('users', 'users.id', '=', 'login_histories.user_id')
             ->where('login_histories.status', LoginStatus::SUCCESS->value)
             ->where('login_histories.created_at', '>=', $start)
-            ->get(['login_histories.user_id', 'login_histories.created_at', 'users.role']);
+            ->selectRaw('DATE(login_histories.created_at) as d, users.role as role, COUNT(DISTINCT login_histories.user_id) as cnt')
+            ->groupBy('d', 'users.role')
+            ->get();
 
         $buckets = [];
         for ($i = 6; $i >= 0; $i--) {
@@ -539,25 +540,25 @@ class AdminDashboardService extends BaseService
             $buckets[$dateStr] = [
                 'timeAr' => $daysAr[$shortEn] ?? $shortEn,
                 'timeEn' => $shortEn,
-                'students' => [],
-                'teachers' => [],
-                'centers' => [],
-                'others' => [],
+                'students' => 0,
+                'teachers' => 0,
+                'centers' => 0,
+                'others' => 0,
                 'isCurrent' => $i === 0,
             ];
         }
 
         foreach ($rows as $row) {
-            $d = Carbon::parse($row->created_at)->toDateString();
+            $d = (string) $row->d;
             if (! isset($buckets[$d])) {
                 continue;
             }
-            $uid = (int) $row->user_id;
+            $cnt = (int) $row->cnt;
             match ((string) $row->role) {
-                UserRole::STUDENT->value => $buckets[$d]['students'][$uid] = true,
-                UserRole::TEACHER->value => $buckets[$d]['teachers'][$uid] = true,
-                UserRole::CENTER->value => $buckets[$d]['centers'][$uid] = true,
-                default => $buckets[$d]['others'][$uid] = true,
+                UserRole::STUDENT->value => $buckets[$d]['students'] += $cnt,
+                UserRole::TEACHER->value => $buckets[$d]['teachers'] += $cnt,
+                UserRole::CENTER->value => $buckets[$d]['centers'] += $cnt,
+                default => $buckets[$d]['others'] += $cnt,
             };
         }
 
@@ -565,10 +566,10 @@ class AdminDashboardService extends BaseService
         $peakIdx = -1;
         $formatted = [];
         foreach (array_values($buckets) as $idx => $b) {
-            $s = count($b['students']);
-            $t = count($b['teachers']);
-            $c = count($b['centers']);
-            $total = $s + $t + $c + count($b['others']);
+            $s = $b['students'];
+            $t = $b['teachers'];
+            $c = $b['centers'];
+            $total = $s + $t + $c + $b['others'];
             if ($total > $peakUsers) {
                 $peakUsers = $total;
                 $peakIdx = $idx;

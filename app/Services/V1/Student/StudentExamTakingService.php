@@ -400,6 +400,8 @@ class StudentExamTakingService extends BaseService
             $submittedAnswers = collect($data['answers'] ?? []);
             $hasEssayQuestions = false;
             $totalScore = 0.0;
+            $answerRows = [];
+            $answerTimestamp = Carbon::now();
 
             /** @var ExamQuestion $question */
             foreach ($exam->questions as $question) {
@@ -434,7 +436,8 @@ class StudentExamTakingService extends BaseService
 
                 $totalScore += $pointsAwarded;
 
-                ExamSubmissionAnswer::create([
+                $answerRows[] = [
+                    'uuid' => (string) \Illuminate\Support\Str::uuid(),
                     'exam_submission_id' => $submission->id,
                     'exam_question_id' => $question->id,
                     'selected_index' => $selectedIndex,
@@ -442,7 +445,13 @@ class StudentExamTakingService extends BaseService
                     'essay_answer_text' => $essayText,
                     'is_correct' => $isCorrect,
                     'points_awarded' => $pointsAwarded,
-                ]);
+                    'created_at' => $answerTimestamp,
+                    'updated_at' => $answerTimestamp,
+                ];
+            }
+
+            if (! empty($answerRows)) {
+                ExamSubmissionAnswer::insert($answerRows);
             }
 
             $finalStatus = $hasEssayQuestions
@@ -516,15 +525,19 @@ class StudentExamTakingService extends BaseService
                 }
             }
 
-            // Log anti-cheat risk signal if abnormal tab switching occurred
-            if ($tabSwitches >= 5) {
-                StudentRiskSignal::create([
-                    'teacher_id' => $exam->teacher_id,
-                    'student_id' => $student->id,
-                    'risk_level' => RiskLevel::HIGH,
-                    'risk_reasons_ar' => "تبديل نافذة الامتحان ({$tabSwitches} مرات) أثناء أداء «{$exam->title_ar}»",
-                    'status' => RiskSignalStatus::DETECTED,
-                ]);
+            // Log anti-cheat risk signal if abnormal tab switching occurred (upsert to avoid unique constraint crash)
+            if ($tabSwitches >= 5 && $exam->teacher_id) {
+                StudentRiskSignal::updateOrCreate(
+                    [
+                        'teacher_id' => $exam->teacher_id,
+                        'student_id' => $student->id,
+                    ],
+                    [
+                        'risk_level' => RiskLevel::HIGH,
+                        'risk_reasons_ar' => "تبديل نافذة الامتحان ({$tabSwitches} مرات) أثناء أداء «{$exam->title_ar}»",
+                        'status' => RiskSignalStatus::DETECTED,
+                    ]
+                );
             }
 
             $fresh = $submission->fresh(['exam', 'answers.question']);
