@@ -5,6 +5,7 @@ namespace App\Services\V1\Student;
 use App\Enums\StudentNotificationType;
 use App\Models\AiProcessingJob;
 use App\Models\Lesson;
+use App\Models\StudentAiCourse;
 use App\Models\StudentConvertedLecture;
 use App\Models\User;
 use App\Services\BaseService;
@@ -42,15 +43,162 @@ class StudentConvertedLectureService extends BaseService
 
     private const MAX_ATTACHMENTS_PER_LECTURE = 15;
 
+    private const MAX_AI_COURSES_PER_STUDENT = 50;
+
     public function __construct(
         protected StudentAccessService $accessService,
         protected AiMicroserviceClient $aiClient
     ) {}
 
-    public function list(User $student): array
+    /**
+     * List all personal AI courses/subjects created by the student.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function listCourses(User $student): array
     {
-        return StudentConvertedLecture::forStudent($student->id)
-            ->with(['lesson:id,uuid', 'latestSttJob', 'latestAnalysisJob'])
+        return StudentAiCourse::forStudent($student->id)
+            ->withCount('lectures')
+            ->latest('id')
+            ->limit(self::MAX_AI_COURSES_PER_STUDENT)
+            ->get()
+            ->map(fn (StudentAiCourse $c) => $this->formatCourse($c))
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Create a new personal AI course/subject folder for the student.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    public function createCourse(User $student, array $data): array
+    {
+        $existingCount = StudentAiCourse::forStudent($student->id)->count();
+        if ($existingCount >= self::MAX_AI_COURSES_PER_STUDENT) {
+            throw ValidationException::withMessages([
+                'title_ar' => ['لقد وصلت للحد الأقصى للمقررات الشخصية (50 مقرراً).'],
+            ]);
+        }
+
+        $title = mb_substr(trim(strip_tags((string) ($data['title_ar'] ?? ''))), 0, 160);
+        if ($title === '') {
+            throw ValidationException::withMessages([
+                'title_ar' => ['يرجى إدخال اسم المقرر أو المادة.'],
+            ]);
+        }
+
+        $subject = isset($data['subject_ar']) ? mb_substr(trim(strip_tags((string) $data['subject_ar'])), 0, 120) : null;
+        $description = isset($data['description_ar']) ? mb_substr(trim(strip_tags((string) $data['description_ar'])), 0, 500) : null;
+        $color = $this->sanitizeCourseColor($data['color'] ?? null);
+
+        $course = StudentAiCourse::create([
+            'student_id' => $student->id,
+            'title_ar' => $title,
+            'subject_ar' => $subject !== '' ? $subject : null,
+            'description_ar' => $description !== '' ? $description : null,
+            'color' => $color,
+        ]);
+
+        $course->lectures_count = 0;
+
+        return $this->formatCourse($course);
+    }
+
+    /**
+     * Update an owned personal AI course/subject.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    public function updateCourse(User $student, string $uuid, array $data): array
+    {
+        $course = $this->findOwnedCourse($student, $uuid);
+
+        $updates = [];
+        if (array_key_exists('title_ar', $data)) {
+            $title = mb_substr(trim(strip_tags((string) $data['title_ar'])), 0, 160);
+            if ($title === '') {
+                throw ValidationException::withMessages([
+                    'title_ar' => ['يرجى إدخال اسم المقرر أو المادة.'],
+                ]);
+            }
+            $updates['title_ar'] = $title;
+        }
+        if (array_key_exists('subject_ar', $data)) {
+            $subject = mb_substr(trim(strip_tags((string) ($data['subject_ar'] ?? ''))), 0, 120);
+            $updates['subject_ar'] = $subject !== '' ? $subject : null;
+        }
+        if (array_key_exists('description_ar', $data)) {
+            $desc = mb_substr(trim(strip_tags((string) ($data['description_ar'] ?? ''))), 0, 500);
+            $updates['description_ar'] = $desc !== '' ? $desc : null;
+        }
+        if (array_key_exists('color', $data)) {
+            $updates['color'] = $this->sanitizeCourseColor($data['color']);
+        }
+
+        if (! empty($updates)) {
+            $course->update($updates);
+        }
+
+        $course->loadCount('lectures');
+
+        return $this->formatCourse($course);
+    }
+
+    /**
+     * Delete an owned personal AI course/subject (linked lectures remain safe as uncategorized).
+     */
+    public function deleteCourse(User $student, string $uuid): void
+    {
+        $course = $this->findOwnedCourse($student, $uuid);
+        StudentConvertedLecture::forStudent($student->id)
+            ->where('ai_course_id', $course->id)
+            ->update(['ai_course_id' => null]);
+        $course->delete();
+    }
+
+    /**
+     * Assign or unassign a converted lecture to/from an owned personal AI course.
+     *
+     * @return array<string, mixed>
+     */
+    public function assignCourse(User $student, string $lectureUuid, ?string $aiCourseUuid): array
+    {
+        $lecture = $this->findOwned($student, $lectureUuid);
+
+        $courseId = null;
+        $courseSubject = null;
+        if ($aiCourseUuid !== null && trim($aiCourseUuid) !== '') {
+            $course = $this->findOwnedCourse($student, trim($aiCourseUuid));
+            $courseId = $course->id;
+            $courseSubject = $course->subject_ar ?: $course->title_ar;
+        }
+
+        $updates = ['ai_course_id' => $courseId];
+        if ($courseSubject !== null && empty($lecture->subject_ar)) {
+            $updates['subject_ar'] = mb_substr($courseSubject, 0, 120);
+        }
+
+        $lecture->update($updates);
+
+        return $this->format($lecture->fresh(['lesson:id,uuid', 'aiCourse:id,uuid,title_ar,subject_ar,color', 'latestSttJob', 'latestAnalysisJob']), false);
+    }
+
+    public function list(User $student, ?string $aiCourseUuid = null): array
+    {
+        $query = StudentConvertedLecture::forStudent($student->id)
+            ->with(['lesson:id,uuid', 'aiCourse:id,uuid,title_ar,subject_ar,color', 'latestSttJob', 'latestAnalysisJob']);
+
+        if ($aiCourseUuid === 'uncategorized') {
+            $query->whereNull('ai_course_id');
+        } elseif ($aiCourseUuid !== null && trim($aiCourseUuid) !== '') {
+            $course = $this->findOwnedCourse($student, trim($aiCourseUuid));
+            $query->where('ai_course_id', $course->id);
+        }
+
+        return $query
             ->latest()
             ->limit(100)
             ->get()
@@ -306,6 +454,13 @@ class StudentConvertedLectureService extends BaseService
             }
         }
 
+        $linkedAiCourse = null;
+        $aiCourseId = null;
+        if (! empty($data['ai_course_uuid'])) {
+            $linkedAiCourse = $this->findOwnedCourse($student, trim((string) $data['ai_course_uuid']));
+            $aiCourseId = $linkedAiCourse->id;
+        }
+
         $title = trim(strip_tags((string) ($data['title_ar'] ?? '')));
         if ($title === '') {
             $title = $linkedLesson?->title_ar
@@ -352,10 +507,11 @@ class StudentConvertedLectureService extends BaseService
         $lecture = StudentConvertedLecture::create([
             'student_id' => $student->id,
             'lesson_id' => $lessonId,
+            'ai_course_id' => $aiCourseId,
             'title_ar' => mb_substr($title, 0, 255),
-            'subject_ar' => isset($data['subject_ar'])
+            'subject_ar' => isset($data['subject_ar']) && trim((string) $data['subject_ar']) !== ''
                 ? mb_substr(trim(strip_tags((string) $data['subject_ar'])), 0, 120)
-                : $linkedLesson?->subject_ar,
+                : ($linkedAiCourse ? mb_substr((string) ($linkedAiCourse->subject_ar ?: $linkedAiCourse->title_ar), 0, 120) : $linkedLesson?->subject_ar),
             'grade_ar' => isset($data['grade_ar'])
                 ? mb_substr(trim(strip_tags((string) $data['grade_ar'])), 0, 120)
                 : $linkedLesson?->grade_ar,
@@ -1757,7 +1913,7 @@ class StudentConvertedLectureService extends BaseService
     {
         /** @var StudentConvertedLecture|null $lecture */
         $lecture = StudentConvertedLecture::where('uuid', $uuid)
-            ->with(['lesson:id,uuid', 'latestSttJob', 'latestAnalysisJob'])
+            ->with(['lesson:id,uuid', 'aiCourse:id,uuid,title_ar,subject_ar,color', 'latestSttJob', 'latestAnalysisJob'])
             ->first();
         if (! $lecture) {
             throw (new ModelNotFoundException)->setModel(StudentConvertedLecture::class, [$uuid]);
@@ -1765,6 +1921,40 @@ class StudentConvertedLectureService extends BaseService
         $lecture->assertOwnedByStudent($student);
 
         return $lecture;
+    }
+
+    protected function findOwnedCourse(User $student, string $uuid): StudentAiCourse
+    {
+        $course = StudentAiCourse::where('uuid', $uuid)->first();
+        if (! $course) {
+            throw (new ModelNotFoundException)->setModel(StudentAiCourse::class, [$uuid]);
+        }
+        $course->assertOwnedByStudent($student);
+
+        return $course;
+    }
+
+    protected function sanitizeCourseColor(mixed $color): string
+    {
+        $raw = is_string($color) ? trim($color) : '';
+
+        return preg_match('/^#[0-9a-fA-F]{6}$/', $raw) ? strtoupper($raw) : '#0284C7';
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function formatCourse(StudentAiCourse $c): array
+    {
+        return [
+            'id' => $c->uuid,
+            'titleAr' => $c->title_ar,
+            'subjectAr' => $c->subject_ar,
+            'descriptionAr' => $c->description_ar,
+            'color' => $c->color ?: '#0284C7',
+            'lecturesCount' => (int) ($c->lectures_count ?? 0),
+            'createdAt' => $c->created_at?->toIso8601String(),
+        ];
     }
 
     protected function format(StudentConvertedLecture $l, bool $withContent): array
@@ -1823,9 +2013,14 @@ class StudentConvertedLectureService extends BaseService
             }
         }
 
+        $aiCourse = $l->relationLoaded('aiCourse') ? $l->aiCourse : $l->aiCourse()->first(['id', 'uuid', 'title_ar', 'subject_ar', 'color']);
+
         $base = [
             'id' => $l->uuid,
             'lessonId' => $l->lesson?->uuid,
+            'aiCourseId' => $aiCourse?->uuid,
+            'aiCourseTitleAr' => $aiCourse?->title_ar,
+            'aiCourseColor' => $aiCourse?->color,
             'titleAr' => $l->title_ar,
             'subjectAr' => $l->subject_ar,
             'gradeAr' => $l->grade_ar,

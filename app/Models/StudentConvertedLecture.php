@@ -18,6 +18,7 @@ class StudentConvertedLecture extends Model
         'uuid',
         'student_id',
         'lesson_id',
+        'ai_course_id',
         'title_ar',
         'subject_ar',
         'grade_ar',
@@ -67,6 +68,11 @@ class StudentConvertedLecture extends Model
     public function lesson(): BelongsTo
     {
         return $this->belongsTo(Lesson::class);
+    }
+
+    public function aiCourse(): BelongsTo
+    {
+        return $this->belongsTo(StudentAiCourse::class, 'ai_course_id');
     }
 
     public function aiJobs(): HasMany

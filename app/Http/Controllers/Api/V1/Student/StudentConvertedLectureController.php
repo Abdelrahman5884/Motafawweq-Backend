@@ -17,10 +17,80 @@ class StudentConvertedLectureController extends BaseApiController
         protected StudentConvertedLectureService $service
     ) {}
 
-    /** GET /api/v1/student/converted-lectures */
-    public function index(): JsonResponse
+    /** GET /api/v1/student/ai-courses */
+    public function listCourses(): JsonResponse
     {
-        return $this->successResponse($this->service->list($this->authenticatedUser()));
+        return $this->successResponse($this->service->listCourses($this->authenticatedUser()));
+    }
+
+    /** POST /api/v1/student/ai-courses */
+    public function storeCourse(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'title_ar' => ['required', 'string', 'max:160'],
+            'subject_ar' => ['nullable', 'string', 'max:120'],
+            'description_ar' => ['nullable', 'string', 'max:500'],
+            'color' => ['nullable', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
+        ]);
+
+        return $this->createdResponse(
+            $this->service->createCourse($this->authenticatedUser(), $validated),
+            'تم إنشاء المقرر بنجاح.'
+        );
+    }
+
+    /** PUT /api/v1/student/ai-courses/{uuid} */
+    public function updateCourse(Request $request, string $uuid): JsonResponse
+    {
+        $validated = $request->validate([
+            'title_ar' => ['sometimes', 'required', 'string', 'max:160'],
+            'subject_ar' => ['nullable', 'string', 'max:120'],
+            'description_ar' => ['nullable', 'string', 'max:500'],
+            'color' => ['nullable', 'string', 'regex:/^#[0-9a-fA-F]{6}$/'],
+        ]);
+
+        return $this->successResponse(
+            $this->service->updateCourse($this->authenticatedUser(), $uuid, $validated),
+            'تم تحديث بيانات المقرر بنجاح.'
+        );
+    }
+
+    /** DELETE /api/v1/student/ai-courses/{uuid} */
+    public function destroyCourse(string $uuid): JsonResponse
+    {
+        $this->service->deleteCourse($this->authenticatedUser(), $uuid);
+
+        return $this->successResponse(null, 'تم حذف المقرر بنجاح مع الإبقاء على محاضراتك.');
+    }
+
+    /** PATCH /api/v1/student/converted-lectures/{uuid}/course */
+    public function assignCourse(Request $request, string $uuid): JsonResponse
+    {
+        $validated = $request->validate([
+            'ai_course_uuid' => ['nullable', 'uuid'],
+        ]);
+
+        return $this->successResponse(
+            $this->service->assignCourse(
+                $this->authenticatedUser(),
+                $uuid,
+                $validated['ai_course_uuid'] ?? null
+            ),
+            'تم نقل المحاضرة إلى المقرر بنجاح.'
+        );
+    }
+
+    /** GET /api/v1/student/converted-lectures */
+    public function index(Request $request): JsonResponse
+    {
+        $courseUuid = $request->query('ai_course_uuid');
+
+        return $this->successResponse(
+            $this->service->list(
+                $this->authenticatedUser(),
+                is_string($courseUuid) ? $courseUuid : null
+            )
+        );
     }
 
     /** GET /api/v1/student/converted-lectures/{uuid} */
@@ -43,6 +113,7 @@ class StudentConvertedLectureController extends BaseApiController
             'subject_ar' => ['nullable', 'string', 'max:120'],
             'grade_ar' => ['nullable', 'string', 'max:120'],
             'lesson_uuid' => ['nullable', 'uuid'],
+            'ai_course_uuid' => ['nullable', 'uuid'],
             'embed_url' => ['nullable', 'url:https', 'max:500'],
             'language' => ['nullable', 'string', 'max:16', 'regex:/^(auto|mix|mixed|bilingual|[a-zA-Z]{2,3})$/'],
             'explanation_language' => ['nullable', 'string', 'in:ar,mix,en,auto'],

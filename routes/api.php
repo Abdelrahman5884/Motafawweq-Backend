@@ -379,10 +379,24 @@ Route::prefix('v1')->group(function () {
                     ->whereUuid('uuid')
                     ->middleware('throttle:student-write');
 
+                Route::get('/ai-courses', [StudentConvertedLectureController::class, 'listCourses'])
+                    ->middleware(['throttle:student-read', 'student.plan:converted_lectures']);
+                Route::post('/ai-courses', [StudentConvertedLectureController::class, 'storeCourse'])
+                    ->middleware(['throttle:student-write', 'student.plan:converted_lectures']);
+                Route::put('/ai-courses/{uuid}', [StudentConvertedLectureController::class, 'updateCourse'])
+                    ->whereUuid('uuid')
+                    ->middleware(['throttle:student-write', 'student.plan:converted_lectures']);
+                Route::delete('/ai-courses/{uuid}', [StudentConvertedLectureController::class, 'destroyCourse'])
+                    ->whereUuid('uuid')
+                    ->middleware(['throttle:student-write', 'student.plan:converted_lectures']);
+
                 Route::get('/converted-lectures', [StudentConvertedLectureController::class, 'index'])
                     ->middleware(['throttle:student-read', 'student.plan:converted_lectures']);
                 Route::post('/converted-lectures', [StudentConvertedLectureController::class, 'store'])
                     ->middleware(['throttle:student-uploads', 'idempotent', 'student.plan:converted_lectures']);
+                Route::patch('/converted-lectures/{uuid}/course', [StudentConvertedLectureController::class, 'assignCourse'])
+                    ->whereUuid('uuid')
+                    ->middleware(['throttle:student-write', 'student.plan:converted_lectures']);
                 Route::get('/converted-lectures/{uuid}', [StudentConvertedLectureController::class, 'show'])
                     ->whereUuid('uuid')
                     ->middleware(['throttle:student-read', 'student.plan:converted_lectures']);
