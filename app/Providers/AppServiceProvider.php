@@ -166,6 +166,13 @@ class AppServiceProvider extends ServiceProvider
                 ->response($tooMany('messages.rate_limit_api'));
         });
 
+        // Student profile/phone update mutations: stricter 10 per minute to mitigate phone enumeration
+        RateLimiter::for('student-profile-update', function (Request $request) use ($tooMany) {
+            return Limit::perMinute(10)
+                ->by('std-prof:'.($request->user()?->id ?: $request->ip()))
+                ->response($tooMany('messages.rate_limit_api'));
+        });
+
         // Student lesson progress heartbeat: 12 per minute per student
         RateLimiter::for('progress-heartbeat', function (Request $request) use ($tooMany) {
             return Limit::perMinute(12)

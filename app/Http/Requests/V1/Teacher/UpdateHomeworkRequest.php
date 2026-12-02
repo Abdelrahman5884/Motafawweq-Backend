@@ -102,4 +102,18 @@ class UpdateHomeworkRequest extends BaseApiRequest
             'attachment' => ['nullable', 'file', 'mimes:pdf,png,jpg,jpeg,webp', 'max:25600'],
         ];
     }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'title_ar.required' => __('messages.validation_friendly.homework_title_required'),
+            'title_ar.min' => __('messages.validation_friendly.homework_title_min'),
+            'title_ar.max' => __('messages.validation_friendly.homework_title_max'),
+            'max_grade.min' => __('messages.validation_friendly.homework_max_grade_range'),
+            'max_grade.max' => __('messages.validation_friendly.homework_max_grade_range'),
+        ];
+    }
 }

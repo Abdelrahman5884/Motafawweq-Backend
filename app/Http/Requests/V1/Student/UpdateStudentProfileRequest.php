@@ -151,4 +151,19 @@ class UpdateStudentProfileRequest extends BaseApiRequest
             'notifications' => ['nullable', 'array'],
         ];
     }
+
+    /**
+     * Use a generic non-enumerating error for phone uniqueness so authenticated users
+     * cannot probe whether another account owns a phone number.
+     *
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'phone.unique' => __('messages.validation_friendly.phone_cannot_be_used'),
+            'phone.regex' => __('messages.validation_friendly.phone_invalid_format'),
+            'parent_phone.regex' => __('messages.validation_friendly.phone_invalid_format'),
+        ];
+    }
 }

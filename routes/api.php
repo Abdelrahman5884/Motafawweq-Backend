@@ -199,7 +199,7 @@ Route::prefix('v1')->group(function () {
                 Route::get('/profile', [StudentProfileController::class, 'show'])
                     ->middleware('throttle:student-read');
                 Route::put('/profile', [StudentProfileController::class, 'update'])
-                    ->middleware('throttle:student-write');
+                    ->middleware('throttle:student-profile-update');
                 Route::post('/profile/avatar', [StudentProfileController::class, 'uploadAvatar'])
                     ->middleware('throttle:student-uploads');
                 Route::delete('/profile/avatar', [StudentProfileController::class, 'deleteAvatar'])

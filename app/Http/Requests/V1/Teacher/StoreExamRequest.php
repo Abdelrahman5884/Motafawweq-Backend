@@ -143,8 +143,8 @@ class StoreExamRequest extends BaseApiRequest
             'courseTitleAr' => ['nullable', 'string', 'max:200'],
             'stage' => ['nullable', 'string', 'max:50'],
             'grade_ar' => ['nullable', 'string', 'max:100'],
-            'duration_minutes' => ['nullable', 'integer', 'min:1', 'max:360'],
-            'durationMinutes' => ['nullable', 'integer', 'min:1', 'max:360'],
+            'duration_minutes' => ['nullable', 'integer', 'min:5', 'max:360'],
+            'durationMinutes' => ['nullable', 'integer', 'min:5', 'max:360'],
             'full_mark' => ['nullable', 'integer', 'min:1', 'max:1000'],
             'fullMark' => ['nullable', 'integer', 'min:1', 'max:1000'],
             'pass_score' => ['nullable', 'integer', 'min:0', 'max:1000'],
@@ -176,6 +176,24 @@ class StoreExamRequest extends BaseApiRequest
             'questions.*.rubric_points_ar' => ['nullable', 'array', 'max:10'],
             'questions.*.explanationAr' => ['nullable', 'string'],
             'questions.*.explanation_ar' => ['nullable', 'string'],
+        ];
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function messages(): array
+    {
+        return [
+            'title_ar.required' => __('messages.validation_friendly.exam_title_required'),
+            'title_ar.min' => __('messages.validation_friendly.exam_title_min'),
+            'title_ar.max' => __('messages.validation_friendly.exam_title_max'),
+            'duration_minutes.min' => __('messages.validation_friendly.exam_duration_range'),
+            'duration_minutes.max' => __('messages.validation_friendly.exam_duration_range'),
+            'durationMinutes.min' => __('messages.validation_friendly.exam_duration_range'),
+            'durationMinutes.max' => __('messages.validation_friendly.exam_duration_range'),
+            'pass_score.min' => __('messages.validation_friendly.exam_pass_score_range'),
+            'passScore.min' => __('messages.validation_friendly.exam_pass_score_range'),
         ];
     }
 }

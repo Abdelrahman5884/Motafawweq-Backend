@@ -485,4 +485,22 @@ return [
         'converted_lecture_retry_started' => 'Lecture AI processing retry started successfully.',
         'converted_lecture_nothing_to_retry' => 'No audio file, video URL, or transcript is available to retry.',
     ],
+
+    'validation_friendly' => [
+        'homework_title_required' => 'Please enter an assignment title.',
+        'homework_title_min' => 'Assignment title must be at least 3 characters.',
+        'homework_title_max' => 'Assignment title must not exceed 250 characters.',
+        'homework_max_grade_range' => 'Maximum grade must be between 1 and 500.',
+        'exam_title_required' => 'Please enter an exam title.',
+        'exam_title_min' => 'Exam title must be at least 3 characters.',
+        'exam_title_max' => 'Exam title must not exceed 200 characters.',
+        'exam_duration_range' => 'Exam duration must be between 5 and 360 minutes.',
+        'exam_pass_score_range' => 'Pass score must be 0 or greater and cannot exceed the full mark.',
+        'join_code_required' => 'Please enter a group join code first.',
+        'join_code_min' => 'The join code is too short. Please enter the full code.',
+        'join_code_max' => 'The join code is invalid.',
+        'join_code_regex' => 'The join code may only contain English letters, numbers, hyphens, or underscores (e.g. GRP-7492).',
+        'phone_cannot_be_used' => 'Unable to save the provided phone number. Please verify it or try another number.',
+        'phone_invalid_format' => 'The phone number format is invalid.',
+    ],
 ];

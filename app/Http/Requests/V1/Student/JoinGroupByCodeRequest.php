@@ -53,10 +53,10 @@ class JoinGroupByCodeRequest extends BaseApiRequest
     public function messages(): array
     {
         return [
-            'join_code.required' => 'يرجى إدخال كود المجموعة أولاً.',
-            'join_code.min' => 'كود المجموعة قصير جداً، تأكد من إدخال الكود بالكامل.',
-            'join_code.max' => 'كود المجموعة غير صالح.',
-            'join_code.regex' => 'كود المجموعة يجب أن يحتوي على حروف إنجليزية وأرقام وشرطة فقط (مثال: GRP-7492).',
+            'join_code.required' => __('messages.validation_friendly.join_code_required'),
+            'join_code.min' => __('messages.validation_friendly.join_code_min'),
+            'join_code.max' => __('messages.validation_friendly.join_code_max'),
+            'join_code.regex' => __('messages.validation_friendly.join_code_regex'),
         ];
     }
 }
