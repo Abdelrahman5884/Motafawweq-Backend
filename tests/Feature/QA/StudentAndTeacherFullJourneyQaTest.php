@@ -56,25 +56,11 @@ class StudentAndTeacherFullJourneyQaTest extends TestCase
         $this->assertSame('الفيزياء', $teacherProfile->subject_ar);
         $this->assertSame('Physics', $teacherProfile->subject_en);
 
-        // Unverified teacher is strictly blocked from teacher portal endpoints
-        $this->withToken($teacherToken)
-            ->getJson('/api/v1/teacher/dashboard')
-            ->assertForbidden();
+        // Email verification is disabled: newly registered teacher enters directly with no OTP email or 403 block
+        Notification::assertNotSentTo($teacher, VerifyEmailOtpNotification::class);
+        $this->assertTrue((bool) $teacherReg->json('data.user.email_verified'));
 
-        // Extract real OTP from notification and verify teacher email
-        $teacherOtp = null;
-        Notification::assertSentTo($teacher, VerifyEmailOtpNotification::class, function (VerifyEmailOtpNotification $n) use (&$teacherOtp) {
-            $teacherOtp = $n->code;
-            return true;
-        });
-        $this->assertNotNull($teacherOtp);
-
-        $this->withToken($teacherToken)
-            ->postJson('/api/v1/auth/email/verify', ['code' => $teacherOtp])
-            ->assertOk()
-            ->assertJsonPath('data.email_verified', true);
-
-        // Verified teacher can load all core pages cleanly on Free tier
+        // Teacher can immediately load all core pages cleanly on Free tier without OTP confirmation
         $this->withToken($teacherToken)->getJson('/api/v1/teacher/dashboard')->assertOk();
         $this->withToken($teacherToken)->getJson('/api/v1/teacher/settings')->assertOk()
             ->assertJsonPath('data.subjectAr', 'الفيزياء');
@@ -164,26 +150,12 @@ class StudentAndTeacherFullJourneyQaTest extends TestCase
         $this->assertSame('الإسكندرية', $studentProfile->governorate);
         $this->assertSame('01233445566', $studentProfile->parent_phone);
 
-        // Unverified student is strictly blocked
-        $this->withToken($studentToken)
-            ->getJson('/api/v1/student/dashboard')
-            ->assertForbidden();
+        // Email verification is disabled: newly registered student enters directly with no OTP email or 403 block
+        Notification::assertNotSentTo($student, VerifyEmailOtpNotification::class);
+        $this->assertTrue((bool) $studentReg->json('data.user.email_verified'));
 
-        // Extract OTP and verify student email
-        $studentOtp = null;
-        Notification::assertSentTo($student, VerifyEmailOtpNotification::class, function (VerifyEmailOtpNotification $n) use (&$studentOtp) {
-            $studentOtp = $n->code;
-            return true;
-        });
-        $this->assertNotNull($studentOtp);
-
+        // Student can immediately load all core pages cleanly on Free tier without OTP confirmation
         $this->app['auth']->forgetGuards();
-        $verifyStudentRes = $this->withToken($studentToken)
-            ->postJson('/api/v1/auth/email/verify', ['code' => $studentOtp]);
-        $verifyStudentRes->assertOk()
-            ->assertJsonPath('data.email_verified', true);
-
-        // Verified student can load all core pages cleanly on Free tier
         $this->withToken($studentToken)->getJson('/api/v1/student/dashboard')->assertOk();
         $this->withToken($studentToken)->getJson('/api/v1/student/profile')->assertOk()
             ->assertJsonPath('data.gradeAr', 'الصف الثاني الثانوي')
@@ -256,12 +228,14 @@ class StudentAndTeacherFullJourneyQaTest extends TestCase
             ->assertCreated();
         $this->assertNotEmpty($uploadRes->json('data'));
 
-        // Security: teacher changing email invalidates email_verified_at
+        // With email verification disabled, updating teacher email keeps access unbroken and sends no OTP
         $this->app['auth']->forgetGuards();
         $this->withToken($teacherToken)
             ->putJson('/api/v1/teacher/settings', ['email' => 'qa.teacher.new@motafawweq.test'])
-            ->assertOk();
-        $this->assertNull($teacher->fresh()->email_verified_at);
+            ->assertOk()
+            ->assertJsonPath('data.emailVerificationRequired', false);
+        $this->assertNotNull($teacher->fresh()->email_verified_at);
+        Notification::assertNotSentTo($teacher->fresh(), VerifyEmailOtpNotification::class);
     }
 
     public function test_security_boundaries_prevent_paywall_bypass_ssrf_and_idor(): void

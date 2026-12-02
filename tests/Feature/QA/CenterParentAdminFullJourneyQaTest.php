@@ -246,15 +246,15 @@ class CenterParentAdminFullJourneyQaTest extends TestCase
         $this->assertSame(0, CenterNotification::where('center_id', $center->id)->count());
         $this->assertGreaterThan(0, TeacherNotification::where('teacher_id', $teacher->id)->count());
 
-        // 5. Email change in Parent settings MUST reset email_verified_at and return emailVerificationRequired = true
+        // 5. Email change in Parent settings updates email directly without locking out via OTP when verification is disabled
         $settingsRes = $this->putJson('/api/v1/parent/settings', [
             'name' => 'أستاذ خالد ولي الأمر',
             'phone' => '01122334455',
             'email' => 'updated.parent@qa.motafawweq.test',
         ])->assertOk();
 
-        $this->assertTrue((bool) $settingsRes->json('data.emailVerificationRequired'));
-        $this->assertNull($parent->fresh()->email_verified_at);
+        $this->assertFalse((bool) $settingsRes->json('data.emailVerificationRequired'));
+        $this->assertNotNull($parent->fresh()->email_verified_at);
     }
 
     public function test_super_admin_security_receipt_sandbox_coupon_refund_and_risk_signal_upsert(): void

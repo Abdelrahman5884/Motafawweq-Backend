@@ -38,7 +38,7 @@ class TeacherSettingsResource extends BaseJsonResource
             'subjectAr' => $this->subject_ar,
             'subjectEn' => $this->subject_en,
             'email' => $user?->email,
-            'emailVerified' => $user?->email_verified_at !== null,
+            'emailVerified' => ! config('auth_security.require_email_verification', false) || $user?->email_verified_at !== null,
             'phone' => $this->whatsapp_phone ?? $user?->phone,
             'bioAr' => $this->bio_ar,
             'bioEn' => $this->bio_en,

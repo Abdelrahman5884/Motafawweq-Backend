@@ -33,6 +33,9 @@ return [
     // Roles a visitor may choose during self-registration (admin is NEVER self-assignable)
     'self_registration_roles' => ['student', 'parent', 'teacher', 'center'],
 
-    // Roles that require admin approval before they can log in (empty array: users activate via email OTP confirmation only)
+    // Roles that require admin approval before they can log in (empty array: users enter immediately)
     'roles_requiring_approval' => [],
+
+    // Toggle email OTP confirmation requirement on registration / portal entry (disabled by default for instant onboarding)
+    'require_email_verification' => (bool) env('AUTH_REQUIRE_EMAIL_VERIFICATION', false),
 ];

@@ -582,8 +582,7 @@ class ParentPortalService extends BaseService
             }
             if ($userUpdates !== []) {
                 $parent->fill($userUpdates)->save();
-                if ($emailChanged) {
-                    // SECURITY (M-2): Changing email invalidates prior email verification until confirmed via OTP
+                if ($emailChanged && config('auth_security.require_email_verification', false)) {
                     $parent->forceFill(['email_verified_at' => null])->save();
                     try {
                         $code = app(\App\Services\V1\Auth\OtpService::class)->generate(
@@ -649,7 +648,7 @@ class ParentPortalService extends BaseService
 
         return array_merge(
             $this->formatParentSettings($parent, $profile),
-            ['emailVerificationRequired' => $emailChanged]
+            ['emailVerificationRequired' => $emailChanged && config('auth_security.require_email_verification', false)]
         );
     }
 

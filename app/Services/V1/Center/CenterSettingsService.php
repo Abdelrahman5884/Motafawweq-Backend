@@ -760,7 +760,7 @@ class CenterSettingsService extends BaseService
             'centerNameEn' => $p->name_en ?: $p->name_ar,
             'managerName' => $owner?->name ?? '',
             'email' => $owner?->email ?? '',
-            'emailVerified' => (bool) ($owner?->email_verified_at !== null),
+            'emailVerified' => ! config('auth_security.require_email_verification', false) || (bool) ($owner?->email_verified_at !== null),
             'phone' => $p->phone ?? $owner?->phone ?? '',
             'centerPhone' => $p->phone ?? $owner?->phone ?? '',
             'addressAr' => $p->address_ar ?? '',

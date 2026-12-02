@@ -16,7 +16,11 @@ class EnsureEmailIsVerified
     {
         $user = $request->user();
 
-        if (! $user || ! $user->hasVerifiedEmail()) {
+        if (! $user) {
+            throw AuthSecurityException::emailNotVerified();
+        }
+
+        if (config('auth_security.require_email_verification', false) && ! $user->hasVerifiedEmail()) {
             throw AuthSecurityException::emailNotVerified();
         }
 

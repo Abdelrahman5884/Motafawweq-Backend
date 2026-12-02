@@ -99,6 +99,7 @@ class AuthService extends BaseService
                 'role' => $role->value,
                 'student_code' => $studentCode,
                 'status' => $status->value,
+                'email_verified_at' => config('auth_security.require_email_verification', false) ? null : now(),
                 'password_changed_at' => now(),
             ]);
 
@@ -220,9 +221,11 @@ class AuthService extends BaseService
             return [$user, $tokens];
         });
 
-        // Outside the transaction: a mail failure must never roll back the account
-        $code = $this->otpService->generate($user, VerificationCodeType::EMAIL_VERIFICATION, $ip);
-        $this->safeNotify($user, new VerifyEmailOtpNotification($code, (int) config('auth_security.otp.ttl_minutes')));
+        // Outside the transaction: only dispatch email OTP if email verification is enabled
+        if (config('auth_security.require_email_verification', false)) {
+            $code = $this->otpService->generate($user, VerificationCodeType::EMAIL_VERIFICATION, $ip);
+            $this->safeNotify($user, new VerifyEmailOtpNotification($code, (int) config('auth_security.otp.ttl_minutes')));
+        }
 
         $this->logSecurityEvent('USER_REGISTERED', [
             'user_id' => $user->id,
@@ -312,6 +315,10 @@ class AuthService extends BaseService
         // 6) New-device alert (only if the user has logged in before)
         $hadPreviousLogins = $user->last_login_at !== null;
         $knownDevice = $this->loginHistory->isKnownDevice($user, $ip, $userAgent);
+
+        if (! config('auth_security.require_email_verification', false) && $user->email_verified_at === null) {
+            $this->userRepository->forceUpdate($user, ['email_verified_at' => now()]);
+        }
 
         $this->userRepository->recordSuccessfulLogin($user, (string) $ip);
         $this->loginHistory->record($user, $email, LoginStatus::SUCCESS, $ip, $userAgent);

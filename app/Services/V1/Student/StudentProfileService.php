@@ -370,7 +370,7 @@ class StudentProfileService extends BaseService
             'id' => $student->id,
             'name' => $student->name,
             'email' => $student->email,
-            'emailVerified' => $student->email_verified_at !== null,
+            'emailVerified' => ! config('auth_security.require_email_verification', false) || $student->email_verified_at !== null,
             'phone' => $student->phone,
             'avatar' => $student->avatar ?: null,
             'studentCode' => $student->student_code,

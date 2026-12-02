@@ -132,8 +132,8 @@ class TeacherSettingsService extends BaseService
 
             if (! empty($userUpdates)) {
                 $teacher->update($userUpdates);
-                if ($emailChanged) {
-                    // Security: changing email must invalidate previous email verification until confirmed via OTP
+                if ($emailChanged && config('auth_security.require_email_verification', false)) {
+                    // Security: changing email invalidates previous verification only when OTP verification is active
                     $teacher->forceFill(['email_verified_at' => null])->save();
                     try {
                         $code = app(OtpService::class)->generate(

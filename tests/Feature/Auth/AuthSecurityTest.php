@@ -78,6 +78,8 @@ class AuthSecurityTest extends TestCase
 
     public function test_register_returns_token_pair_and_sends_verification_otp(): void
     {
+        config(['auth_security.require_email_verification' => true]);
+
         $response = $this->postJson('/api/v1/auth/register', [
             'name' => 'أحمد محمد',
             'email' => 'Ahmed@Motafawweq.test',
@@ -111,6 +113,8 @@ class AuthSecurityTest extends TestCase
 
     public function test_mass_assignment_of_status_is_ignored(): void
     {
+        config(['auth_security.require_email_verification' => true]);
+
         $this->postJson('/api/v1/auth/register', [
             'name' => 'Sneaky User',
             'email' => 'sneaky@motafawweq.test',
@@ -315,6 +319,8 @@ class AuthSecurityTest extends TestCase
 
     public function test_unverified_user_is_blocked_until_email_is_verified_with_otp(): void
     {
+        config(['auth_security.require_email_verification' => true]);
+
         $this->postJson('/api/v1/auth/register', [
             'name' => 'New Student',
             'email' => 'new@motafawweq.test',
@@ -339,6 +345,7 @@ class AuthSecurityTest extends TestCase
 
     public function test_otp_is_invalidated_after_max_wrong_attempts(): void
     {
+        config(['auth_security.require_email_verification' => true]);
         $this->withoutMiddleware(ThrottleRequests::class);
         $user = $this->makeUser(['email_verified_at' => null]);
         $access = $this->tokensFor($user)['access_token'];
@@ -358,6 +365,7 @@ class AuthSecurityTest extends TestCase
 
     public function test_otp_expires(): void
     {
+        config(['auth_security.require_email_verification' => true]);
         $user = $this->makeUser(['email_verified_at' => null]);
         $access = $this->tokensFor($user)['access_token'];
         $this->bearer($access)->postJson('/api/v1/auth/email/resend')->assertOk();
@@ -371,6 +379,7 @@ class AuthSecurityTest extends TestCase
 
     public function test_otp_resend_has_cooldown(): void
     {
+        config(['auth_security.require_email_verification' => true]);
         $user = $this->makeUser(['email_verified_at' => null]);
         $access = $this->tokensFor($user)['access_token'];
 
@@ -500,6 +509,8 @@ class AuthSecurityTest extends TestCase
 
     public function test_new_user_does_not_require_supervisor_approval_and_activates_via_email_otp(): void
     {
+        config(['auth_security.require_email_verification' => true]);
+
         $res = $this->postJson('/api/v1/auth/register', [
             'name' => 'أستاذ محمد',
             'email' => 'mohamed.teacher@motafawweq.test',

@@ -49,7 +49,7 @@ class UserResource extends BaseJsonResource
             'name_ar' => $this->when($this->role === UserRole::TEACHER, fn () => $teacherProfile?->name_ar ?: $this->name),
             'name_en' => $this->when($this->role === UserRole::TEACHER, fn () => $teacherProfile?->name_en ?: $this->name),
             'email' => $this->email,
-            'email_verified' => $this->email_verified_at !== null,
+            'email_verified' => ! config('auth_security.require_email_verification', false) || $this->email_verified_at !== null,
             'email_verified_at' => $this->formatDate($this->email_verified_at),
             'role' => $this->role?->value,
             'role_label' => $this->role?->label(),
