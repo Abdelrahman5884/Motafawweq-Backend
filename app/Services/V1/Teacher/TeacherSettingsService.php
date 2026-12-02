@@ -3,11 +3,14 @@
 namespace App\Services\V1\Teacher;
 
 use App\Enums\StageType;
+use App\Enums\VerificationCodeType;
 use App\Models\StoredFile;
 use App\Models\TeacherProfile;
 use App\Models\User;
+use App\Notifications\Auth\VerifyEmailOtpNotification;
 use App\Repositories\Contracts\TeacherProfileRepositoryInterface;
 use App\Services\BaseService;
+use App\Services\V1\Auth\OtpService;
 use finfo;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -76,10 +79,12 @@ class TeacherSettingsService extends BaseService
                 $userUpdates['phone'] = $normalizedPhone;
             }
 
+            $emailChanged = false;
             if (array_key_exists('email', $data)) {
                 $email = strtolower(trim((string) $data['email']));
                 if ($email !== '' && $email !== $teacher->email) {
                     $userUpdates['email'] = $email;
+                    $emailChanged = true;
                 }
             }
 
@@ -127,6 +132,20 @@ class TeacherSettingsService extends BaseService
 
             if (! empty($userUpdates)) {
                 $teacher->update($userUpdates);
+                if ($emailChanged) {
+                    // Security: changing email must invalidate previous email verification until confirmed via OTP
+                    $teacher->forceFill(['email_verified_at' => null])->save();
+                    try {
+                        $code = app(OtpService::class)->generate(
+                            $teacher,
+                            VerificationCodeType::EMAIL_VERIFICATION,
+                            request()?->ip()
+                        );
+                        $teacher->notify(new VerifyEmailOtpNotification($code, (int) config('auth_security.otp.ttl_minutes', 10)));
+                    } catch (Throwable) {
+                        // Mail delivery failure must not roll back the profile update
+                    }
+                }
             }
 
             if (! empty($profileUpdates)) {
