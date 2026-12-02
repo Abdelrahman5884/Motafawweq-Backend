@@ -1885,25 +1885,16 @@ class StudentGamificationService extends BaseService
             $republicLeague->ends_at
         );
 
-        $teacherBonusByStudent = ! empty($studentIds)
-            ? StudentXpLedger::query()
-                ->whereIn('student_id', $studentIds)
-                ->where('source_type', 'teacher_league_bonus')
-                ->where('created_at', '>=', $republicLeague->starts_at)
-                ->when($republicLeague->ends_at, fn ($q) => $q->where('created_at', '<=', $republicLeague->ends_at))
-                ->select(['student_id', DB::raw('SUM(points) as bonus_xp')])
-                ->groupBy('student_id')
-                ->pluck('bonus_xp', 'student_id')
-            : collect();
-
+        // SECURITY (H-3): National General Republic League scores are strictly computed from
+        // platform-verified academic rules (ruleXp). Teacher-awarded bonuses remain scoped
+        // to that teacher's own CourseLeague and cannot inflate national rankings.
         $rows = [];
         foreach ($activeStudents as $u) {
             $sid = (int) $u->id;
             $m = $metricsMap[$sid] ?? [];
             $streakDays = (int) ($m['windowStreakDays'] ?? 0);
             $ruleXp = (int) ($m['ruleXp'] ?? 0);
-            $teacherBonus = (int) ($teacherBonusByStudent[$sid] ?? 0);
-            $totalXp = $ruleXp + $teacherBonus;
+            $totalXp = $ruleXp;
 
             // Include students who have earned league points in this round, plus always include current user
             if ($totalXp <= 0 && $sid !== (int) $currentStudent->id) {
@@ -2109,7 +2100,27 @@ class StudentGamificationService extends BaseService
      */
     public function recordQuizCompletion(User $student, string $quizKey, string $title = '', ?int $scorePercent = null): array
     {
-        $sourceId = abs(crc32(trim($quizKey))) ?: time();
+        $cleanKey = trim($quizKey);
+        if ($cleanKey === '') {
+            return ['achievementXpAwarded' => 0, 'pointsType' => 'achievement'];
+        }
+
+        // SECURITY (H-4): Enforce a strict daily server-side cap to prevent arbitrary quiz_key XP farming
+        $todayAwards = StudentXpLedger::query()
+            ->where('student_id', $student->id)
+            ->where('source_type', 'quiz_completed')
+            ->where('created_at', '>=', now()->startOfDay())
+            ->count();
+
+        if ($todayAwards >= 10) {
+            return [
+                'achievementXpAwarded' => 0,
+                'pointsType' => 'achievement',
+                'dailyLimitReached' => true,
+            ];
+        }
+
+        $sourceId = abs(crc32($cleanKey)) ?: 1;
         $label = trim($title) !== '' ? trim($title) : 'كويز تدريبي';
         $scoreSuffix = $scorePercent !== null ? " ({$scorePercent}%)" : '';
 

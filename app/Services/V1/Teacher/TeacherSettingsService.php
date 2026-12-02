@@ -341,6 +341,13 @@ class TeacherSettingsService extends BaseService
             ]);
         }
 
+        // SECURITY (M-1): Prevent writing another user's local /storage/avatars/ path
+        if (str_contains($avatarValue, '/storage/avatars/') && $avatarValue !== (string) $teacher->avatar) {
+            throw ValidationException::withMessages([
+                'avatar' => [__('messages.unauthorized_action')],
+            ]);
+        }
+
         return $avatarValue;
     }
 

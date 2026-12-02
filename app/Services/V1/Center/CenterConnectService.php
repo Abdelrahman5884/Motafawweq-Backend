@@ -76,12 +76,16 @@ class CenterConnectService extends BaseService
                     ? 'declined'
                     : ($connectedIds->has($u->id) || $ct?->status === 'active' ? 'active' : null));
 
+            $isConnectedActive = $connectionStatus === 'active';
+            // SECURITY (C-2): Do not expose raw PII or secret student_code to unlinked centers
+            $maskedPhone = $u->phone ? (substr($u->phone, 0, 3).'****'.substr($u->phone, -2)) : '';
+
             return [
                 'id' => $u->id,
                 'nameAr' => $u->name,
-                'email' => $u->email,
-                'phone' => $u->phone ?? '',
-                'studentCode' => $u->student_code,
+                'email' => $isConnectedActive ? $u->email : '',
+                'phone' => $isConnectedActive ? ($u->phone ?? '') : $maskedPhone,
+                'studentCode' => $isConnectedActive ? $u->student_code : null,
                 'role' => $u->role?->value,
                 'roleAr' => $isTeacher ? 'معلم معتمد' : 'طالب مسجل',
                 'subjectAr' => $isTeacher ? ($u->teacherProfile?->subject_ar ?? '') : null,

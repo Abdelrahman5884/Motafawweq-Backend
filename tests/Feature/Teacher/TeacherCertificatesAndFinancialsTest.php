@@ -76,6 +76,22 @@ class TeacherCertificatesAndFinancialsTest extends TestCase
         $teacher = $this->createTeacher();
         $student = $this->createStudent('عمر طارق القاضي', 'std.cert1@motafawweq.com');
 
+        $group = \App\Models\StudyGroup::create([
+            'teacher_id' => $teacher->id,
+            'name_ar' => 'مجموعة الأحياء',
+            'subject_ar' => 'الأحياء',
+            'grade_ar' => 'الصف الثالث الثانوي',
+            'center_name' => 'أونلاين',
+            'join_code' => 'CERT-SINGLE-1',
+        ]);
+        \App\Models\GroupEnrollment::create([
+            'study_group_id' => $group->id,
+            'student_id' => $student->id,
+            'student_name_ar' => $student->name,
+            'status' => \App\Enums\EnrollmentStatus::ENROLLED,
+            'enrolled_at' => now(),
+        ]);
+
         Sanctum::actingAs($teacher, [TokenType::ACCESS->value]);
 
         $payload = [
@@ -224,6 +240,25 @@ class TeacherCertificatesAndFinancialsTest extends TestCase
         ]);
         $std1 = $this->createStudent('ياسمين علي', 'yasmin.cert@motafawweq.com');
         $std2 = $this->createStudent('خالد حسن', 'khaled.cert@motafawweq.com');
+
+        $group = \App\Models\StudyGroup::create([
+            'teacher_id' => $teacher->id,
+            'course_id' => $course->id,
+            'name_ar' => 'مجموعة الفيزياء',
+            'subject_ar' => 'الفيزياء',
+            'grade_ar' => 'الصف الثالث الثانوي',
+            'center_name' => 'أونلاين',
+            'join_code' => 'CERT-GRP-1',
+        ]);
+        foreach ([$std1, $std2] as $st) {
+            \App\Models\GroupEnrollment::create([
+                'study_group_id' => $group->id,
+                'student_id' => $st->id,
+                'student_name_ar' => $st->name,
+                'status' => \App\Enums\EnrollmentStatus::ENROLLED,
+                'enrolled_at' => now(),
+            ]);
+        }
 
         Sanctum::actingAs($teacher, [TokenType::ACCESS->value]);
 

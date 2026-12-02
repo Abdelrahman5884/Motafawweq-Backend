@@ -39,6 +39,7 @@ class StoreTeacherLessonRequest extends BaseApiRequest
             'descriptionEn' => ['nullable', 'string', 'max:4000'],
             'description_en' => ['nullable', 'string', 'max:4000'],
             'courseId' => ['nullable', 'uuid'],
+            'course_id' => ['nullable', 'uuid'],
             'courseUuid' => ['nullable', 'uuid'],
             'course_uuid' => ['nullable', 'uuid'],
             'subject' => ['nullable', 'string', 'max:120'],

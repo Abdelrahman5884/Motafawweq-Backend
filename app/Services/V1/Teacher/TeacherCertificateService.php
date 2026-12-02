@@ -3,14 +3,18 @@
 namespace App\Services\V1\Teacher;
 
 use App\Enums\CertificateStatus;
+use App\Enums\DirectPaymentStatus;
+use App\Enums\EnrollmentStatus;
 use App\Enums\LessonStatus;
 use App\Enums\ParentNotificationType;
 use App\Enums\StudentNotificationType;
 use App\Models\Course;
 use App\Models\CourseCertificate;
 use App\Models\CourseLeague;
+use App\Models\GroupEnrollment;
 use App\Models\LeagueParticipant;
 use App\Models\Lesson;
+use App\Models\StudentDirectPayment;
 use App\Models\StudentLessonProgress;
 use App\Models\User;
 use App\Repositories\Contracts\CourseCertificateRepositoryInterface;
@@ -30,6 +34,34 @@ class TeacherCertificateService
     public function __construct(
         protected CourseCertificateRepositoryInterface $certificateRepository
     ) {}
+
+    protected function isStudentLinkedToTeacher(int $teacherId, int $studentId): bool
+    {
+        $inGroup = GroupEnrollment::query()
+            ->where('student_id', $studentId)
+            ->where('status', EnrollmentStatus::ENROLLED)
+            ->whereHas('group', fn ($q) => $q->where('teacher_id', $teacherId))
+            ->exists();
+
+        if ($inGroup) {
+            return true;
+        }
+
+        $hasPayment = StudentDirectPayment::query()
+            ->where('student_id', $studentId)
+            ->where('teacher_id', $teacherId)
+            ->where('status', DirectPaymentStatus::CONFIRMED)
+            ->exists();
+
+        if ($hasPayment) {
+            return true;
+        }
+
+        return LeagueParticipant::query()
+            ->where('student_id', $studentId)
+            ->whereHas('league', fn ($q) => $q->where('teacher_id', $teacherId))
+            ->exists();
+    }
 
     public function listCertificates(User $teacher, array $filters = [], int $perPage = 25): LengthAwarePaginator
     {
@@ -228,6 +260,15 @@ class TeacherCertificateService
                 $student = $candidate;
             }
         }
+
+        // SECURITY (H-3): Prevent cross-tenant student PII enumeration / unsolicited certificates
+        // by verifying that any resolved platform student belongs to this teacher's roster or courses.
+        if ($student !== null && ! $this->isStudentLinkedToTeacher($teacher->id, $student->id)) {
+            throw ValidationException::withMessages([
+                'student_id' => ['هذا الطالب غير مسجل في مجموعاتك أو مقرراتك ولا يمكنك إصدار شهادة له.'],
+            ]);
+        }
+
         $studentId = $student?->id;
 
         $studentNameAr = trim((string) ($data['student_name_ar'] ?? $data['studentNameAr'] ?? $student?->name ?? ''));

@@ -257,12 +257,32 @@ class StudentConvertedLectureController extends BaseApiController
             return $this->notFoundResponse(__('messages.not_found'));
         }
 
+        $rawMime = strtolower(trim((string) ($target['mimeType'] ?? 'application/octet-stream')));
+        $safeInlineMimes = [
+            'application/pdf',
+            'image/jpeg',
+            'image/png',
+            'image/webp',
+            'image/gif',
+            'image/bmp',
+        ];
+        $isSafeInline = in_array($rawMime, $safeInlineMimes, true)
+            || str_starts_with($rawMime, 'audio/')
+            || str_starts_with($rawMime, 'video/');
+
+        // Never serve HTML/SVG/active text inline
+        $effectiveMime = str_starts_with($rawMime, 'text/')
+            ? 'text/plain; charset=UTF-8'
+            : (in_array($rawMime, ['image/svg+xml', 'application/xhtml+xml'], true) ? 'application/octet-stream' : $rawMime);
+
+        $dispositionType = ($request->boolean('download') || ! $isSafeInline) ? 'attachment' : 'inline';
+
         return $this->streamStoredFile(
             $disk,
             $path,
-            (string) ($target['mimeType'] ?? 'application/octet-stream'),
+            $effectiveMime,
             (string) ($target['name'] ?? 'attachment'),
-            $request->boolean('download') ? 'attachment' : 'inline'
+            $dispositionType
         );
     }
 

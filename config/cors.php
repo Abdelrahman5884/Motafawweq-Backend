@@ -28,10 +28,13 @@ return [
         'http://127.0.0.1:3000',
     ])),
 
-    'allowed_origins_patterns' => [
-        '#^https://motafawweq(-[a-z0-9-]+)?\.vercel\.app$#',
-        '#^https://[a-z0-9-]+\.ngrok-free\.(app|dev)$#',
-    ],
+    // SECURITY (M-5): Never expose wildcard tunnel/preview subdomains in production
+    'allowed_origins_patterns' => env('APP_ENV', 'production') === 'production'
+        ? array_filter(array_map('trim', explode(',', (string) env('CORS_ALLOWED_ORIGIN_PATTERNS', ''))))
+        : [
+            '#^https://motafawweq(-[a-z0-9-]+)?\.vercel\.app$#',
+            '#^https://[a-z0-9-]+\.ngrok-free\.(app|dev)$#',
+        ],
 
     'allowed_headers' => [
         'Content-Type',

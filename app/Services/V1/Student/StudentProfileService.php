@@ -99,7 +99,17 @@ class StudentProfileService extends BaseService
                     $this->cleanupExistingAvatarFiles($student);
                     $userUpdates['avatar'] = null;
                 } elseif (is_string($data['avatar']) && strlen($data['avatar']) <= 2048) {
-                    $userUpdates['avatar'] = trim($data['avatar']);
+                    $candidateAvatar = trim($data['avatar']);
+                    // SECURITY (M-1): Prevent writing another user's local /storage/avatars/ path
+                    if (
+                        str_contains($candidateAvatar, '/storage/avatars/')
+                        && $candidateAvatar !== (string) $student->avatar
+                    ) {
+                        throw ValidationException::withMessages([
+                            'avatar' => [__('messages.unauthorized_action')],
+                        ]);
+                    }
+                    $userUpdates['avatar'] = $candidateAvatar;
                 }
             }
 

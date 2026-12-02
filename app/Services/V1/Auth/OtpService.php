@@ -61,41 +61,62 @@ class OtpService extends BaseService
      */
     public function check(User $user, VerificationCodeType $type, string $code): VerificationCode
     {
-        $record = $this->codes->findActive($user, $type);
-        $maxAttempts = (int) config('auth_security.otp.max_attempts');
+        // SECURITY (L-3): Lock the active OTP row inside a transaction to prevent concurrent brute-force races.
+        // Return any error message from the transaction so attempt increments and lockouts ALWAYS commit!
+        $outcome = $this->transaction(function () use ($user, $type, $code): array {
+            $record = VerificationCode::query()
+                ->where('user_id', $user->id)
+                ->where('type', $type->value)
+                ->whereNull('used_at')
+                ->where('expires_at', '>', now())
+                ->latest('id')
+                ->lockForUpdate()
+                ->first();
 
-        if (! $record) {
-            $this->fail(__('messages.otp_invalid'));
-        }
+            $maxAttempts = (int) config('auth_security.otp.max_attempts');
 
-        if ($record->attempts >= $maxAttempts) {
-            $record->forceFill(['used_at' => now()])->save();
-            $this->fail(__('messages.otp_max_attempts'));
-        }
-
-        if (! hash_equals($record->code_hash, $this->hash($user, $type, $code))) {
-            $record->increment('attempts');
-            $remaining = max(0, $maxAttempts - $record->attempts);
-
-            $this->logSecurityEvent('OTP_VERIFICATION_FAILED', [
-                'user_id' => $user->id,
-                'type' => $type->value,
-                'remaining' => $remaining,
-            ], 'warning');
-
-            if ($remaining === 0) {
-                $record->forceFill(['used_at' => now()])->save();
-                $this->fail(__('messages.otp_max_attempts'));
+            if (! $record) {
+                return ['ok' => false, 'error' => __('messages.otp_invalid')];
             }
 
-            $this->fail(__('messages.otp_wrong', ['remaining' => $remaining]));
+            if ($record->attempts >= $maxAttempts) {
+                $record->forceFill(['used_at' => now()])->save();
+
+                return ['ok' => false, 'error' => __('messages.otp_max_attempts')];
+            }
+
+            if (! hash_equals($record->code_hash, $this->hash($user, $type, $code))) {
+                $record->increment('attempts');
+                $record->refresh();
+                $remaining = max(0, $maxAttempts - $record->attempts);
+
+                $this->logSecurityEvent('OTP_VERIFICATION_FAILED', [
+                    'user_id' => $user->id,
+                    'type' => $type->value,
+                    'remaining' => $remaining,
+                ], 'warning');
+
+                if ($remaining === 0) {
+                    $record->forceFill(['used_at' => now()])->save();
+
+                    return ['ok' => false, 'error' => __('messages.otp_max_attempts')];
+                }
+
+                return ['ok' => false, 'error' => __('messages.otp_wrong', ['remaining' => $remaining])];
+            }
+
+            return ['ok' => true, 'record' => $record];
+        });
+
+        if (! $outcome['ok']) {
+            $this->fail($outcome['error']);
         }
 
-        return $record;
+        return $outcome['record'];
     }
 
     /**
-     * Verify and consume a code.
+     * Verify and consume a code atomically.
      *
      * @throws ValidationException
      */

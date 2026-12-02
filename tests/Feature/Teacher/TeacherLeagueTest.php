@@ -390,6 +390,22 @@ class TeacherLeagueTest extends TestCase
         ]);
 
         $lateStudent = $this->createStudent('يوسف متأخر', 'youssef.late@motafawweq.com');
+        $group = \App\Models\StudyGroup::create([
+            'teacher_id' => $teacher->id,
+            'course_id' => $course->id,
+            'name_ar' => 'مجموعة الأحياء',
+            'subject_ar' => 'الأحياء',
+            'grade_ar' => 'الصف الثالث الثانوي',
+            'center_name' => 'أونلاين',
+            'join_code' => 'LG-LATE-1',
+        ]);
+        \App\Models\GroupEnrollment::create([
+            'study_group_id' => $group->id,
+            'student_id' => $lateStudent->id,
+            'student_name_ar' => $lateStudent->name,
+            'status' => \App\Enums\EnrollmentStatus::ENROLLED,
+            'enrolled_at' => now(),
+        ]);
 
         Sanctum::actingAs($teacher, [TokenType::ACCESS->value]);
 
@@ -499,6 +515,22 @@ class TeacherLeagueTest extends TestCase
         ]);
 
         $student = $this->createStudent('ندى محمود', 'nada.xp@motafawweq.com');
+        $group = \App\Models\StudyGroup::create([
+            'teacher_id' => $teacher->id,
+            'course_id' => $course->id,
+            'name_ar' => 'مجموعة الكيمياء',
+            'subject_ar' => 'الكيمياء',
+            'grade_ar' => 'الصف الثالث الثانوي',
+            'center_name' => 'أونلاين',
+            'join_code' => 'LG-XP-1',
+        ]);
+        \App\Models\GroupEnrollment::create([
+            'study_group_id' => $group->id,
+            'student_id' => $student->id,
+            'student_name_ar' => $student->name,
+            'status' => \App\Enums\EnrollmentStatus::ENROLLED,
+            'enrolled_at' => now(),
+        ]);
 
         Sanctum::actingAs($teacher, [TokenType::ACCESS->value]);
 

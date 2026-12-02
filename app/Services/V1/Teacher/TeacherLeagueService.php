@@ -2,6 +2,8 @@
 
 namespace App\Services\V1\Teacher;
 
+use App\Enums\DirectPaymentStatus;
+use App\Enums\EnrollmentStatus;
 use App\Enums\LeagueDuration;
 use App\Enums\LeagueTier;
 use App\Enums\StudentNotificationType;
@@ -9,6 +11,7 @@ use App\Models\Course;
 use App\Models\CourseLeague;
 use App\Models\GroupEnrollment;
 use App\Models\LeagueParticipant;
+use App\Models\StudentDirectPayment;
 use App\Models\StudentXpLedger;
 use App\Models\StudyGroup;
 use App\Models\User;
@@ -26,6 +29,35 @@ class TeacherLeagueService extends BaseService
         protected CourseLeagueRepositoryInterface $leagueRepository,
         protected LeagueRulesService $leagueRulesService
     ) {}
+
+    protected function isStudentEnrolledWithTeacher(int $teacherId, int $studentId, ?CourseLeague $league = null): bool
+    {
+        if ($league) {
+            $alreadyInLeague = LeagueParticipant::query()
+                ->where('course_league_id', $league->id)
+                ->where('student_id', $studentId)
+                ->exists();
+            if ($alreadyInLeague) {
+                return true;
+            }
+        }
+
+        $inGroup = GroupEnrollment::query()
+            ->where('student_id', $studentId)
+            ->where('status', EnrollmentStatus::ENROLLED)
+            ->whereHas('group', fn ($q) => $q->where('teacher_id', $teacherId))
+            ->exists();
+
+        if ($inGroup) {
+            return true;
+        }
+
+        return StudentDirectPayment::query()
+            ->where('student_id', $studentId)
+            ->where('teacher_id', $teacherId)
+            ->where('status', DirectPaymentStatus::CONFIRMED)
+            ->exists();
+    }
 
     /**
      * List all leagues created by the teacher.
@@ -392,6 +424,13 @@ class TeacherLeagueService extends BaseService
             ]);
         }
 
+        // SECURITY (H-3): Teachers may only add their own enrolled students to a league
+        if (! $this->isStudentEnrolledWithTeacher($teacher->id, $student->id, $league)) {
+            throw ValidationException::withMessages([
+                'student_id' => ['لا يمكنك إضافة طالب غير مسجل في مجموعاتك أو مقرراتك إلى الدوري.'],
+            ]);
+        }
+
         /** @var LeagueParticipant|null $existingParticipant */
         $existingParticipant = LeagueParticipant::withTrashed()
             ->where('course_league_id', $league->id)
@@ -550,6 +589,13 @@ class TeacherLeagueService extends BaseService
         if (! $student || ! $student->isStudent()) {
             throw ValidationException::withMessages([
                 'student_id' => [__('messages.student_not_found')],
+            ]);
+        }
+
+        // SECURITY (H-3): Teachers may only award XP to students enrolled with them
+        if (! $this->isStudentEnrolledWithTeacher($teacher->id, $student->id, $league)) {
+            throw ValidationException::withMessages([
+                'student_id' => ['لا يمكنك منح نقاط لطالب غير مسجل في مجموعاتك أو مقرراتك.'],
             ]);
         }
 

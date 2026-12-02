@@ -13,6 +13,7 @@ use App\Models\LessonAttachment;
 use App\Models\StoredFile;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\V1\Student\StudentAccessService;
 use finfo;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -42,7 +43,7 @@ class SupabaseStorageService extends BaseService
         ],
         'center_logo' => [
             'folder' => 'centers/logos',
-            'allowed_mimes' => ['image/jpeg', 'image/png', 'image/webp', 'image/svg+xml'],
+            'allowed_mimes' => ['image/jpeg', 'image/png', 'image/webp'],
             'max_size' => 5242880, // 5 MB
         ],
         'center_document' => [
@@ -81,7 +82,7 @@ class SupabaseStorageService extends BaseService
         ],
         'lesson_mindmap' => [
             'folder' => 'lessons/mindmaps',
-            'allowed_mimes' => ['application/json', 'image/png', 'image/jpeg', 'image/svg+xml'],
+            'allowed_mimes' => ['application/json', 'image/png', 'image/jpeg', 'image/webp'],
             'max_size' => 10485760, // 10 MB
         ],
         'lesson_quiz' => [
@@ -240,20 +241,29 @@ class SupabaseStorageService extends BaseService
             ]);
         }
 
-        // Retrieve actual size from storage
+        // Retrieve and strictly verify actual object size against entity max_size
+        $entityMaxSize = (int) ($this->entityConfigs[$storedFile->entity_type]['max_size'] ?? self::MAX_FILE_SIZE_BYTES);
         try {
-            $actualSize = $disk->size($storedFile->storage_path);
-            if ($actualSize > self::MAX_FILE_SIZE_BYTES) {
-                $disk->delete($storedFile->storage_path);
-                $storedFile->update(['upload_status' => 'failed']);
-                throw ValidationException::withMessages([
-                    'file_id' => ['حجم الملف المرفوع يتجاوز الحد الأقصى المسموح به (50 ميجابايت).'],
-                ]);
-            }
-            $storedFile->file_size_bytes = $actualSize;
+            $actualSize = (int) $disk->size($storedFile->storage_path);
         } catch (\Throwable $e) {
-            // size lookup fallback
+            $storedFile->update(['upload_status' => 'failed']);
+            throw ValidationException::withMessages([
+                'file_id' => ['تعذر التحقق من بيانات الملف المرفوع. يرجى إعادة المحاولة.'],
+            ]);
         }
+
+        if ($actualSize <= 0 || $actualSize > min(self::MAX_FILE_SIZE_BYTES, $entityMaxSize)) {
+            try {
+                $disk->delete($storedFile->storage_path);
+            } catch (\Throwable) {
+                // Best-effort cleanup
+            }
+            $storedFile->update(['upload_status' => 'failed']);
+            throw ValidationException::withMessages([
+                'file_id' => ['حجم الملف المرفوع يتجاوز الحد الأقصى المسموح به.'],
+            ]);
+        }
+        $storedFile->file_size_bytes = $actualSize;
 
         $storedFile->upload_status = 'completed';
         $storedFile->save();
@@ -462,11 +472,30 @@ class SupabaseStorageService extends BaseService
                 }
                 break;
 
+            case 'center_logo':
+            case 'center_document':
+                if ($user->role !== UserRole::CENTER && $user->role !== UserRole::ADMIN) {
+                    throw ValidationException::withMessages(['entity_type' => [__('messages.forbidden')]]);
+                }
+                if ($entityId && (int) $entityId !== $user->id && $user->role !== UserRole::ADMIN) {
+                    throw ValidationException::withMessages(['entity_id' => [__('messages.unauthorized_action')]]);
+                }
+                break;
+
             case 'student_submission':
                 if ($user->role !== UserRole::STUDENT && $user->role !== UserRole::ADMIN) {
                     throw ValidationException::withMessages(['entity_type' => [__('messages.forbidden')]]);
                 }
+                if ($entityId && $user->role !== UserRole::ADMIN) {
+                    $submission = HomeworkSubmission::where('uuid', $entityId)->first();
+                    if (! $submission || (int) $submission->student_id !== (int) $user->id || $submission->graded_at !== null) {
+                        throw ValidationException::withMessages(['entity_id' => [__('messages.unauthorized_action')]]);
+                    }
+                }
                 break;
+
+            default:
+                throw ValidationException::withMessages(['entity_type' => [__('messages.forbidden')]]);
         }
     }
 
@@ -481,18 +510,61 @@ class SupabaseStorageService extends BaseService
         }
 
         // Owner always has access
-        if ($storedFile->user_id === $user->id) {
+        if ((int) $storedFile->user_id === (int) $user->id) {
             return;
         }
 
-        // Teacher accessing student submission in their course/lesson
-        if ($storedFile->entity_type === 'student_submission' && $user->role === UserRole::TEACHER) {
-            return;
+        // Teacher accessing a student submission ONLY for their own homework
+        if ($storedFile->entity_type === 'student_submission' && $user->role === UserRole::TEACHER && $storedFile->entity_id) {
+            $submission = HomeworkSubmission::with('homework:id,teacher_id')
+                ->where('uuid', $storedFile->entity_id)
+                ->first();
+            if ($submission && (int) ($submission->homework?->teacher_id ?? 0) === (int) $user->id) {
+                return;
+            }
         }
 
-        // Student accessing course materials, lesson attachments, or teacher homework attachments
-        if (in_array($storedFile->entity_type, ['lesson_media', 'lesson_attachment', 'course_resource', 'homework_attachment'], true)) {
-            return;
+        // Lesson media / attachments: only owning teacher or entitled student
+        if (in_array($storedFile->entity_type, ['lesson_media', 'lesson_attachment'], true) && $storedFile->entity_id) {
+            $lesson = Lesson::where('uuid', $storedFile->entity_id)->first();
+            if ($lesson) {
+                if ($user->role === UserRole::TEACHER && (int) $lesson->teacher_id === (int) $user->id) {
+                    return;
+                }
+                if ($user->role === UserRole::STUDENT && app(StudentAccessService::class)->canAccessLesson($user, $lesson)) {
+                    return;
+                }
+            }
+        }
+
+        // Course resources: only owning teacher or entitled student
+        if ($storedFile->entity_type === 'course_resource' && $storedFile->entity_id) {
+            $course = Course::where('uuid', $storedFile->entity_id)->first();
+            if ($course) {
+                if ($user->role === UserRole::TEACHER && (int) $course->teacher_id === (int) $user->id) {
+                    return;
+                }
+                if ($user->role === UserRole::STUDENT && app(StudentAccessService::class)->canAccessCourse($user, $course)) {
+                    return;
+                }
+            }
+        }
+
+        // Homework attachments: only owning teacher or entitled student
+        if ($storedFile->entity_type === 'homework_attachment' && $storedFile->entity_id) {
+            $homework = Homework::where('uuid', $storedFile->entity_id)->first();
+            if ($homework) {
+                if ($user->role === UserRole::TEACHER && (int) $homework->teacher_id === (int) $user->id) {
+                    return;
+                }
+                if ($user->role === UserRole::STUDENT && app(StudentAccessService::class)->canAccessTeacherContent(
+                    $user,
+                    (int) $homework->teacher_id,
+                    $homework->course_id ? (int) $homework->course_id : null
+                )) {
+                    return;
+                }
+            }
         }
 
         throw ValidationException::withMessages([
@@ -620,7 +692,11 @@ class SupabaseStorageService extends BaseService
 
             case 'student_submission':
                 if ($storedFile->entity_id) {
-                    $submission = HomeworkSubmission::where('uuid', $storedFile->entity_id)->first();
+                    $submissionQuery = HomeworkSubmission::where('uuid', $storedFile->entity_id);
+                    if ($user->role !== UserRole::ADMIN) {
+                        $submissionQuery->where('student_id', $storedFile->user_id)->whereNull('graded_at');
+                    }
+                    $submission = $submissionQuery->first();
                     if ($submission) {
                         $submission->update([
                             'attachment_name' => $storedFile->original_filename,

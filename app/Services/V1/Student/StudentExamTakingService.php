@@ -377,7 +377,8 @@ class StudentExamTakingService extends BaseService
                 $submission->update([
                     'submitted_at' => $now,
                     'full_mark' => (int) $exam->full_mark,
-                    'tab_switches_count' => $tabSwitches,
+                    // SECURITY (M-4): Never allow client-supplied count to erase server-recorded tab switches
+                    'tab_switches_count' => max((int) $submission->tab_switches_count, $tabSwitches),
                     'ip_address' => request()?->ip() ?? $submission->ip_address,
                     'status' => ExamSubmissionStatus::SUBMITTED,
                 ]);

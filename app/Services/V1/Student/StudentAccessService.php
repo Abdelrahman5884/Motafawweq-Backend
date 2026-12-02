@@ -65,9 +65,12 @@ class StudentAccessService extends BaseService
             $confirmedPayments->pluck('study_group_id')->all()
         ))));
 
+        // SECURITY (H-1): Only teacher-wide cohorts (course_id IS NULL) or teacher-wide payments (course_id IS NULL)
+        // grant teacher-wide access. Course-specific enrollments/payments MUST stay strictly scoped to their course_id
+        // so enrolling in one free/cheap course never bypasses paywalls on the teacher's other paid courses.
         $teacherIds = array_values(array_unique(array_filter(array_merge(
-            $enrolledGroups->pluck('teacher_id')->all(),
-            $confirmedPayments->pluck('teacher_id')->all()
+            $enrolledGroups->filter(fn ($g) => $g->course_id === null)->pluck('teacher_id')->all(),
+            $confirmedPayments->filter(fn ($p) => $p->course_id === null)->pluck('teacher_id')->all()
         ))));
 
         $directCourseIds = array_values(array_unique(array_filter(array_merge(

@@ -697,36 +697,68 @@ class StudentConvertedLectureService extends BaseService
         $mime = strtolower((string) $file->getMimeType());
         $ext = strtolower((string) $file->getClientOriginalExtension());
 
-        $allowed = false;
+        // SECURITY (H-2): Explicitly block active web content & SVG regardless of extension
+        $blockedMimes = [
+            'image/svg+xml',
+            'image/svg',
+            'text/html',
+            'application/xhtml+xml',
+            'application/javascript',
+            'text/javascript',
+            'application/x-javascript',
+            'text/xml',
+            'application/xml',
+            'application/x-php',
+            'text/x-php',
+        ];
+        if (in_array($mime, $blockedMimes, true)) {
+            throw ValidationException::withMessages([
+                'files' => ['نوع الملف غير مسموح به أمنياً.'],
+            ]);
+        }
+
+        $isAllowedExt = in_array($ext, self::ALLOWED_DOC_EXTENSIONS, true)
+            || in_array($ext, self::ALLOWED_MEDIA_EXTENSIONS, true)
+            || in_array($ext, self::ALLOWED_IMAGE_EXTENSIONS, true);
+
+        $isAllowedMime = false;
         foreach (self::ALLOWED_MIME_PREFIXES as $prefix) {
             if (str_starts_with($mime, $prefix)) {
-                $allowed = true;
+                $isAllowedMime = true;
                 break;
             }
         }
-        if (
-            ! $allowed
-            && ! in_array($ext, self::ALLOWED_DOC_EXTENSIONS, true)
-            && ! in_array($ext, self::ALLOWED_MEDIA_EXTENSIONS, true)
-            && ! in_array($ext, self::ALLOWED_IMAGE_EXTENSIONS, true)
-        ) {
+        // Allow generic octet-stream/zip only for office documents (.docx/.pptx) or plain text (.md)
+        if (! $isAllowedMime && in_array($ext, ['docx', 'pptx'], true) && in_array($mime, ['application/zip', 'application/octet-stream'], true)) {
+            $isAllowedMime = true;
+        }
+        if (! $isAllowedMime && in_array($ext, ['txt', 'md'], true) && in_array($mime, ['text/markdown', 'text/x-markdown', 'application/octet-stream'], true)) {
+            $isAllowedMime = true;
+        }
+
+        // Require BOTH an allowed extension AND a valid server-detected MIME type
+        if (! $isAllowedExt || ! $isAllowedMime) {
             throw ValidationException::withMessages([
                 'files' => ['نوع الملف غير مدعوم. يُسمح بالصور (JPG/PNG/WEBP)، الصوت، الفيديو، وملفات PDF/Word/PowerPoint/TXT.'],
             ]);
         }
 
-        if (str_starts_with($mime, 'image/') || in_array($ext, self::ALLOWED_IMAGE_EXTENSIONS, true)) {
+        if (in_array($ext, self::ALLOWED_IMAGE_EXTENSIONS, true) && str_starts_with($mime, 'image/')) {
             $kind = 'image';
-            $safeExt = in_array($ext, self::ALLOWED_IMAGE_EXTENSIONS, true) ? $ext : 'jpg';
-        } elseif (str_starts_with($mime, 'video/') || in_array($ext, ['mp4', 'mkv', 'mov', 'avi'], true)) {
+            $safeExt = $ext;
+        } elseif (in_array($ext, ['mp4', 'mkv', 'mov', 'avi', 'webm'], true) && str_starts_with($mime, 'video/')) {
             $kind = 'video';
-            $safeExt = in_array($ext, self::ALLOWED_MEDIA_EXTENSIONS, true) ? $ext : 'mp4';
-        } elseif (str_starts_with($mime, 'audio/') || in_array($ext, self::ALLOWED_MEDIA_EXTENSIONS, true)) {
+            $safeExt = $ext;
+        } elseif (in_array($ext, self::ALLOWED_MEDIA_EXTENSIONS, true) && str_starts_with($mime, 'audio/')) {
             $kind = 'audio';
-            $safeExt = in_array($ext, self::ALLOWED_MEDIA_EXTENSIONS, true) ? $ext : 'webm';
-        } else {
+            $safeExt = $ext;
+        } elseif (in_array($ext, self::ALLOWED_DOC_EXTENSIONS, true)) {
             $kind = 'document';
-            $safeExt = in_array($ext, self::ALLOWED_DOC_EXTENSIONS, true) ? $ext : 'pdf';
+            $safeExt = $ext;
+        } else {
+            throw ValidationException::withMessages([
+                'files' => ['امتداد الملف لا يطابق نوعه الحقيقي.'],
+            ]);
         }
 
         $safeName = mb_substr(preg_replace('/[^\pL\pN._\- ]/u', '', $file->getClientOriginalName()) ?: 'attachment.'.$safeExt, 0, 200);
@@ -1043,6 +1075,17 @@ class StudentConvertedLectureService extends BaseService
         ) {
             throw ValidationException::withMessages([
                 'embed_url' => ['الرابط المدخل غير مسموح به أمنياً.'],
+            ]);
+        }
+
+        // SECURITY (H-5): Restrict external video links to trusted video hosts & verify resolved IPs are public
+        $allowedHosts = [
+            'youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be',
+            'vimeo.com', 'www.vimeo.com', 'player.vimeo.com',
+        ];
+        if (! in_array($host, $allowedHosts, true)) {
+            throw ValidationException::withMessages([
+                'embed_url' => ['يُسمح فقط بروابط YouTube أو Vimeo الموثوقة.'],
             ]);
         }
     }

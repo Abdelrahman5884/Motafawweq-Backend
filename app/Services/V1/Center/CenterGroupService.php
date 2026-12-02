@@ -627,20 +627,21 @@ class CenterGroupService extends BaseService
             ->limit($safeLimit)
             ->get()
             ->map(function (User $s) {
-                $parent = $s->relationLoaded('parents') ? $s->parents->first() : null;
                 $profile = $s->studentProfile;
+                // SECURITY (C-2): Mask student PII & never expose secret student_code in unlinked global search
+                $maskedPhone = $s->phone ? (substr($s->phone, 0, 3).'****'.substr($s->phone, -2)) : '';
 
                 return [
                     'id' => $s->id,
                     'name' => $s->name,
                     'nameAr' => $s->name,
-                    'email' => $s->email,
-                    'phone' => $s->phone ?? '',
-                    'studentCode' => $s->student_code,
+                    'email' => '',
+                    'phone' => $maskedPhone,
+                    'studentCode' => null,
                     'gradeAr' => $profile?->grade_ar ?? 'الصف الثالث الثانوي',
                     'schoolAr' => $profile?->school_name ?? '',
-                    'parentNameAr' => $profile?->parent_name ?: ($parent?->name ?? ''),
-                    'parentPhone' => $profile?->parent_phone ?: ($parent?->phone ?? ''),
+                    'parentNameAr' => '',
+                    'parentPhone' => '',
                     'avatar' => $s->avatar ?: null,
                 ];
             })

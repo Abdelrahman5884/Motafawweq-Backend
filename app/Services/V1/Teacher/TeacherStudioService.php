@@ -805,24 +805,37 @@ class TeacherStudioService extends BaseService
             return [null, false];
         }
 
-        if (! preg_match('#^https://#i', $rawUrl)) {
+        $parsed = parse_url($rawUrl);
+        $scheme = strtolower((string) ($parsed['scheme'] ?? ''));
+        $host = strtolower((string) ($parsed['host'] ?? ''));
+
+        if ($scheme !== 'https' || $host === '') {
             throw ValidationException::withMessages([
                 'embed_url' => [__('messages.invalid_embed_url')],
             ]);
         }
 
-        $isYoutube = false;
-        $embedUrl = $rawUrl;
+        // SECURITY (H-5): Strict hostname allowlist prevents SSRF and arbitrary iframe injection
+        $youtubeHosts = ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be'];
+        $vimeoHosts = ['vimeo.com', 'www.vimeo.com', 'player.vimeo.com'];
 
-        if (preg_match('#(?:youtube\.com/(?:watch\?.*v=|shorts/|live/|embed/)|youtu\.be/)([a-zA-Z0-9_-]{6,20})#i', $rawUrl, $matches)) {
-            $embedUrl = "https://www.youtube.com/embed/{$matches[1]}";
-            $isYoutube = true;
-        } elseif (preg_match('#vimeo\.com/(?:video/)?(\d{5,15})#i', $rawUrl, $matches)) {
-            $embedUrl = "https://player.vimeo.com/video/{$matches[1]}";
-            $isYoutube = false;
+        if (
+            in_array($host, $youtubeHosts, true)
+            && preg_match('#(?:youtube\.com/(?:watch\?.*v=|shorts/|live/|embed/)|youtu\.be/)([a-zA-Z0-9_-]{6,20})#i', $rawUrl, $matches)
+        ) {
+            return ["https://www.youtube.com/embed/{$matches[1]}", true];
         }
 
-        return [$embedUrl, $isYoutube];
+        if (
+            in_array($host, $vimeoHosts, true)
+            && preg_match('#vimeo\.com/(?:video/)?(\d{5,15})#i', $rawUrl, $matches)
+        ) {
+            return ["https://player.vimeo.com/video/{$matches[1]}", false];
+        }
+
+        throw ValidationException::withMessages([
+            'embed_url' => [__('messages.invalid_embed_url')],
+        ]);
     }
 
     protected function teacherCanUseAi(User $teacher): bool

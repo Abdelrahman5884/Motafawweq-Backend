@@ -312,7 +312,7 @@ class ParentPortalService extends BaseService
             $student
         );
 
-        // P12: Confirm child link in parent's real-time inbox
+        // P12: Confirm child link in parent's real-time inbox & notify student immediately (security transparency)
         app(ParentNotificationService::class)->notify((int) $parent->id, ParentNotificationType::CHILD_LINK_UPDATED, [
             'student_id' => (int) $student->id,
             'title_ar' => "تم ربط حساب الطالب «{$student->name}» بنجاح",
@@ -321,6 +321,16 @@ class ParentPortalService extends BaseService
             'body_en' => "You will now receive real-time attendance, exam, homework, and tuition updates for {$student->name}.",
             'action_url' => '/parent/dashboard?tab=overview',
             'metadata' => ['childName' => $student->name, 'action' => 'linked'],
+        ]);
+
+        app(\App\Services\V1\Student\StudentNotificationService::class)->notify((int) $student->id, \App\Enums\StudentNotificationType::SECURITY_ALERT, [
+            'title_ar' => 'تنبيه أمني: تم ربط حساب ولي أمر بحسابك',
+            'title_en' => 'Security Alert: Parent Account Linked',
+            'body_ar' => "قام حساب ولي الأمر «{$parent->name}» بربط حسابه بحسابك باستخدام كود الطالب. إذا لم تتعرف على هذا الحساب تواصل مع الدعم فوراً.",
+            'body_en' => "Parent account \"{$parent->name}\" linked to your profile using your student code. Contact support immediately if unrecognized.",
+            'action_url' => '/student/settings?tab=security',
+            'priority' => 'urgent',
+            'metadata' => ['parentId' => $parent->id, 'parentName' => $parent->name],
         ]);
 
         $prefetched = $this->prefetchChildrenMetrics([(int) $student->id]);
@@ -552,11 +562,30 @@ class ParentPortalService extends BaseService
                     $userUpdates['phone'] = $normalizedPhone;
                 }
             }
+            $emailChanged = false;
             if (array_key_exists('email', $data) && $data['email'] !== $parent->email) {
                 $userUpdates['email'] = $data['email'];
+                $emailChanged = true;
             }
             if ($userUpdates !== []) {
                 $parent->fill($userUpdates)->save();
+                if ($emailChanged) {
+                    // SECURITY (M-2): Changing email invalidates prior email verification until confirmed via OTP
+                    $parent->forceFill(['email_verified_at' => null])->save();
+                    try {
+                        $code = app(\App\Services\V1\Auth\OtpService::class)->generate(
+                            $parent,
+                            \App\Enums\VerificationCodeType::EMAIL_VERIFICATION,
+                            request()?->ip()
+                        );
+                        $parent->notify(new \App\Notifications\Auth\VerifyEmailOtpNotification(
+                            $code,
+                            (int) config('auth_security.otp.ttl_minutes', 10)
+                        ));
+                    } catch (\Throwable) {
+                        // Mail delivery failure must not roll back the settings update
+                    }
+                }
                 $changedFields = array_merge($changedFields, array_keys($userUpdates));
             }
 

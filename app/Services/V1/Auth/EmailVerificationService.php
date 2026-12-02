@@ -32,10 +32,16 @@ class EmailVerificationService extends BaseService
         $this->ensureNotVerified($user);
 
         $this->otpService->verify($user, VerificationCodeType::EMAIL_VERIFICATION, $code);
-        $this->userRepository->forceUpdate($user, [
-            'email_verified_at' => now(),
-            'status' => UserStatus::ACTIVE->value,
-        ]);
+        $updates = ['email_verified_at' => now()];
+        // SECURITY (M-3): Only activate PENDING accounts when the role does not require admin approval;
+        // never override SUSPENDED or approval-gated roles via email OTP.
+        if (
+            $user->status === UserStatus::PENDING
+            && ! in_array($user->role->value, config('auth_security.roles_requiring_approval', []), true)
+        ) {
+            $updates['status'] = UserStatus::ACTIVE->value;
+        }
+        $this->userRepository->forceUpdate($user, $updates);
 
         $this->logSecurityEvent('EMAIL_VERIFIED', ['user_id' => $user->id]);
 
