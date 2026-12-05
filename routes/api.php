@@ -96,8 +96,9 @@ Route::prefix('v1')->group(function () {
     Route::get('/verify-certificate/{serialNumber}', [CertificateVerificationController::class, 'verify'])
         ->middleware('throttle:api');
 
-    // Public Cached Platform Catalogs (Champions, Announcements, Pricing Plans, Operational Status)
+    // Public Cached Platform Catalogs (Champions, Announcements, Pricing Plans, Operational Status, Live Stats)
     Route::prefix('public')->middleware('throttle:public-catalog')->group(function () {
+        Route::get('/stats', [PlatformPublicController::class, 'stats']);
         Route::get('/champions', [PlatformPublicController::class, 'champions']);
         Route::get('/announcements', [PlatformPublicController::class, 'announcements']);
         Route::get('/pricing-plans', [PlatformPublicController::class, 'pricingPlans']);

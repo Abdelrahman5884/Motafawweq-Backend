@@ -2,7 +2,13 @@
 
 namespace App\Http\Controllers\Api\V1\Public;
 
+use App\Enums\UserRole;
 use App\Http\Controllers\Api\BaseApiController;
+use App\Models\Course;
+use App\Models\Exam;
+use App\Models\Lesson;
+use App\Models\StudyGroup;
+use App\Models\User;
 use App\Services\V1\Admin\AdminAnnouncementService;
 use App\Services\V1\Admin\AdminChampionService;
 use App\Services\V1\Admin\AdminFinancialService;
@@ -10,6 +16,7 @@ use App\Services\V1\Admin\PlatformSettingsService;
 use App\Services\V1\Public\PublicMarketplaceService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 
 class PlatformPublicController extends BaseApiController
 {
@@ -20,6 +27,44 @@ class PlatformPublicController extends BaseApiController
         protected PlatformSettingsService $settingsService,
         protected PublicMarketplaceService $marketplaceService
     ) {}
+
+    /**
+     * GET /api/v1/public/stats
+     * Live, privacy-safe platform counts & featured teachers for the Landing Page.
+     */
+    public function stats(): JsonResponse
+    {
+        $build = function (): array {
+            $studentsCount = User::query()->where('role', UserRole::STUDENT)->count();
+            $teachersCount = User::query()->where('role', UserRole::TEACHER)->count();
+            $centersCount = User::query()->where('role', UserRole::CENTER)->count();
+            $coursesCount = Course::query()->count();
+            $lessonsCount = Lesson::query()->count();
+            $examsCount = Exam::query()->count();
+            $studyGroupsCount = StudyGroup::query()->count();
+
+            $marketplace = $this->marketplaceService->listTeachers(['page' => 1, 'per_page' => 3]);
+            $featuredTeachers = array_values(array_slice($marketplace['items'] ?? [], 0, 3));
+
+            return [
+                'studentsCount' => $studentsCount,
+                'teachersCount' => $teachersCount,
+                'centersCount' => $centersCount,
+                'teachersAndCentersCount' => $teachersCount + $centersCount,
+                'coursesCount' => $coursesCount,
+                'lessonsCount' => $lessonsCount,
+                'examsCount' => $examsCount,
+                'studyGroupsCount' => $studyGroupsCount,
+                'featuredTeachers' => $featuredTeachers,
+            ];
+        };
+
+        $data = app()->runningUnitTests()
+            ? $build()
+            : Cache::remember('public:landing:stats:v1', now()->addSeconds(60), $build);
+
+        return $this->successResponse($data, __('messages.data_retrieved'));
+    }
 
     /**
      * GET /api/v1/public/champions
