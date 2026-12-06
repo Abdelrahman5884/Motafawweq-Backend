@@ -613,7 +613,7 @@ class AdminFinancialService extends BaseService
      *
      * @return list<array<string, mixed>>
      */
-    public function listPlans(?string $targetRole = null, bool $onlyActive = false): array
+    public function listPlans(?string $targetRole = null, bool $onlyActive = false, bool $includeAdminMetrics = true): array
     {
         if (PlatformSubscriptionPlan::query()->withTrashed()->count() === 0) {
             $this->seedDefaultPlans();
@@ -634,12 +634,16 @@ class AdminFinancialService extends BaseService
             $query->where('is_active', true);
         }
 
-        $subscriberCounts = $this->computeActiveSubscribersByRoleAndTier();
+        $subscriberCounts = $includeAdminMetrics
+            ? $this->computeActiveSubscribersByRoleAndTier()
+            : [];
 
         return $query->get()
-            ->map(function (PlatformSubscriptionPlan $p) use ($subscriberCounts): array {
+            ->map(function (PlatformSubscriptionPlan $p) use ($subscriberCounts, $includeAdminMetrics): array {
                 $arr = $p->toFrontendArray();
-                $arr['activeSubscribersCount'] = (int) ($subscriberCounts[$p->target_role][$p->tier_key] ?? 0);
+                if ($includeAdminMetrics) {
+                    $arr['activeSubscribersCount'] = (int) ($subscriberCounts[$p->target_role][$p->tier_key] ?? 0);
+                }
 
                 return $arr;
             })
@@ -704,7 +708,7 @@ class AdminFinancialService extends BaseService
         $cacheKey = $this->settingsService->cacheKey("public:pricing:{$roleKey}");
 
         return Cache::remember($cacheKey, now()->addMinutes(10), function () use ($roleKey): array {
-            return $this->listPlans($roleKey === 'all' ? null : $roleKey, true);
+            return $this->listPlans($roleKey === 'all' ? null : $roleKey, true, false);
         });
     }
 

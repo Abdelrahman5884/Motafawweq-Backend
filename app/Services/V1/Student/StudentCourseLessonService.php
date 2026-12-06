@@ -4,14 +4,12 @@ namespace App\Services\V1\Student;
 
 use App\Enums\CourseStatus;
 use App\Enums\DirectPaymentStatus;
-use App\Enums\ExamQuestionType;
 use App\Enums\ExamStatus;
 use App\Enums\ExamSubmissionStatus;
 use App\Enums\LessonAttachmentType;
 use App\Enums\LessonStatus;
 use App\Models\Course;
 use App\Models\Exam;
-use App\Models\ExamQuestion;
 use App\Models\ExamSubmission;
 use App\Models\Lesson;
 use App\Models\LessonAttachment;
@@ -287,7 +285,7 @@ class StudentCourseLessonService extends BaseService
             ])
             ->first();
 
-        if (! $course) {
+        if (! $course || $course->status !== CourseStatus::PUBLISHED) {
             throw (new ModelNotFoundException)->setModel(Course::class, [$courseUuid]);
         }
 
@@ -349,7 +347,11 @@ class StudentCourseLessonService extends BaseService
             ])
             ->first();
 
-        if (! $lesson || $lesson->status !== LessonStatus::PUBLISHED) {
+        if (
+            ! $lesson
+            || $lesson->status !== LessonStatus::PUBLISHED
+            || ($lesson->course !== null && $lesson->course->status !== CourseStatus::PUBLISHED)
+        ) {
             throw (new ModelNotFoundException)->setModel(Lesson::class, [$lessonUuid]);
         }
 
@@ -550,7 +552,11 @@ class StudentCourseLessonService extends BaseService
     {
         /** @var Lesson|null $lesson */
         $lesson = Lesson::where('uuid', $lessonUuid)->first();
-        if (! $lesson || $lesson->status !== LessonStatus::PUBLISHED) {
+        if (
+            ! $lesson
+            || $lesson->status !== LessonStatus::PUBLISHED
+            || ($lesson->course !== null && $lesson->course->status !== CourseStatus::PUBLISHED)
+        ) {
             throw (new ModelNotFoundException)->setModel(Lesson::class, [$lessonUuid]);
         }
 
@@ -634,7 +640,11 @@ class StudentCourseLessonService extends BaseService
     {
         /** @var Lesson|null $lesson */
         $lesson = Lesson::where('uuid', $lessonUuid)->first();
-        if (! $lesson || $lesson->status !== LessonStatus::PUBLISHED) {
+        if (
+            ! $lesson
+            || $lesson->status !== LessonStatus::PUBLISHED
+            || ($lesson->course !== null && $lesson->course->status !== CourseStatus::PUBLISHED)
+        ) {
             throw (new ModelNotFoundException)->setModel(Lesson::class, [$lessonUuid]);
         }
 
@@ -691,7 +701,11 @@ class StudentCourseLessonService extends BaseService
     {
         /** @var Lesson|null $lesson */
         $lesson = Lesson::where('uuid', $lessonUuid)->first();
-        if (! $lesson || $lesson->status !== LessonStatus::PUBLISHED) {
+        if (
+            ! $lesson
+            || $lesson->status !== LessonStatus::PUBLISHED
+            || ($lesson->course !== null && $lesson->course->status !== CourseStatus::PUBLISHED)
+        ) {
             throw (new ModelNotFoundException)->setModel(Lesson::class, [$lessonUuid]);
         }
 
@@ -720,7 +734,11 @@ class StudentCourseLessonService extends BaseService
     {
         /** @var Lesson|null $lesson */
         $lesson = Lesson::where('uuid', $lessonUuid)->first();
-        if (! $lesson || $lesson->status !== LessonStatus::PUBLISHED) {
+        if (
+            ! $lesson
+            || $lesson->status !== LessonStatus::PUBLISHED
+            || ($lesson->course !== null && $lesson->course->status !== CourseStatus::PUBLISHED)
+        ) {
             throw (new ModelNotFoundException)->setModel(Lesson::class, [$lessonUuid]);
         }
 
@@ -1023,7 +1041,11 @@ class StudentCourseLessonService extends BaseService
         /** @var Lesson|null $lesson */
         $lesson = Lesson::where('uuid', $lessonUuid)->first();
 
-        if (! $lesson || $lesson->status !== LessonStatus::PUBLISHED) {
+        if (
+            ! $lesson
+            || $lesson->status !== LessonStatus::PUBLISHED
+            || ($lesson->course !== null && $lesson->course->status !== CourseStatus::PUBLISHED)
+        ) {
             throw (new ModelNotFoundException)->setModel(Lesson::class, [$lessonUuid]);
         }
 
@@ -1140,7 +1162,11 @@ class StudentCourseLessonService extends BaseService
         /** @var Lesson|null $lesson */
         $lesson = Lesson::where('uuid', $lessonUuid)->first();
 
-        if (! $lesson || $lesson->status !== LessonStatus::PUBLISHED) {
+        if (
+            ! $lesson
+            || $lesson->status !== LessonStatus::PUBLISHED
+            || ($lesson->course !== null && $lesson->course->status !== CourseStatus::PUBLISHED)
+        ) {
             throw (new ModelNotFoundException)->setModel(Lesson::class, [$lessonUuid]);
         }
 

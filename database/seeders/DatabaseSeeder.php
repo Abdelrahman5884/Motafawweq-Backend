@@ -14,6 +14,10 @@ class DatabaseSeeder extends Seeder
      */
     public function run(): void
     {
+        if (app()->isProduction()) {
+            throw new \RuntimeException('Demo DatabaseSeeder is disabled in production.');
+        }
+
         $accounts = [
             [
                 'name' => 'عمر طارق القاضي',

@@ -10,16 +10,23 @@ use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Models\CenterTeacher;
 use App\Models\Course;
+use App\Models\CourseCertificate;
 use App\Models\CourseLeague;
 use App\Models\DiscountCoupon;
 use App\Models\GroupEnrollment;
+use App\Models\Homework;
+use App\Models\HomeworkSubmission;
 use App\Models\LeagueParticipant;
+use App\Models\StoredFile;
 use App\Models\StudentDirectPayment;
 use App\Models\StudyGroup;
 use App\Models\User;
 use App\Services\V1\LeagueRulesService;
+use App\Services\V1\Storage\SupabaseStorageService;
 use App\Services\V1\Student\StudentAccessService;
+use App\Services\V1\Student\StudentCourseLessonService;
 use App\Services\V1\Teacher\TeacherFinancialService;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
@@ -268,5 +275,122 @@ class SecurityAuditRemediationTest extends TestCase
         $this->putJson('/api/v1/auth/profile', [
             'avatar' => '/storage/avatars/teachers/'.Str::uuid().'.jpg',
         ])->assertStatus(422);
+    }
+
+    public function test_certificate_and_study_group_codes_use_high_entropy_and_fail_closed_without_app_key(): void
+    {
+        $certNum = CourseCertificate::generateUniqueCertNumber('BIO');
+        $this->assertMatchesRegularExpression('/^MTF-BIO-\d{4}-[0-9A-F]{10}$/', $certNum);
+
+        $joinCode = StudyGroup::generateUniqueJoinCode('أحياء');
+        $this->assertMatchesRegularExpression('/^GRP-[A-Z2-9]{6}$/', $joinCode);
+
+        $origKey = config('app.key');
+        config(['app.key' => '']);
+        try {
+            $this->expectException(\RuntimeException::class);
+            CourseCertificate::computeSignatureHash($certNum, 1, 'طالب', 95.0, '2026-12-06');
+        } finally {
+            config(['app.key' => $origKey]);
+        }
+    }
+
+    public function test_public_pricing_plans_does_not_expose_active_subscribers_count(): void
+    {
+        $res = $this->getJson('/api/v1/public/pricing-plans')->assertOk();
+        $plans = $res->json('data.plans') ?? $res->json('data') ?? [];
+        $this->assertNotEmpty($plans);
+        foreach ($plans as $plan) {
+            if (is_array($plan)) {
+                $this->assertArrayNotHasKey('activeSubscribersCount', $plan);
+            }
+        }
+    }
+
+    public function test_student_cannot_delete_graded_homework_submission_blob(): void
+    {
+        $teacher = $this->makeUser(UserRole::TEACHER);
+        $student = $this->makeUser(UserRole::STUDENT);
+        $course = Course::create([
+            'uuid' => (string) Str::uuid(),
+            'teacher_id' => $teacher->id,
+            'title_ar' => 'كورس واجبات',
+            'status' => CourseStatus::PUBLISHED->value,
+        ]);
+        $homework = Homework::create([
+            'uuid' => (string) Str::uuid(),
+            'teacher_id' => $teacher->id,
+            'course_id' => $course->id,
+            'title_ar' => 'واجب 1',
+            'max_score' => 20,
+            'status' => 'active',
+        ]);
+        $storagePath = 'submissions/'.$student->id.'_graded.pdf';
+        $submission = HomeworkSubmission::create([
+            'uuid' => (string) Str::uuid(),
+            'homework_id' => $homework->id,
+            'student_id' => $student->id,
+            'file_path' => $storagePath,
+            'status' => 'graded',
+            'score' => 18,
+            'graded_at' => now(),
+        ]);
+        $storedFile = StoredFile::create([
+            'uuid' => (string) Str::uuid(),
+            'user_id' => $student->id,
+            'entity_type' => 'student_submission',
+            'entity_id' => $submission->uuid,
+            'original_filename' => 'hw.pdf',
+            'storage_disk' => 'local',
+            'storage_path' => $storagePath,
+            'mime_type' => 'application/pdf',
+            'file_size_bytes' => 1024,
+            'storage_provider' => 'supabase',
+            'upload_status' => 'completed',
+        ]);
+
+        $this->expectException(ValidationException::class);
+        app(SupabaseStorageService::class)->deleteStoredFile($student, $storedFile);
+    }
+
+    public function test_free_teacher_cannot_bypass_financials_plan_gate_via_course_enrollment_requests(): void
+    {
+        $teacher = $this->makeUser(UserRole::TEACHER);
+        Sanctum::actingAs($teacher, ['access', 'role:teacher']);
+
+        $this->getJson('/api/v1/teacher/courses/enrollment-requests')->assertStatus(403);
+    }
+
+    public function test_student_cannot_access_unpublished_draft_course(): void
+    {
+        $teacher = $this->makeUser(UserRole::TEACHER);
+        $student = $this->makeUser(UserRole::STUDENT);
+        $course = Course::create([
+            'uuid' => (string) Str::uuid(),
+            'teacher_id' => $teacher->id,
+            'title_ar' => 'كورس مسودة',
+            'status' => CourseStatus::DRAFT->value,
+        ]);
+        $group = StudyGroup::create([
+            'uuid' => (string) Str::uuid(),
+            'teacher_id' => $teacher->id,
+            'course_id' => $course->id,
+            'name_ar' => 'مجموعة المسودة',
+            'subject_ar' => 'أحياء',
+            'grade_ar' => 'الثالث الثانوي',
+            'center_name' => 'أونلاين',
+            'status' => 'active',
+        ]);
+        GroupEnrollment::create([
+            'uuid' => (string) Str::uuid(),
+            'study_group_id' => $group->id,
+            'student_id' => $student->id,
+            'student_name_ar' => $student->name,
+            'status' => EnrollmentStatus::ENROLLED->value,
+            'enrolled_at' => now(),
+        ]);
+
+        $this->expectException(ModelNotFoundException::class);
+        app(StudentCourseLessonService::class)->getCourse($student, $course->uuid);
     }
 }

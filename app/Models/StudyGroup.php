@@ -164,8 +164,15 @@ class StudyGroup extends Model
             $cleanPrefix = 'GRP';
         }
 
+        // High-entropy unambiguous alphanumeric alphabet (32^6 > 1B combinations)
+        $alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        $maxIdx = strlen($alphabet) - 1;
+
         do {
-            $suffix = random_int(1000, 9999);
+            $suffix = '';
+            for ($i = 0; $i < 6; $i++) {
+                $suffix .= $alphabet[random_int(0, $maxIdx)];
+            }
             $code = "{$cleanPrefix}-{$suffix}";
         } while (static::withTrashed()->where('join_code', $code)->exists());
 

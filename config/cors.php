@@ -19,14 +19,20 @@ return [
 
     'allowed_methods' => ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
 
-    'allowed_origins' => array_filter(array_unique([
-        env('FRONTEND_URL', 'http://localhost:5173'),
-        'https://motafawweq.vercel.app',
-        'http://localhost:5173',
-        'http://localhost:3000',
-        'http://127.0.0.1:5173',
-        'http://127.0.0.1:3000',
-    ])),
+    'allowed_origins' => array_values(array_filter(array_unique(array_merge(
+        [
+            env('FRONTEND_URL', 'https://motafawweq.vercel.app'),
+            'https://motafawweq.vercel.app',
+        ],
+        env('APP_ENV', 'production') === 'production'
+            ? []
+            : [
+                'http://localhost:5173',
+                'http://localhost:3000',
+                'http://127.0.0.1:5173',
+                'http://127.0.0.1:3000',
+            ]
+    )))),
 
     // SECURITY (M-5): Never expose wildcard tunnel/preview subdomains in production
     'allowed_origins_patterns' => env('APP_ENV', 'production') === 'production'

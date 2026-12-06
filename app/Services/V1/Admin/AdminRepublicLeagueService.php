@@ -680,13 +680,15 @@ class AdminRepublicLeagueService extends BaseService
             ])
             ->groupBy('sda.student_id');
 
-        // Subquery 4: Immutable XP ledger (teacher league bonuses + total ledger XP fallback)
+        // Subquery 4: Immutable XP ledger (SECURITY: exclude teacher_league_bonus from platform-wide Republic League standings
+        // so individual teachers cannot artificially inflate Top-2 nominations or free Pro/Plus awards)
         $xpAgg = DB::table('student_xp_ledgers as sxl')
             ->when($since !== null, fn ($q) => $q->where('sxl.created_at', '>=', $since))
             ->when($until !== null, fn ($q) => $q->where('sxl.created_at', '<=', $until))
+            ->where('sxl.source_type', '!=', 'teacher_league_bonus')
             ->select([
                 'sxl.student_id',
-                DB::raw("SUM(CASE WHEN sxl.source_type = 'teacher_league_bonus' THEN sxl.points ELSE 0 END) as bonus_xp"),
+                DB::raw('0 as bonus_xp'),
                 DB::raw('SUM(sxl.points) as ledger_xp'),
             ])
             ->groupBy('sxl.student_id');

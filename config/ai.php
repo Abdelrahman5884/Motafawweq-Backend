@@ -15,7 +15,7 @@ return [
 
     'service_url' => rtrim((string) env('AI_SERVICE_URL', 'http://127.0.0.1:8001'), '/'),
 
-    'internal_secret' => (string) env('AI_SERVICE_SECRET', 'motafawweq-local-ai-secret-change-in-prod'),
+    'internal_secret' => (string) env('AI_SERVICE_SECRET', ''),
 
     'connect_timeout' => (int) env('AI_CONNECT_TIMEOUT', 5),
 

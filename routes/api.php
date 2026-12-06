@@ -94,7 +94,7 @@ Route::prefix('v1')->group(function () {
 
     // Public Certificate Verification via QR Code
     Route::get('/verify-certificate/{serialNumber}', [CertificateVerificationController::class, 'verify'])
-        ->middleware('throttle:api');
+        ->middleware('throttle:certificate-verify');
 
     // Public Cached Platform Catalogs (Champions, Announcements, Pricing Plans, Operational Status, Live Stats)
     Route::prefix('public')->middleware('throttle:public-catalog')->group(function () {
@@ -924,10 +924,13 @@ Route::prefix('v1')->group(function () {
                     Route::get('/', [TeacherCourseController::class, 'index']);
                     Route::post('/', [TeacherCourseController::class, 'store'])
                         ->middleware('teacher.quota:courses');
-                    Route::get('/enrollment-requests', [TeacherCourseController::class, 'enrollmentRequests']);
+                    Route::get('/enrollment-requests', [TeacherCourseController::class, 'enrollmentRequests'])
+                        ->middleware('teacher.plan:financials');
                     Route::post('/enrollment-requests/{uuid}/approve', [TeacherCourseController::class, 'approveEnrollmentRequest'])
+                        ->middleware(['teacher.plan:financials', 'throttle:financial-mutation', 'idempotent'])
                         ->whereUuid('uuid');
                     Route::post('/enrollment-requests/{uuid}/reject', [TeacherCourseController::class, 'rejectEnrollmentRequest'])
+                        ->middleware(['teacher.plan:financials', 'throttle:financial-mutation', 'idempotent'])
                         ->whereUuid('uuid');
                     Route::get('/{uuid}', [TeacherCourseController::class, 'show'])
                         ->whereUuid('uuid');

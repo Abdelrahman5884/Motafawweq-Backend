@@ -178,6 +178,7 @@ class SupabaseStorageService extends BaseService
                 'Bucket' => $bucket,
                 'Key' => $storagePath,
                 'ContentType' => $mimeType,
+                'ContentLength' => $fileSizeBytes,
             ]);
             $request = $client->createPresignedRequest($cmd, '+15 minutes');
             $presignedUrl = (string) $request->getUri();
@@ -263,6 +264,51 @@ class SupabaseStorageService extends BaseService
                 'file_id' => ['حجم الملف المرفوع يتجاوز الحد الأقصى المسموح به.'],
             ]);
         }
+
+        // SECURITY: Inspect actual magic bytes of uploaded object to block spoofed MIME / active HTML/SVG uploads
+        $allowedMimes = $this->entityConfigs[$storedFile->entity_type]['mimes'] ?? [];
+        if ($allowedMimes !== []) {
+            $sample = null;
+            try {
+                if (method_exists($disk, 'readStream')) {
+                    $stream = $disk->readStream($storedFile->storage_path);
+                    if (is_resource($stream)) {
+                        $sample = fread($stream, 4096);
+                        fclose($stream);
+                    }
+                }
+                if ($sample === null) {
+                    $sample = substr((string) $disk->get($storedFile->storage_path), 0, 4096);
+                }
+            } catch (\Throwable) {
+                $sample = null;
+            }
+
+            if (is_string($sample) && $sample !== '') {
+                $finfo = new finfo(FILEINFO_MIME_TYPE);
+                $detectedMime = strtolower((string) $finfo->buffer($sample));
+                $dangerousMimes = ['text/html', 'application/xhtml+xml', 'image/svg+xml', 'application/x-php', 'text/x-php', 'application/javascript', 'text/javascript'];
+                $isZipBasedAllowed = in_array('application/vnd.openxmlformats-officedocument.wordprocessingml.document', $allowedMimes, true)
+                    || in_array('application/vnd.openxmlformats-officedocument.presentationml.presentation', $allowedMimes, true);
+                $mimeOk = ! in_array($detectedMime, $dangerousMimes, true)
+                    && (in_array($detectedMime, $allowedMimes, true)
+                        || ($detectedMime === 'application/octet-stream' && in_array($storedFile->mime_type, $allowedMimes, true))
+                        || ($detectedMime === 'application/zip' && $isZipBasedAllowed));
+
+                if (! $mimeOk) {
+                    try {
+                        $disk->delete($storedFile->storage_path);
+                    } catch (\Throwable) {
+                        // Best-effort cleanup
+                    }
+                    $storedFile->update(['upload_status' => 'failed']);
+                    throw ValidationException::withMessages([
+                        'file_id' => ['محتوى الملف الفعلي لا يطابق النوع المسموح به.'],
+                    ]);
+                }
+            }
+        }
+
         $storedFile->file_size_bytes = $actualSize;
 
         $storedFile->upload_status = 'completed';
@@ -360,6 +406,29 @@ class SupabaseStorageService extends BaseService
             throw ValidationException::withMessages([
                 'file_id' => [__('messages.unauthorized_action')],
             ]);
+        }
+
+        // SECURITY: Prevent students from deleting already-graded homework submission evidence
+        if ($storedFile->entity_type === 'student_submission' && $user->role !== UserRole::ADMIN) {
+            $isGraded = HomeworkSubmission::query()
+                ->where('student_id', $storedFile->user_id)
+                ->where(function ($q) use ($storedFile) {
+                    $q->where('file_path', $storedFile->storage_path);
+                    if ($storedFile->entity_id) {
+                        $q->orWhere('uuid', $storedFile->entity_id);
+                    }
+                })
+                ->where(function ($q) {
+                    $q->whereNotNull('graded_at')
+                        ->orWhere('status', 'graded');
+                })
+                ->exists();
+
+            if ($isGraded) {
+                throw ValidationException::withMessages([
+                    'file_id' => ['لا يمكن حذف ملف تسليم واجب تم تصحيحه بالفعل.'],
+                ]);
+            }
         }
 
         if ($this->disk()->exists($storedFile->storage_path)) {
@@ -734,6 +803,8 @@ class SupabaseStorageService extends BaseService
             'audio/x-m4a' => 'm4a',
             'video/mp4' => 'mp4',
             'video/webm' => 'webm',
+            'video/quicktime' => 'mov',
+            'video/ogg' => 'ogv',
             'application/json' => 'json',
             'text/plain' => 'txt',
         ];
@@ -742,9 +813,11 @@ class SupabaseStorageService extends BaseService
             return $map[$mimeType];
         }
 
+        // SECURITY: Never fall back to arbitrary attacker-controlled extensions (.html/.svg/.php)
         $ext = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
+        $safeFallbackExts = ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'mp3', 'wav', 'webm', 'ogg', 'aac', 'm4a', 'mp4', 'mov', 'ogv', 'docx', 'pptx', 'txt'];
 
-        return $ext ?: 'bin';
+        return in_array($ext, $safeFallbackExts, true) ? $ext : 'bin';
     }
 
     /**

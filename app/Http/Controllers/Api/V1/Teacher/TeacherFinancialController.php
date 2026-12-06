@@ -26,10 +26,12 @@ class TeacherFinancialController extends Controller
             'status' => $request->query('status'),
         ];
 
+        $perPage = min(100, max(1, (int) $request->query('per_page', 25)));
+
         $overview = $this->financialService->getFinancialOverview(
             $request->user(),
             $filters,
-            (int) $request->query('per_page', 25)
+            $perPage
         );
 
         return $this->success([

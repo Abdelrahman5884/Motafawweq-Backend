@@ -78,11 +78,15 @@ class StudentAiService extends BaseService
     public function startLessonQuiz(User $student, string $lessonUuid, int $quizCount = 5): array
     {
         /** @var Lesson|null $lesson */
-        $lesson = Lesson::with(['course:id,uuid,title_ar,subject_ar', 'transcriptSegments'])
+        $lesson = Lesson::with(['course:id,uuid,title_ar,subject_ar,status', 'transcriptSegments'])
             ->where('uuid', $lessonUuid)
             ->first();
 
-        if (! $lesson) {
+        if (
+            ! $lesson
+            || $lesson->status !== LessonStatus::PUBLISHED
+            || ($lesson->course !== null && $lesson->course->status !== CourseStatus::PUBLISHED)
+        ) {
             throw (new ModelNotFoundException)->setModel(Lesson::class, [$lessonUuid]);
         }
 

@@ -31,27 +31,36 @@ class OtpService extends BaseService
     public function generate(User $user, VerificationCodeType $type, ?string $ip = null): string
     {
         $cooldown = (int) config('auth_security.otp.resend_cooldown_seconds');
-        $latest = $this->codes->findLatest($user, $type);
 
-        if ($latest && $latest->created_at->diffInSeconds(now()) < $cooldown) {
-            $wait = $cooldown - (int) $latest->created_at->diffInSeconds(now());
-            throw new ThrottleRequestsException(__('messages.otp_cooldown', ['seconds' => $wait]), null, ['Retry-After' => $wait]);
-        }
+        return $this->transaction(function () use ($user, $type, $ip, $cooldown): string {
+            // SECURITY: Lock the user's latest OTP row inside the transaction to prevent concurrent cooldown bypasses.
+            $latest = VerificationCode::query()
+                ->where('user_id', $user->id)
+                ->where('type', $type->value)
+                ->latest('id')
+                ->lockForUpdate()
+                ->first();
 
-        $this->codes->invalidateAll($user, $type);
+            if ($latest && $latest->created_at->diffInSeconds(now()) < $cooldown) {
+                $wait = $cooldown - (int) $latest->created_at->diffInSeconds(now());
+                throw new ThrottleRequestsException(__('messages.otp_cooldown', ['seconds' => $wait]), null, ['Retry-After' => $wait]);
+            }
 
-        $length = (int) config('auth_security.otp.length');
-        $code = str_pad((string) random_int(0, (10 ** $length) - 1), $length, '0', STR_PAD_LEFT);
+            $this->codes->invalidateAll($user, $type);
 
-        $this->codes->create([
-            'user_id' => $user->id,
-            'type' => $type->value,
-            'code_hash' => $this->hash($user, $type, $code),
-            'expires_at' => now()->addMinutes((int) config('auth_security.otp.ttl_minutes')),
-            'ip_address' => $ip,
-        ]);
+            $length = (int) config('auth_security.otp.length');
+            $code = str_pad((string) random_int(0, (10 ** $length) - 1), $length, '0', STR_PAD_LEFT);
 
-        return $code;
+            $this->codes->create([
+                'user_id' => $user->id,
+                'type' => $type->value,
+                'code_hash' => $this->hash($user, $type, $code),
+                'expires_at' => now()->addMinutes((int) config('auth_security.otp.ttl_minutes')),
+                'ip_address' => $ip,
+            ]);
+
+            return $code;
+        });
     }
 
     /**
@@ -59,11 +68,11 @@ class OtpService extends BaseService
      *
      * @throws ValidationException
      */
-    public function check(User $user, VerificationCodeType $type, string $code): VerificationCode
+    public function check(User $user, VerificationCodeType $type, string $code, bool $consume = false): VerificationCode
     {
-        // SECURITY (L-3): Lock the active OTP row inside a transaction to prevent concurrent brute-force races.
+        // SECURITY (L-3): Lock the active OTP row inside a transaction to prevent concurrent brute-force & replay races.
         // Return any error message from the transaction so attempt increments and lockouts ALWAYS commit!
-        $outcome = $this->transaction(function () use ($user, $type, $code): array {
+        $outcome = $this->transaction(function () use ($user, $type, $code, $consume): array {
             $record = VerificationCode::query()
                 ->where('user_id', $user->id)
                 ->where('type', $type->value)
@@ -105,6 +114,10 @@ class OtpService extends BaseService
                 return ['ok' => false, 'error' => __('messages.otp_wrong', ['remaining' => $remaining])];
             }
 
+            if ($consume) {
+                $record->forceFill(['used_at' => now()])->save();
+            }
+
             return ['ok' => true, 'record' => $record];
         });
 
@@ -116,14 +129,13 @@ class OtpService extends BaseService
     }
 
     /**
-     * Verify and consume a code atomically.
+     * Verify and consume a code atomically inside a single locked transaction.
      *
      * @throws ValidationException
      */
     public function verify(User $user, VerificationCodeType $type, string $code): void
     {
-        $record = $this->check($user, $type, $code);
-        $record->forceFill(['used_at' => now()])->save();
+        $this->check($user, $type, $code, true);
     }
 
     protected function hash(User $user, VerificationCodeType $type, string $code): string

@@ -80,7 +80,7 @@ class CourseCertificate extends Model
     {
         $year = date('Y');
         do {
-            $suffix = str_pad((string) random_int(1000, 9999), 4, '0', STR_PAD_LEFT);
+            $suffix = strtoupper(bin2hex(random_bytes(5)));
             $number = "MTF-{$subjectPrefix}-{$year}-{$suffix}";
         } while (static::where('certificate_number', $number)->exists());
 
@@ -94,7 +94,11 @@ class CourseCertificate extends Model
         float $grade,
         string $date
     ): string {
-        $secret = config('app.key') ?: 'motafawweq_master_secret_2026';
+        $secret = (string) config('app.key');
+        if ($secret === '') {
+            throw new \RuntimeException('APP_KEY must be configured for certificate signing.');
+        }
+
         $normalizedDate = substr(trim($date), 0, 10);
         $payload = "{$certNumber}|{$teacherId}|{$studentName}|{$grade}|{$normalizedDate}";
 

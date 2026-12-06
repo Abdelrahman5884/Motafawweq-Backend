@@ -905,7 +905,11 @@ class CenterAttendanceService extends BaseService
                 $tokenHmac = $parts[5];
 
                 if ($tokenGroupId === $group->id && abs(time() - $tokenTimestamp) < 86400) {
-                    $expectedHmac = hash_hmac('sha256', "{$tokenGroupId}:{$tokenEnrollmentUuid}:{$tokenTimestamp}", (string) config('app.key'));
+                    $secret = (string) config('app.key');
+                    if ($secret === '') {
+                        return null;
+                    }
+                    $expectedHmac = hash_hmac('sha256', "{$tokenGroupId}:{$tokenEnrollmentUuid}:{$tokenTimestamp}", $secret);
                     if (hash_equals(strtolower($expectedHmac), strtolower($tokenHmac))) {
                         return GroupEnrollment::where('study_group_id', $group->id)
                             ->where('status', EnrollmentStatus::ENROLLED->value)
@@ -922,7 +926,10 @@ class CenterAttendanceService extends BaseService
         // 4. HMAC-signed Student Center Pass QR: MOTAFAWWEQ:ATT:{studentId}:{barcode}:{timestamp}:{hmac16}
         if (str_starts_with($clean, 'MOTAFAWWEQ:ATT:')) {
             $parts = explode(':', $trimmed);
-            $secret = (string) config('app.key', 'motafawweq-secret');
+            $secret = (string) config('app.key');
+            if ($secret === '') {
+                return null;
+            }
 
             if (count($parts) === 6 && is_numeric($parts[2])) {
                 $tokenStudentId = (int) $parts[2];

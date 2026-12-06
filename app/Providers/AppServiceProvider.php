@@ -90,7 +90,7 @@ class AppServiceProvider extends ServiceProvider
             ];
         });
 
-        // OTP sending / verification: 15 per minute, 100 per hour per user (or IP)
+        // OTP sending / verification: 15 per minute, 100 per hour per user (or email+IP), plus global per-IP ceiling
         RateLimiter::for('otp', function (Request $request) use ($tooMany) {
             $key = $request->user()?->id ?: strtolower((string) $request->input('email')).'|'.$request->ip();
             $response = $tooMany('messages.rate_limit_otp');
@@ -98,7 +98,15 @@ class AppServiceProvider extends ServiceProvider
             return [
                 Limit::perMinute(15)->by('otp-m:'.$key)->response($response),
                 Limit::perHour(100)->by('otp-h:'.$key)->response($response),
+                Limit::perMinute(20)->by('otp-ip:'.$request->ip())->response($response),
             ];
+        });
+
+        // Public certificate verification: strict per-IP limit to prevent serial enumeration
+        RateLimiter::for('certificate-verify', function (Request $request) use ($tooMany) {
+            return Limit::perMinute(20)
+                ->by('cert-verify:'.$request->ip())
+                ->response($tooMany('messages.rate_limit_api'));
         });
 
         // Token refresh: NAT-friendly per-IP ceiling (shared school/center Wi-Fi) + strict per-user limit

@@ -224,29 +224,46 @@ class LessonWorkspaceService extends BaseService
             ]);
         }
 
-        $labelAr = trim(strip_tags((string) ($node['labelAr'] ?? $node['label_ar'] ?? $node['label'] ?? 'مفهوم علمي')));
-        $labelEn = trim(strip_tags((string) ($node['labelEn'] ?? $node['label_en'] ?? $node['label'] ?? $labelAr)));
+        $scalarStr = static function (mixed $val, string $fallback = '', int $maxLen = 200): string {
+            if (! is_scalar($val)) {
+                return $fallback;
+            }
+
+            return mb_substr(trim(strip_tags((string) $val)), 0, $maxLen);
+        };
+
+        $rawLabelAr = $node['labelAr'] ?? $node['label_ar'] ?? $node['label'] ?? 'مفهوم علمي';
+        $labelAr = $scalarStr($rawLabelAr, 'مفهوم علمي', 200) ?: 'مفهوم علمي';
+        $rawLabelEn = $node['labelEn'] ?? $node['label_en'] ?? $node['label'] ?? $labelAr;
+        $labelEn = $scalarStr($rawLabelEn, $labelAr, 200) ?: $labelAr;
         $summaryAr = isset($node['summaryAr']) || isset($node['summary_ar']) || isset($node['detailsAr'])
-            ? trim(strip_tags((string) ($node['summaryAr'] ?? $node['summary_ar'] ?? $node['detailsAr'])))
+            ? $scalarStr($node['summaryAr'] ?? $node['summary_ar'] ?? $node['detailsAr'], '', 1000)
             : null;
-        $startSecs = isset($node['startSeconds']) || isset($node['start_seconds'])
-            ? max(0, (int) ($node['startSeconds'] ?? $node['start_seconds']))
-            : null;
+        $rawStart = $node['startSeconds'] ?? $node['start_seconds'] ?? null;
+        $startSecs = is_numeric($rawStart) ? max(0, (int) $rawStart) : null;
         $timestamp = isset($node['timestamp'])
-            ? trim(strip_tags((string) $node['timestamp']))
+            ? $scalarStr($node['timestamp'], '', 20)
             : ($startSecs !== null ? $this->formatTimestamp($startSecs) : null);
 
         $children = [];
-        if (! empty($node['children']) && is_array($node['children'])) {
+        if (array_key_exists('children', $node) && $node['children'] !== null) {
+            if (! is_array($node['children'])) {
+                throw ValidationException::withMessages([
+                    'tree_data' => [__('messages.concept_graph_invalid_children')],
+                ]);
+            }
             foreach ($node['children'] as $child) {
-                if (is_array($child)) {
-                    $children[] = $this->sanitizeAndValidateGraphNode($child, $depth + 1, $nodeCounter);
+                if (! is_array($child)) {
+                    throw ValidationException::withMessages([
+                        'tree_data' => [__('messages.concept_graph_invalid_children')],
+                    ]);
                 }
+                $children[] = $this->sanitizeAndValidateGraphNode($child, $depth + 1, $nodeCounter);
             }
         }
 
         return array_filter([
-            'id' => isset($node['id']) ? trim(strip_tags((string) $node['id'])) : 'node-'.$nodeCounter,
+            'id' => isset($node['id']) ? ($scalarStr($node['id'], '', 64) ?: 'node-'.$nodeCounter) : 'node-'.$nodeCounter,
             'label' => $labelAr,
             'labelAr' => $labelAr,
             'labelEn' => $labelEn,

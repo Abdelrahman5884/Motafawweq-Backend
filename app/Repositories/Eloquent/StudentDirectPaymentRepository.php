@@ -18,6 +18,8 @@ class StudentDirectPaymentRepository extends BaseRepository implements StudentDi
 
     public function getForTeacher(int $teacherId, array $filters = [], int $perPage = 25): LengthAwarePaginator
     {
+        $safePerPage = min(100, max(1, $perPage));
+
         $query = $this->model->newQuery()
             ->where('teacher_id', $teacherId)
             ->where('amount_egp', '>', 0)
@@ -26,7 +28,8 @@ class StudentDirectPaymentRepository extends BaseRepository implements StudentDi
             ->orderByDesc('id');
 
         if (! empty($filters['search'])) {
-            $s = trim((string) $filters['search']);
+            $raw = mb_substr(trim((string) $filters['search']), 0, 100);
+            $s = addcslashes($raw, '%_\\');
             $query->where(function ($q) use ($s) {
                 $q->where('student_name_ar', 'like', "%{$s}%")
                     ->orWhere('student_name_en', 'like', "%{$s}%")
@@ -44,7 +47,7 @@ class StudentDirectPaymentRepository extends BaseRepository implements StudentDi
             $query->where('status', $filters['status']);
         }
 
-        return $query->paginate($perPage);
+        return $query->paginate($safePerPage);
     }
 
     public function findByUuidForTeacher(string $uuid, int $teacherId): ?StudentDirectPayment

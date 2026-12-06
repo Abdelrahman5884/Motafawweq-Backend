@@ -25,7 +25,8 @@ class CourseCertificateRepository extends BaseRepository implements CourseCertif
             ->orderByDesc('id');
 
         if (! empty($filters['search'])) {
-            $s = trim((string) $filters['search']);
+            $raw = mb_substr(trim((string) $filters['search']), 0, 100);
+            $s = addcslashes($raw, '%_\\');
             $query->where(function ($q) use ($s) {
                 $q->where('student_name_ar', 'like', "%{$s}%")
                     ->orWhere('student_name_en', 'like', "%{$s}%")
@@ -38,13 +39,14 @@ class CourseCertificateRepository extends BaseRepository implements CourseCertif
         }
 
         if (! empty($filters['course_id']) && $filters['course_id'] !== 'all') {
-            $courseFilter = trim((string) $filters['course_id']);
-            $query->where(function ($q) use ($courseFilter) {
+            $courseFilter = mb_substr(trim((string) $filters['course_id']), 0, 100);
+            $escapedCourse = addcslashes($courseFilter, '%_\\');
+            $query->where(function ($q) use ($courseFilter, $escapedCourse) {
                 if (is_numeric($courseFilter)) {
                     $q->where('course_id', (int) $courseFilter);
                 }
                 $q->orWhereHas('course', fn ($c) => $c->where('uuid', $courseFilter))
-                    ->orWhere('course_name_ar', 'like', "%{$courseFilter}%");
+                    ->orWhere('course_name_ar', 'like', "%{$escapedCourse}%");
             });
         }
 
