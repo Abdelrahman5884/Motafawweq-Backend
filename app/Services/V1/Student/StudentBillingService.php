@@ -857,6 +857,12 @@ class StudentBillingService extends BaseService
                     ->where('status', InvoiceStatus::PENDING->value)
                     ->update(['status' => InvoiceStatus::FAILED->value]);
 
+                if (! empty($pending->coupon_code)) {
+                    DiscountCoupon::where('code', $pending->coupon_code)
+                        ->where('used_count', '>', 0)
+                        ->decrement('used_count');
+                }
+
                 $this->logSecurityEvent('student.subscription.request_cancelled', [
                     'student_id' => $student->id,
                     'subscription_uuid' => $pending->uuid,

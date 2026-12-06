@@ -795,6 +795,12 @@ class CenterBillingService extends BaseService
                 CenterInvoice::where('subscription_id', $pending->id)
                     ->where('status', InvoiceStatus::PENDING->value)
                     ->update(['status' => InvoiceStatus::FAILED->value]);
+
+                if (! empty($pending->coupon_code)) {
+                    DiscountCoupon::where('code', $pending->coupon_code)
+                        ->where('used_count', '>', 0)
+                        ->decrement('used_count');
+                }
             });
 
             $this->logSecurityEvent('center.subscription.request_cancelled', [

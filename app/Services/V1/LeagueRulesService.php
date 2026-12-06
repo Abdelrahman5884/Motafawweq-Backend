@@ -816,15 +816,22 @@ class LeagueRulesService
                 && (! $league->ends_at || $league->ends_at->gte($now));
 
             $deltaDays = $newStreakDays - $oldStreak;
+
+            // SECURITY: Enforce monotonic streak high-water mark per league so timezone oscillation
+            // (dipping streak from N+1 to N and back to N+1) cannot re-award +XP_STREAK_PER_DAY.
+            if ($deltaDays <= 0) {
+                continue;
+            }
+
             $updates = ['streak_days' => $newStreakDays];
 
-            if ($isLeagueActive && $deltaDays > 0) {
+            if ($isLeagueActive) {
                 $updates['xp_points'] = (int) $participant->xp_points + ($deltaDays * self::XP_STREAK_PER_DAY);
             }
 
             $participant->update($updates);
 
-            if ($isLeagueActive && $deltaDays !== 0) {
+            if ($isLeagueActive) {
                 $league->recalculateRanksAndMetrics();
             }
         }

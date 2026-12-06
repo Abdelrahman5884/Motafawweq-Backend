@@ -30,6 +30,7 @@ use App\Services\V1\LeagueRulesService;
 use App\Services\V1\Teacher\TeacherNotificationService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -328,7 +329,7 @@ class StudentGamificationService extends BaseService
         }
 
         foreach ($leagues as $league) {
-            if (app()->runningUnitTests() || \Illuminate\Support\Facades\Cache::add("league:sync:{$league->id}", 1, 60)) {
+            if (app()->runningUnitTests() || Cache::add("league:sync:{$league->id}", 1, 60)) {
                 $this->leagueRulesService->syncCourseLeague($league);
             }
         }
@@ -591,7 +592,9 @@ class StudentGamificationService extends BaseService
         ?StudentProfile $profile = null
     ): array {
         $profile ??= StudentProfile::where('student_id', $student->id)->first();
-        $timezone = $this->activityService->resolveTimezone($profile, $requestedTimezone);
+        // SECURITY: Pin weekly challenge boundaries to canonical server timezone (Africa/Cairo)
+        // so client-supplied timezone query parameters cannot replay weekly challenge XP across week boundaries.
+        $timezone = 'Africa/Cairo';
         $nowLocal = Carbon::now($timezone);
         $weekStartLocal = $nowLocal->copy()->startOfWeek(Carbon::SATURDAY)->startOfDay();
         $weekEndLocal = $weekStartLocal->copy()->addDays(7);
@@ -1667,7 +1670,7 @@ class StudentGamificationService extends BaseService
 
         $this->accessService->assertCanAccess($student, $league, (int) $league->teacher_id, $league->course_id ? (int) $league->course_id : null);
 
-        if (app()->runningUnitTests() || \Illuminate\Support\Facades\Cache::add("league:sync:{$league->id}", 1, 60)) {
+        if (app()->runningUnitTests() || Cache::add("league:sync:{$league->id}", 1, 60)) {
             $this->leagueRulesService->syncCourseLeague($league);
             $league->refresh();
         }
@@ -1932,7 +1935,7 @@ class StudentGamificationService extends BaseService
         $cacheTtl = $republicLeague->isConcluded() ? 86400 : 120;
         $rows = app()->runningUnitTests()
             ? $computeScorers()
-            : \Illuminate\Support\Facades\Cache::remember(
+            : Cache::remember(
                 "republic_league:standings:v1:{$republicLeague->id}",
                 now()->addSeconds($cacheTtl),
                 $computeScorers

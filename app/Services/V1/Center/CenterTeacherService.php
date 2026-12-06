@@ -259,11 +259,10 @@ class CenterTeacherService extends BaseService
                 $payload['settlement_rate'] = max(0.05, min(0.95, (float) ($data['settlement_rate'] ?? $data['settlementRate'])));
             }
             if (array_key_exists('status', $data) && in_array($data['status'], ['active', 'invited', 'suspended'], true)) {
-                $wantsActivateUnapprovedPlatformTeacher = $data['status'] === 'active'
-                    && $teacher->teacher_user_id !== null
-                    && in_array($teacher->status, ['invited', 'declined'], true);
+                $isUnapprovedPlatformTeacher = $teacher->teacher_user_id !== null
+                    && ($teacher->activated_at === null || in_array($teacher->status, ['invited', 'declined'], true));
 
-                if ($wantsActivateUnapprovedPlatformTeacher) {
+                if ($isUnapprovedPlatformTeacher && in_array($data['status'], ['active', 'suspended'], true)) {
                     throw ValidationException::withMessages([
                         'status' => ['لا يمكن تفعيل معلم مسجل بالمنصة قبل موافقته على الدعوة من حسابه.'],
                     ]);
@@ -408,7 +407,7 @@ class CenterTeacherService extends BaseService
             default => 'نشط',
         };
 
-        $hidePendingContact = $isPlatformLinked && $teacher->status === 'invited';
+        $hidePendingContact = $isPlatformLinked && ($teacher->activated_at === null || $teacher->status !== 'active');
         $rawPhone = (string) ($teacher->phone ?? '');
         $safePhone = $hidePendingContact && $rawPhone !== ''
             ? (mb_strlen($rawPhone) > 6 ? mb_substr($rawPhone, 0, 3).'****'.mb_substr($rawPhone, -3) : '****')

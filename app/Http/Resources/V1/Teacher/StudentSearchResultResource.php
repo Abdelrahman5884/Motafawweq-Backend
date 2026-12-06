@@ -21,7 +21,7 @@ class StudentSearchResultResource extends BaseJsonResource
 
         return [
             'id' => $this->id,
-            'studentCode' => $this->student_code,
+            'studentCode' => $isOwnStudent ? $this->student_code : null,
             'name' => $this->name,
             'nameAr' => $this->name,
             'nameEn' => $this->name,

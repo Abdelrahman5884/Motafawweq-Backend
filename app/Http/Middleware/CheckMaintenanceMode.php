@@ -42,14 +42,18 @@ class CheckMaintenanceMode
             return $next($request);
         }
 
-        // Allow authenticated Admin users seamlessly
+        // Allow authenticated active Admin users with valid, non-expired access tokens only
         $user = $request->user() ?? $request->user('sanctum');
         if (! $user && ($bearer = $request->bearerToken())) {
             $token = PersonalAccessToken::findToken($bearer);
-            $user = $token?->tokenable;
+            $isValidAccessToken = $token !== null
+                && ($token->expires_at === null || $token->expires_at->isFuture())
+                && $token->can('access')
+                && ! (method_exists($token, 'isRefresh') && $token->isRefresh());
+            $user = $isValidAccessToken ? $token->tokenable : null;
         }
 
-        if ($user && method_exists($user, 'isAdmin') && $user->isAdmin()) {
+        if ($user && method_exists($user, 'isAdmin') && $user->isAdmin() && (! method_exists($user, 'isActive') || $user->isActive())) {
             return $next($request);
         }
 

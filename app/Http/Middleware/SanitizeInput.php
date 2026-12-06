@@ -17,10 +17,15 @@ class SanitizeInput
     public const EXCEPT = [
         'password',
         'password_confirmation',
+        'passwordConfirmation',
         'current_password',
+        'currentPassword',
         'new_password',
+        'newPassword',
         'new_password_confirmation',
+        'newPasswordConfirmation',
         'refresh_token',
+        'refreshToken',
     ];
 
     /**

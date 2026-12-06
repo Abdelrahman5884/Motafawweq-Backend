@@ -42,8 +42,15 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        // Trust reverse proxies (Cloudflare Tunnel / Vercel Edge / Nginx) for accurate client IP & HTTPS detection
-        $middleware->trustProxies(at: '*');
+        // Trust reverse proxies only from explicit TRUSTED_PROXIES CIDR allowlist (never blind '*' in production)
+        $trustedProxies = env('TRUSTED_PROXIES');
+        if (is_string($trustedProxies) && trim($trustedProxies) !== '') {
+            $middleware->trustProxies(
+                at: trim($trustedProxies) === '*'
+                    ? '*'
+                    : array_values(array_filter(array_map('trim', explode(',', $trustedProxies))))
+            );
+        }
 
         // Enforce Locale, JSON, Security Headers, Sanitization & Maintenance Policy on all API requests
         $middleware->api(prepend: [

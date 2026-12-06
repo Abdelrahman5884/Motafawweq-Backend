@@ -580,28 +580,9 @@ class TeacherBillingService
             ];
         }
 
-        // Promotional platform coupons fallback
-        $knownCoupons = ['TEACHER2026', 'MOTAFAWWEQ2026', 'SALMA2026'];
-        if (in_array($clean, $knownCoupons, true)) {
-            $discountPct = 25;
-            $discountAmt = round($orderAmount * 0.25, 2);
-            $finalAmt = max(0.0, round($orderAmount - $discountAmt, 2));
-
-            return [
-                'isValid' => true,
-                'code' => $clean,
-                'couponCode' => $clean,
-                'discountPercent' => $discountPct,
-                'discountAmount' => $discountAmt,
-                'discountEgp' => $discountAmt,
-                'finalAmountEgp' => $finalAmt,
-                'messageAr' => "تم تطبيق كود الخصم بنجاح ({$discountPct}%)",
-            ];
-        }
-
         return [
             'isValid' => false,
-            'messageAr' => 'كود الخصم غير صحيح. جرب كود: TEACHER2026',
+            'messageAr' => 'كود الخصم غير صحيح أو غير مفعّل.',
             'discountPercent' => 0,
             'discountAmount' => 0.0,
             'discountEgp' => 0.0,
@@ -732,18 +713,10 @@ class TeacherBillingService
                 /** @var DiscountCoupon|null $dbCoupon */
                 $dbCoupon = DiscountCoupon::where('code', $cleanCode)->lockForUpdate()->first();
 
-                if ($dbCoupon) {
-                    if ($dbCoupon->isValid($basePrice)) {
-                        $discountAmount = $dbCoupon->calculateDiscount($basePrice);
-                        $appliedCoupon = $dbCoupon->code;
-                        $dbCoupon->increment('used_count');
-                    }
-                } else {
-                    $couponResult = $this->validateCoupon($cleanCode, $basePrice);
-                    if ($couponResult['isValid']) {
-                        $discountAmount = (float) $couponResult['discountAmount'];
-                        $appliedCoupon = $couponResult['couponCode'];
-                    }
+                if ($dbCoupon && $dbCoupon->isValid($basePrice)) {
+                    $discountAmount = $dbCoupon->calculateDiscount($basePrice);
+                    $appliedCoupon = $dbCoupon->code;
+                    $dbCoupon->increment('used_count');
                 }
             }
 
@@ -886,6 +859,12 @@ class TeacherBillingService
                 TeacherInvoice::where('subscription_id', $pending->id)
                     ->where('status', InvoiceStatus::PENDING->value)
                     ->update(['status' => InvoiceStatus::FAILED->value]);
+
+                if (! empty($pending->coupon_code)) {
+                    DiscountCoupon::where('code', $pending->coupon_code)
+                        ->where('used_count', '>', 0)
+                        ->decrement('used_count');
+                }
             });
 
             $this->logSecurityEvent('teacher.subscription.request_cancelled', [

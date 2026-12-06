@@ -165,6 +165,8 @@ class TeacherRosterService extends BaseService
         $myStudentIds = GroupEnrollment::query()
             ->join('study_groups', 'study_groups.id', '=', 'group_enrollments.study_group_id')
             ->where('study_groups.teacher_id', $teacher->id)
+            ->whereNull('study_groups.center_id')
+            ->where('group_enrollments.status', EnrollmentStatus::ENROLLED->value)
             ->whereNull('study_groups.deleted_at')
             ->whereNull('group_enrollments.deleted_at')
             ->distinct()
@@ -189,15 +191,16 @@ class TeacherRosterService extends BaseService
         } else {
             $cleanLower = mb_strtolower($clean);
             $cleanUpper = strtoupper($clean);
-            $builder->where(function ($q) use ($clean, $cleanLower, $cleanUpper, $myStudentIds) {
+            $escapedClean = addcslashes($clean, '%_\\');
+            $builder->where(function ($q) use ($escapedClean, $cleanLower, $cleanUpper, $myStudentIds) {
                 if (! empty($myStudentIds)) {
-                    $q->where(function ($own) use ($clean, $myStudentIds) {
+                    $q->where(function ($own) use ($escapedClean, $myStudentIds) {
                         $own->whereIn('id', $myStudentIds)
-                            ->where(function ($match) use ($clean) {
-                                $match->where('name', 'like', "%{$clean}%")
-                                    ->orWhere('email', 'like', "%{$clean}%")
-                                    ->orWhere('phone', 'like', "%{$clean}%")
-                                    ->orWhere('student_code', 'like', "%{$clean}%");
+                            ->where(function ($match) use ($escapedClean) {
+                                $match->where('name', 'like', "%{$escapedClean}%")
+                                    ->orWhere('email', 'like', "%{$escapedClean}%")
+                                    ->orWhere('phone', 'like', "%{$escapedClean}%")
+                                    ->orWhere('student_code', 'like', "%{$escapedClean}%");
                             });
                     });
                 }
@@ -270,7 +273,7 @@ class TeacherRosterService extends BaseService
                     'status' => EnrollmentStatus::PENDING,
                     'join_method' => JoinMethod::TEACHER_INVITE,
                     'student_name_override' => $data['name_ar'] ?? $studentUser->name,
-                    'student_phone_override' => $data['phone'] ?? $studentUser->phone,
+                    'student_phone_override' => $data['phone'] ?? null,
                     'parent_name_ar' => $data['parent_name_ar'] ?? $existing->parent_name_ar,
                     'parent_phone' => $data['parent_phone'] ?? $existing->parent_phone,
                     'requested_at' => now(),
@@ -284,7 +287,7 @@ class TeacherRosterService extends BaseService
                     'status' => EnrollmentStatus::PENDING,
                     'join_method' => JoinMethod::TEACHER_INVITE,
                     'student_name_override' => $data['name_ar'] ?? $studentUser->name,
-                    'student_phone_override' => $data['phone'] ?? $studentUser->phone,
+                    'student_phone_override' => $data['phone'] ?? null,
                     'parent_name_ar' => $data['parent_name_ar'] ?? null,
                     'parent_phone' => $data['parent_phone'] ?? null,
                     'requested_at' => now(),

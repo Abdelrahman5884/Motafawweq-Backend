@@ -24,6 +24,7 @@ use App\Services\V1\Teacher\TeacherNotificationService;
 use App\Support\MinistryCurriculumCatalog;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 class StudentExamTakingService extends BaseService
@@ -437,7 +438,7 @@ class StudentExamTakingService extends BaseService
                 $totalScore += $pointsAwarded;
 
                 $answerRows[] = [
-                    'uuid' => (string) \Illuminate\Support\Str::uuid(),
+                    'uuid' => (string) Str::uuid(),
                     'exam_submission_id' => $submission->id,
                     'exam_question_id' => $question->id,
                     'selected_index' => $selectedIndex,
@@ -662,13 +663,17 @@ class StudentExamTakingService extends BaseService
 
         if ($exam->teacher_id) {
             $riskLevel = $count >= 3 ? RiskLevel::HIGH : RiskLevel::MEDIUM;
-            StudentRiskSignal::create([
-                'teacher_id' => $exam->teacher_id,
-                'student_id' => $student->id,
-                'risk_level' => $riskLevel,
-                'risk_reasons_ar' => "خروج من شاشة الامتحان ({$count} مرات) أثناء أداء «{$exam->title_ar}»",
-                'status' => RiskSignalStatus::DETECTED,
-            ]);
+            StudentRiskSignal::updateOrCreate(
+                [
+                    'teacher_id' => $exam->teacher_id,
+                    'student_id' => $student->id,
+                ],
+                [
+                    'risk_level' => $riskLevel,
+                    'risk_reasons_ar' => "خروج من شاشة الامتحان ({$count} مرات) أثناء أداء «{$exam->title_ar}»",
+                    'status' => RiskSignalStatus::DETECTED,
+                ]
+            );
 
             app(TeacherNotificationService::class)->notify((int) $exam->teacher_id, TeacherNotificationType::AT_RISK_STUDENT_ALERT, [
                 'title_ar' => 'تنبيه مراقبة: خروج الطالب من نافذة الامتحان',

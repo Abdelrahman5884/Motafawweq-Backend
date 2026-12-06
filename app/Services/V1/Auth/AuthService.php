@@ -515,6 +515,16 @@ class AuthService extends BaseService
     {
         $allowed = array_intersect_key($data, array_flip(['name', 'phone', 'avatar']));
 
+        // SECURITY (M-1): Prevent users from assigning another user's local /storage/avatars/ path
+        if (isset($allowed['avatar']) && is_string($allowed['avatar'])) {
+            $newAvatar = trim($allowed['avatar']);
+            if ($newAvatar !== '' && stripos($newAvatar, '/storage/avatars/') !== false && $newAvatar !== $user->avatar) {
+                throw ValidationException::withMessages([
+                    'avatar' => ['لا يمكن تعيين مسار صورة محلي يخص مستخدماً آخر.'],
+                ]);
+            }
+        }
+
         return $this->userRepository->update($user->id, $allowed);
     }
 

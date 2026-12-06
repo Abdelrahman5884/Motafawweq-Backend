@@ -444,7 +444,7 @@ Route::prefix('v1')->group(function () {
                 Route::get('/gamification/challenges', [StudentGamificationController::class, 'weeklyChallenges'])
                     ->middleware(['throttle:student-read', 'student.plan:gamification']);
                 Route::post('/gamification/quiz-completed', [StudentGamificationController::class, 'recordQuizCompletion'])
-                    ->middleware('throttle:student-write');
+                    ->middleware(['throttle:student-write', 'student.plan:gamification']);
                 Route::get('/leagues/history', [StudentGamificationController::class, 'pastLeagues'])
                     ->middleware(['throttle:student-read', 'student.plan:leagues']);
                 Route::get('/certificates/eligibility', [StudentGamificationController::class, 'certificateEligibility'])
@@ -1155,16 +1155,21 @@ Route::prefix('v1')->group(function () {
                 Route::prefix('financials')->middleware('teacher.plan:financials')->group(function () {
                     Route::get('/', [TeacherFinancialController::class, 'index']);
                     Route::post('/payments/{uuid}/confirm', [TeacherFinancialController::class, 'confirm'])
-                        ->whereUuid('uuid');
+                        ->whereUuid('uuid')
+                        ->middleware(['throttle:financial-mutation', 'idempotent']);
                     Route::post('/payments/{uuid}/reject', [TeacherFinancialController::class, 'reject'])
-                        ->whereUuid('uuid');
+                        ->whereUuid('uuid')
+                        ->middleware(['throttle:financial-mutation', 'idempotent']);
                 });
 
                 Route::prefix('billing')->group(function () {
                     Route::get('/', [TeacherBillingController::class, 'index']);
-                    Route::post('/validate-coupon', [TeacherBillingController::class, 'validateCoupon']);
-                    Route::post('/subscribe', [TeacherBillingController::class, 'subscribe']);
-                    Route::post('/cancel', [TeacherBillingController::class, 'cancel']);
+                    Route::post('/validate-coupon', [TeacherBillingController::class, 'validateCoupon'])
+                        ->middleware('throttle:financial-mutation');
+                    Route::post('/subscribe', [TeacherBillingController::class, 'subscribe'])
+                        ->middleware(['throttle:financial-mutation', 'idempotent']);
+                    Route::post('/cancel', [TeacherBillingController::class, 'cancel'])
+                        ->middleware('throttle:financial-mutation');
                 });
             });
 

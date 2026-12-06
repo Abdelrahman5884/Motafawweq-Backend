@@ -5,6 +5,7 @@ namespace App\Repositories\Eloquent;
 use App\Models\StudyGroup;
 use App\Models\User;
 use App\Repositories\Contracts\StudyGroupRepositoryInterface;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 
@@ -18,6 +19,7 @@ class StudyGroupRepository extends BaseRepository implements StudyGroupRepositor
     public function getForTeacher(int $teacherId, array $filters = []): Collection
     {
         $query = $this->model->forTeacher($teacherId)
+            ->whereNull('center_id')
             ->with(['scheduleSlots', 'course:id,uuid,title_ar,title_en,subject_ar,grade_ar'])
             ->withCount([
                 'enrolledEnrollments as enrolled_count',
@@ -64,6 +66,10 @@ class StudyGroupRepository extends BaseRepository implements StudyGroupRepositor
 
         $group->assertOwnedBy($teacher);
 
+        if ($group->center_id !== null && ! $teacher->isAdmin()) {
+            throw new AuthorizationException(__('messages.forbidden_resource_owner'));
+        }
+
         return $group;
     }
 
@@ -77,6 +83,7 @@ class StudyGroupRepository extends BaseRepository implements StudyGroupRepositor
     public function countActiveForTeacher(int $teacherId): int
     {
         return $this->model->forTeacher($teacherId)
+            ->whereNull('center_id')
             ->where('status', 'active')
             ->count();
     }

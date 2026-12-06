@@ -571,14 +571,20 @@ class CenterGroupService extends BaseService
                     : JoinMethod::tryFrom((string) $e->join_method);
                 $methodValue = $methodEnum ? $methodEnum->value : (string) $e->join_method;
 
+                $isUnconsentedInvite = $methodValue === JoinMethod::TEACHER_INVITE->value;
+                $rawPhone = $e->student_phone_override ?: ($e->student?->phone ?? '');
+                $safePhone = $isUnconsentedInvite && $rawPhone !== ''
+                    ? (mb_strlen($rawPhone) > 5 ? mb_substr($rawPhone, 0, 3).'****'.mb_substr($rawPhone, -2) : '****')
+                    : $rawPhone;
+
                 return [
                     'id' => $e->uuid,
                     'enrollmentId' => $e->uuid,
                     'studentId' => $e->student_id,
-                    'studentCode' => $e->student?->student_code,
+                    'studentCode' => $isUnconsentedInvite ? null : $e->student?->student_code,
                     'nameAr' => $e->student_name_override ?: ($e->student?->name ?? 'طالب'),
-                    'phone' => $e->student_phone_override ?: ($e->student?->phone ?? ''),
-                    'email' => $e->student?->email ?? '',
+                    'phone' => $safePhone,
+                    'email' => $isUnconsentedInvite ? '' : ($e->student?->email ?? ''),
                     'avatar' => $e->student?->avatar ?: null,
                     'parentNameAr' => $e->parent_name_ar,
                     'parentPhone' => $e->parent_phone,
@@ -618,11 +624,12 @@ class CenterGroupService extends BaseService
             ->with(['parents:id,name,phone', 'studentProfile:student_id,grade_ar,school_name,parent_name,parent_phone']);
 
         if ($clean !== '') {
-            $builder->where(function ($q) use ($clean) {
-                $q->where('name', 'like', "%{$clean}%")
-                    ->orWhere('phone', 'like', "%{$clean}%")
-                    ->orWhere('email', 'like', "%{$clean}%")
-                    ->orWhere('student_code', 'like', "%{$clean}%");
+            $escapedClean = addcslashes($clean, '%_\\');
+            $builder->where(function ($q) use ($escapedClean) {
+                $q->where('name', 'like', "%{$escapedClean}%")
+                    ->orWhere('phone', 'like', "%{$escapedClean}%")
+                    ->orWhere('email', 'like', "%{$escapedClean}%")
+                    ->orWhere('student_code', 'like', "%{$escapedClean}%");
             });
         }
 
@@ -1165,15 +1172,21 @@ class CenterGroupService extends BaseService
         $paymentStatus = $e->payment_status ?: 'paid';
         $dueAmt = (float) ($e->due_amount_egp ?? 0);
 
+        $isPendingInvite = $e->status !== EnrollmentStatus::ENROLLED;
+        $rawPhone = $e->student_phone_override ?: ($e->student?->phone ?? '');
+        $safePhone = $isPendingInvite && $rawPhone !== ''
+            ? (mb_strlen($rawPhone) > 5 ? mb_substr($rawPhone, 0, 3).'****'.mb_substr($rawPhone, -2) : '****')
+            : $rawPhone;
+
         return [
             'id' => $e->uuid,
             'enrollmentId' => $e->uuid,
             'studentId' => $e->student_id,
-            'studentCode' => $e->student?->student_code,
+            'studentCode' => $isPendingInvite ? null : $e->student?->student_code,
             'name' => $e->student?->name ?: ($e->student_name_override ?: 'طالب'),
             'nameAr' => $e->student_name_override ?: ($e->student?->name ?? 'طالب'),
-            'phone' => $e->student_phone_override ?: ($e->student?->phone ?? ''),
-            'email' => $e->student?->email ?? '',
+            'phone' => $safePhone,
+            'email' => $isPendingInvite ? '' : ($e->student?->email ?? ''),
             'avatar' => $e->student?->avatar ?: null,
             'gradeAr' => $e->student?->studentProfile?->grade_ar ?: $group->grade_ar,
             'parentNameAr' => $e->parent_name_ar ?? '',
@@ -1366,7 +1379,7 @@ class CenterGroupService extends BaseService
 
         $teacher = $this->teacherService->findOwnedTeacher($center, (string) $uuid);
 
-        if ($teacher->teacher_user_id !== null && in_array($teacher->status, ['invited', 'declined'], true)) {
+        if ($teacher->teacher_user_id !== null && ($teacher->activated_at === null || $teacher->status !== 'active')) {
             throw ValidationException::withMessages([
                 'center_teacher_id' => ['لا يمكن إسناد مجموعة لهذا المعلم قبل موافقته على دعوة الانضمام للسنتر من حسابه.'],
             ]);

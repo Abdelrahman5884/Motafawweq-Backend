@@ -26,14 +26,20 @@ class PendingStudentResource extends BaseJsonResource
             ? $this->join_method
             : JoinMethod::tryFrom((string) $this->join_method);
 
+        // SECURITY (C-2): Mask unconsented student PII & secret student_code on unilateral teacher invitations
+        $isUnconsentedInvite = $methodEnum === JoinMethod::TEACHER_INVITE;
+        $safePhone = $isUnconsentedInvite && $phone !== ''
+            ? (mb_strlen($phone) > 5 ? mb_substr($phone, 0, 3).'****'.mb_substr($phone, -2) : '****')
+            : $phone;
+
         return [
             'id' => $this->uuid,
             'studentId' => $student?->id,
-            'studentCode' => $student?->student_code,
+            'studentCode' => $isUnconsentedInvite ? null : $student?->student_code,
             'name' => $nameEn,
             'nameAr' => $nameAr,
-            'email' => $student?->email,
-            'phone' => $phone,
+            'email' => $isUnconsentedInvite ? '' : $student?->email,
+            'phone' => $safePhone,
             'parentNameAr' => $parentName,
             'parentPhone' => $parentPhone,
             'method' => $methodEnum ? $methodEnum->labelAr() : 'كود الانضمام',

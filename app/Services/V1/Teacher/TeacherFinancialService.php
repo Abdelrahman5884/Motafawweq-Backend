@@ -16,6 +16,7 @@ use App\Services\V1\Student\StudentNotificationService;
 use App\Traits\HasSecurityAudit;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class TeacherFinancialService
 {
@@ -133,24 +134,40 @@ class TeacherFinancialService
         $enrolledGroup = null;
 
         DB::transaction(function () use ($payment, $teacher, $studyGroupUuid, &$enrolledGroup) {
+            /** @var StudentDirectPayment $lockedPayment */
+            $lockedPayment = StudentDirectPayment::where('id', $payment->id)->lockForUpdate()->firstOrFail();
+
+            if ($lockedPayment->status !== DirectPaymentStatus::PENDING) {
+                throw ValidationException::withMessages([
+                    'status' => ['لا يمكن تأكيد هذه الدفعة لأنها لم تعد في حالة قيد المراجعة.'],
+                ]);
+            }
+
             // Resolve target study group: explicit teacher override -> payment's linked group -> course's linked active group
+            // SECURITY: Restrict to personal teacher-owned groups (whereNull('center_id')).
             $targetGroup = null;
             if (! empty($studyGroupUuid)) {
                 $targetGroup = StudyGroup::where('uuid', $studyGroupUuid)
                     ->where('teacher_id', $teacher->id)
+                    ->whereNull('center_id')
                     ->where('status', 'active')
+                    ->when($lockedPayment->course_id, fn ($q) => $q->where(function ($sub) use ($lockedPayment) {
+                        $sub->where('course_id', $lockedPayment->course_id)->orWhereNull('course_id');
+                    }))
                     ->first();
             }
 
-            if (! $targetGroup && $payment->study_group_id) {
-                $targetGroup = StudyGroup::where('id', $payment->study_group_id)
+            if (! $targetGroup && $lockedPayment->study_group_id) {
+                $targetGroup = StudyGroup::where('id', $lockedPayment->study_group_id)
                     ->where('teacher_id', $teacher->id)
+                    ->whereNull('center_id')
                     ->first();
             }
 
-            if (! $targetGroup && $payment->course_id) {
-                $targetGroup = StudyGroup::where('course_id', $payment->course_id)
+            if (! $targetGroup && $lockedPayment->course_id) {
+                $targetGroup = StudyGroup::where('course_id', $lockedPayment->course_id)
                     ->where('teacher_id', $teacher->id)
+                    ->whereNull('center_id')
                     ->where('status', 'active')
                     ->orderBy('id')
                     ->first();
@@ -161,17 +178,17 @@ class TeacherFinancialService
                 'confirmed_at' => now(),
                 'rejection_reason' => null,
             ];
-            if ($targetGroup && (int) $payment->study_group_id !== (int) $targetGroup->id) {
+            if ($targetGroup && (int) $lockedPayment->study_group_id !== (int) $targetGroup->id) {
                 $updates['study_group_id'] = $targetGroup->id;
             }
-            $payment->update($updates);
+            $lockedPayment->update($updates);
 
             // Auto-enroll or activate student in linked study group
-            if ($targetGroup && $payment->student_id) {
+            if ($targetGroup && $lockedPayment->student_id) {
                 GroupEnrollment::updateOrCreate(
                     [
                         'study_group_id' => $targetGroup->id,
-                        'student_id' => $payment->student_id,
+                        'student_id' => $lockedPayment->student_id,
                     ],
                     [
                         'teacher_id' => $teacher->id,
@@ -254,10 +271,21 @@ class TeacherFinancialService
                 ? 'لم يتم قبول طلب التسجيل في المقرر من قبل المعلم.'
                 : 'تم رفض التحويل لعدم مطابقة بيانات الإيصال أو نقص المبلغ');
 
-        $payment->update([
-            'status' => DirectPaymentStatus::REJECTED,
-            'rejection_reason' => $finalReason,
-        ]);
+        DB::transaction(function () use ($payment, $finalReason): void {
+            /** @var StudentDirectPayment $lockedPayment */
+            $lockedPayment = StudentDirectPayment::where('id', $payment->id)->lockForUpdate()->firstOrFail();
+
+            if ($lockedPayment->status !== DirectPaymentStatus::PENDING) {
+                throw ValidationException::withMessages([
+                    'status' => ['لا يمكن رفض هذه الدفعة لأنها لم تعد في حالة قيد المراجعة.'],
+                ]);
+            }
+
+            $lockedPayment->update([
+                'status' => DirectPaymentStatus::REJECTED,
+                'rejection_reason' => $finalReason,
+            ]);
+        });
 
         $freshPayment = $payment->fresh(['student', 'course', 'studyGroup']);
 

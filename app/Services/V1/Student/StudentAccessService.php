@@ -53,7 +53,9 @@ class StudentAccessService extends BaseService
                 $q->where('student_id', $student->id)
                     ->where('status', EnrollmentStatus::ENROLLED);
             })
-            ->get(['id', 'teacher_id', 'course_id']);
+            ->get(['id', 'teacher_id', 'course_id', 'center_id']);
+
+        $activeEnrolledGroupIds = $enrolledGroups->pluck('id')->map(fn ($id) => (int) $id)->all();
 
         $confirmedPayments = StudentDirectPayment::query()
             ->where('student_id', $student->id)
@@ -61,16 +63,26 @@ class StudentAccessService extends BaseService
             ->get(['teacher_id', 'course_id', 'study_group_id']);
 
         $groupIds = array_values(array_unique(array_filter(array_merge(
-            $enrolledGroups->pluck('id')->all(),
-            $confirmedPayments->pluck('study_group_id')->all()
+            $activeEnrolledGroupIds,
+            $confirmedPayments
+                ->filter(fn ($p) => $p->study_group_id !== null && in_array((int) $p->study_group_id, $activeEnrolledGroupIds, true))
+                ->pluck('study_group_id')
+                ->all()
         ))));
 
-        // SECURITY (H-1): Only teacher-wide cohorts (course_id IS NULL) or teacher-wide payments (course_id IS NULL)
-        // grant teacher-wide access. Course-specific enrollments/payments MUST stay strictly scoped to their course_id
-        // so enrolling in one free/cheap course never bypasses paywalls on the teacher's other paid courses.
+        // SECURITY (H-1 / C-1): Only teacher-owned (center_id IS NULL) cohorts with course_id IS NULL
+        // or teacher-wide payments without a removed study_group grant teacher-wide access.
+        // Center-owned cohorts NEVER unlock a teacher's standalone paid online courses.
         $teacherIds = array_values(array_unique(array_filter(array_merge(
-            $enrolledGroups->filter(fn ($g) => $g->course_id === null)->pluck('teacher_id')->all(),
-            $confirmedPayments->filter(fn ($p) => $p->course_id === null)->pluck('teacher_id')->all()
+            $enrolledGroups
+                ->filter(fn ($g) => $g->course_id === null && $g->center_id === null)
+                ->pluck('teacher_id')
+                ->all(),
+            $confirmedPayments
+                ->filter(fn ($p) => $p->course_id === null
+                    && ($p->study_group_id === null || in_array((int) $p->study_group_id, $activeEnrolledGroupIds, true)))
+                ->pluck('teacher_id')
+                ->all()
         ))));
 
         $directCourseIds = array_values(array_unique(array_filter(array_merge(
@@ -149,6 +161,16 @@ class StudentAccessService extends BaseService
 
     public function canAccessLeague(User $student, CourseLeague $league): bool
     {
+        if (! $student->isStudent() || ! $student->isActive()) {
+            return false;
+        }
+
+        if ($league->study_group_id !== null) {
+            $entitlements = $this->getEntitlements($student);
+
+            return in_array((int) $league->study_group_id, $entitlements['group_ids'], true);
+        }
+
         return $this->canAccessTeacherContent($student, (int) $league->teacher_id, $league->course_id ? (int) $league->course_id : null);
     }
 

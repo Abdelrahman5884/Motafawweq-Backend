@@ -2,11 +2,13 @@
 
 namespace App\Services\V1\Center;
 
+use App\Enums\EnrollmentStatus;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Models\CenterBranch;
 use App\Models\CenterConnectedUser;
 use App\Models\CenterTeacher;
+use App\Models\GroupEnrollment;
 use App\Models\User;
 use App\Services\BaseService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -39,14 +41,16 @@ class CenterConnectService extends BaseService
             default => [UserRole::TEACHER->value, UserRole::STUDENT->value],
         };
 
+        $escapedClean = addcslashes($clean, '%_\\');
+
         $users = User::query()
             ->whereIn('role', $allowedRoles)
             ->where('status', UserStatus::ACTIVE->value)
-            ->where(function ($q) use ($clean) {
-                $q->where('name', 'like', "%{$clean}%")
-                    ->orWhere('phone', 'like', "%{$clean}%")
-                    ->orWhere('email', 'like', "%{$clean}%")
-                    ->orWhere('student_code', 'like', "%{$clean}%");
+            ->where(function ($q) use ($escapedClean) {
+                $q->where('name', 'like', "%{$escapedClean}%")
+                    ->orWhere('phone', 'like', "%{$escapedClean}%")
+                    ->orWhere('email', 'like', "%{$escapedClean}%")
+                    ->orWhere('student_code', 'like', "%{$escapedClean}%");
             })
             ->with([
                 'teacherProfile:user_id,subject_ar,rating',
@@ -66,7 +70,17 @@ class CenterConnectService extends BaseService
             ->get(['teacher_user_id', 'status'])
             ->keyBy('teacher_user_id');
 
-        return $users->map(function (User $u) use ($connectedIds, $teacherStatuses) {
+        $enrolledStudentIds = GroupEnrollment::query()
+            ->join('study_groups', 'study_groups.id', '=', 'group_enrollments.study_group_id')
+            ->where('study_groups.center_id', $center->id)
+            ->where('group_enrollments.status', EnrollmentStatus::ENROLLED->value)
+            ->whereNull('study_groups.deleted_at')
+            ->whereNull('group_enrollments.deleted_at')
+            ->whereIn('group_enrollments.student_id', $users->pluck('id')->all())
+            ->pluck('group_enrollments.student_id')
+            ->flip();
+
+        return $users->map(function (User $u) use ($connectedIds, $teacherStatuses, $enrolledStudentIds) {
             $isTeacher = $u->role === UserRole::TEACHER;
             $ct = $isTeacher ? $teacherStatuses->get($u->id) : null;
             $hasActiveOrPendingInvite = $ct !== null && in_array($ct->status, ['active', 'invited'], true);
@@ -76,16 +90,19 @@ class CenterConnectService extends BaseService
                     ? 'declined'
                     : ($connectedIds->has($u->id) || $ct?->status === 'active' ? 'active' : null));
 
-            $isConnectedActive = $connectionStatus === 'active';
-            // SECURITY (C-2): Do not expose raw PII or secret student_code to unlinked centers
+            // SECURITY (C-2): Students only reveal unmasked PII/student_code after consenting to ENROLLED status;
+            // Teachers only after explicitly accepting the center invitation (active).
+            $hasConsentedRelationship = $isTeacher
+                ? ($ct?->status === 'active')
+                : $enrolledStudentIds->has($u->id);
             $maskedPhone = $u->phone ? (substr($u->phone, 0, 3).'****'.substr($u->phone, -2)) : '';
 
             return [
                 'id' => $u->id,
                 'nameAr' => $u->name,
-                'email' => $isConnectedActive ? $u->email : '',
-                'phone' => $isConnectedActive ? ($u->phone ?? '') : $maskedPhone,
-                'studentCode' => $isConnectedActive ? $u->student_code : null,
+                'email' => $hasConsentedRelationship ? $u->email : '',
+                'phone' => $hasConsentedRelationship ? ($u->phone ?? '') : $maskedPhone,
+                'studentCode' => $hasConsentedRelationship ? $u->student_code : null,
                 'role' => $u->role?->value,
                 'roleAr' => $isTeacher ? 'معلم معتمد' : 'طالب مسجل',
                 'subjectAr' => $isTeacher ? ($u->teacherProfile?->subject_ar ?? '') : null,
@@ -347,9 +364,9 @@ class CenterConnectService extends BaseService
         // Check whether a connected student has actually consented by enrolling in a group owned by this center
         $studentEnrolledInCenter = false;
         if (! $isTeacher && $u) {
-            $studentEnrolledInCenter = \App\Models\GroupEnrollment::query()
+            $studentEnrolledInCenter = GroupEnrollment::query()
                 ->where('student_id', $u->id)
-                ->where('status', \App\Enums\EnrollmentStatus::ENROLLED->value)
+                ->where('status', EnrollmentStatus::ENROLLED->value)
                 ->whereHas('group', fn ($q) => $q->where('center_id', $conn->center_id))
                 ->exists();
         }

@@ -5,6 +5,7 @@ namespace Tests\Feature\Teacher;
 use App\Enums\BillingPeriod;
 use App\Enums\CertificateStatus;
 use App\Enums\DirectPaymentStatus;
+use App\Enums\EnrollmentStatus;
 use App\Enums\LeagueDuration;
 use App\Enums\LessonStatus;
 use App\Enums\PaymentMethod;
@@ -16,6 +17,7 @@ use App\Models\Course;
 use App\Models\CourseCertificate;
 use App\Models\CourseLeague;
 use App\Models\DiscountCoupon;
+use App\Models\GroupEnrollment;
 use App\Models\LeagueParticipant;
 use App\Models\Lesson;
 use App\Models\StudentDirectPayment;
@@ -76,7 +78,7 @@ class TeacherCertificatesAndFinancialsTest extends TestCase
         $teacher = $this->createTeacher();
         $student = $this->createStudent('عمر طارق القاضي', 'std.cert1@motafawweq.com');
 
-        $group = \App\Models\StudyGroup::create([
+        $group = StudyGroup::create([
             'teacher_id' => $teacher->id,
             'name_ar' => 'مجموعة الأحياء',
             'subject_ar' => 'الأحياء',
@@ -84,13 +86,18 @@ class TeacherCertificatesAndFinancialsTest extends TestCase
             'center_name' => 'أونلاين',
             'join_code' => 'CERT-SINGLE-1',
         ]);
-        \App\Models\GroupEnrollment::create([
+        GroupEnrollment::create([
             'study_group_id' => $group->id,
             'student_id' => $student->id,
             'student_name_ar' => $student->name,
-            'status' => \App\Enums\EnrollmentStatus::ENROLLED,
+            'status' => EnrollmentStatus::ENROLLED,
             'enrolled_at' => now(),
         ]);
+
+        DiscountCoupon::firstOrCreate(
+            ['code' => 'TEACHER2026'],
+            ['discount_percent' => 25, 'is_active' => true]
+        );
 
         Sanctum::actingAs($teacher, [TokenType::ACCESS->value]);
 
@@ -179,6 +186,11 @@ class TeacherCertificatesAndFinancialsTest extends TestCase
             'status' => CertificateStatus::VERIFIED,
         ]);
 
+        DiscountCoupon::firstOrCreate(
+            ['code' => 'TEACHER2026'],
+            ['discount_percent' => 25, 'is_active' => true]
+        );
+
         Sanctum::actingAs($teacher, [TokenType::ACCESS->value]);
 
         $response = $this->patchJson("/api/v1/teacher/certificates/{$cert->uuid}/revoke", [
@@ -241,7 +253,7 @@ class TeacherCertificatesAndFinancialsTest extends TestCase
         $std1 = $this->createStudent('ياسمين علي', 'yasmin.cert@motafawweq.com');
         $std2 = $this->createStudent('خالد حسن', 'khaled.cert@motafawweq.com');
 
-        $group = \App\Models\StudyGroup::create([
+        $group = StudyGroup::create([
             'teacher_id' => $teacher->id,
             'course_id' => $course->id,
             'name_ar' => 'مجموعة الفيزياء',
@@ -251,14 +263,19 @@ class TeacherCertificatesAndFinancialsTest extends TestCase
             'join_code' => 'CERT-GRP-1',
         ]);
         foreach ([$std1, $std2] as $st) {
-            \App\Models\GroupEnrollment::create([
+            GroupEnrollment::create([
                 'study_group_id' => $group->id,
                 'student_id' => $st->id,
                 'student_name_ar' => $st->name,
-                'status' => \App\Enums\EnrollmentStatus::ENROLLED,
+                'status' => EnrollmentStatus::ENROLLED,
                 'enrolled_at' => now(),
             ]);
         }
+
+        DiscountCoupon::firstOrCreate(
+            ['code' => 'TEACHER2026'],
+            ['discount_percent' => 25, 'is_active' => true]
+        );
 
         Sanctum::actingAs($teacher, [TokenType::ACCESS->value]);
 
@@ -362,6 +379,11 @@ class TeacherCertificatesAndFinancialsTest extends TestCase
             'tier' => 'Diamond',
         ]);
 
+        DiscountCoupon::firstOrCreate(
+            ['code' => 'TEACHER2026'],
+            ['discount_percent' => 25, 'is_active' => true]
+        );
+
         Sanctum::actingAs($teacher, [TokenType::ACCESS->value]);
 
         // 1. Course completion certificate MUST be blocked while student is at 50%
@@ -464,6 +486,11 @@ class TeacherCertificatesAndFinancialsTest extends TestCase
             'paid_at' => now(),
         ]);
 
+        DiscountCoupon::firstOrCreate(
+            ['code' => 'TEACHER2026'],
+            ['discount_percent' => 25, 'is_active' => true]
+        );
+
         Sanctum::actingAs($teacher, [TokenType::ACCESS->value]);
 
         $response = $this->getJson('/api/v1/teacher/financials');
@@ -499,6 +526,11 @@ class TeacherCertificatesAndFinancialsTest extends TestCase
             'status' => DirectPaymentStatus::PENDING,
             'paid_at' => now(),
         ]);
+
+        DiscountCoupon::firstOrCreate(
+            ['code' => 'TEACHER2026'],
+            ['discount_percent' => 25, 'is_active' => true]
+        );
 
         Sanctum::actingAs($teacher, [TokenType::ACCESS->value]);
 
@@ -588,6 +620,11 @@ class TeacherCertificatesAndFinancialsTest extends TestCase
             'max_uses' => 10,
         ]);
 
+        DiscountCoupon::firstOrCreate(
+            ['code' => 'TEACHER2026'],
+            ['discount_percent' => 25, 'is_active' => true]
+        );
+
         Sanctum::actingAs($teacher, [TokenType::ACCESS->value]);
 
         // 1. Fetch billing summary
@@ -608,7 +645,12 @@ class TeacherCertificatesAndFinancialsTest extends TestCase
             ->assertJsonPath('data.discountPercent', 50)
             ->assertJsonPath('data.discountAmount', 240);
 
-        // 3. Validate platform coupon (TEACHER2026)
+        // 3. Validate DB-managed platform coupon (TEACHER2026)
+        DiscountCoupon::firstOrCreate(
+            ['code' => 'TEACHER2026'],
+            ['discount_percent' => 25, 'is_active' => true]
+        );
+
         $teacher2026Response = $this->postJson('/api/v1/teacher/billing/validate-coupon', [
             'code' => 'TEACHER2026',
             'order_amount' => 480.0,
@@ -635,6 +677,11 @@ class TeacherCertificatesAndFinancialsTest extends TestCase
             'status' => UserStatus::ACTIVE,
             'email_verified_at' => now(),
         ]);
+
+        DiscountCoupon::firstOrCreate(
+            ['code' => 'TEACHER2026'],
+            ['discount_percent' => 25, 'is_active' => true]
+        );
 
         Sanctum::actingAs($teacher, [TokenType::ACCESS->value]);
 
