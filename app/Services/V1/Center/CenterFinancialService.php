@@ -74,6 +74,7 @@ class CenterFinancialService extends BaseService
         }
 
         $totalExpenses = (float) CenterExpense::forCenter($center->id)
+            ->when($onlyUnassignedBranch, fn ($q) => $q->whereNull('branch_id'))
             ->when($branchId !== null, fn ($q) => $q->where('branch_id', $branchId))
             ->whereBetween('expense_date', [$periodStart->toDateString(), $periodEnd->toDateString()])
             ->sum('amount_egp');
@@ -88,19 +89,22 @@ class CenterFinancialService extends BaseService
             : 0.0;
 
         $expensesByCategory = CenterExpense::forCenter($center->id)
+            ->when($onlyUnassignedBranch, fn ($q) => $q->whereNull('branch_id'))
             ->when($branchId !== null, fn ($q) => $q->where('branch_id', $branchId))
             ->whereBetween('expense_date', [$periodStart->toDateString(), $periodEnd->toDateString()])
-            ->get(['category', 'amount_egp'])
-            ->groupBy(fn ($e) => $e->category instanceof CenterExpenseCategory ? $e->category->value : (string) $e->category)
-            ->map(function ($items, $cat) {
-                $enum = CenterExpenseCategory::tryFrom((string) $cat) ?? CenterExpenseCategory::OTHER;
+            ->selectRaw('category, SUM(amount_egp) as total_egp, COUNT(*) as items_count')
+            ->groupBy('category')
+            ->get()
+            ->map(function ($row) {
+                $rawCat = $row->category instanceof CenterExpenseCategory ? $row->category->value : (string) $row->category;
+                $enum = CenterExpenseCategory::tryFrom($rawCat) ?? CenterExpenseCategory::OTHER;
 
                 return [
                     'category' => $enum->value,
                     'categoryAr' => $enum->labelAr(),
                     'categoryEn' => $enum->labelEn(),
-                    'totalEgp' => round((float) $items->sum('amount_egp'), 2),
-                    'count' => $items->count(),
+                    'totalEgp' => round((float) $row->total_egp, 2),
+                    'count' => (int) $row->items_count,
                 ];
             })
             ->values()
@@ -152,7 +156,8 @@ class CenterFinancialService extends BaseService
             $query->whereBetween('expense_date', [$start->toDateString(), $end->toDateString()]);
         }
 
-        return $query->get()
+        return $query->limit(500)
+            ->get()
             ->map(fn (CenterExpense $e) => $this->formatExpense($e))
             ->values()
             ->all();
@@ -435,19 +440,25 @@ class CenterFinancialService extends BaseService
             $branchId = $this->branchService->findOwnedBranch($center, $branchUuid)->id;
         }
 
-        $dues = GroupEnrollment::query()
+        $baseQuery = GroupEnrollment::query()
             ->where('status', EnrollmentStatus::ENROLLED->value)
             ->where('due_amount_egp', '>', 0)
             ->whereHas('group', function ($q) use ($center, $branchId, $onlyUnassignedBranch) {
                 $q->where('center_id', $center->id)
                     ->when($onlyUnassignedBranch, fn ($sub) => $sub->whereNull('center_branch_id'))
                     ->when($branchId !== null, fn ($sub) => $sub->where('center_branch_id', $branchId));
-            })
+            });
+
+        $totalOutstandingEgp = round((float) (clone $baseQuery)->sum('due_amount_egp'), 2);
+        $totalCount = (clone $baseQuery)->count();
+
+        $dues = (clone $baseQuery)
             ->with([
                 'student:id,name,phone,student_code',
                 'group:id,uuid,name_ar,subject_ar,center_name',
             ])
             ->orderByDesc('due_amount_egp')
+            ->limit(500)
             ->get();
 
         $items = $dues->map(function (GroupEnrollment $e) {
@@ -473,8 +484,8 @@ class CenterFinancialService extends BaseService
         })->values()->all();
 
         return [
-            'totalOutstandingEgp' => round((float) $dues->sum('due_amount_egp'), 2),
-            'count' => count($items),
+            'totalOutstandingEgp' => $totalOutstandingEgp,
+            'count' => $totalCount,
             'items' => $items,
         ];
     }

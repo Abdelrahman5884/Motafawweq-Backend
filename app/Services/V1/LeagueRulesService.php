@@ -824,22 +824,21 @@ class LeagueRulesService
             // timezone oscillation (dipping streak N+1 -> N -> N+1) cannot farm unlimited XP, while
             // still allowing genuine streak resets (e.g. 3 -> 1 after a missed day) to update display streak_days.
             if ($isLeagueActive && $deltaDays > 0) {
-                $todaySourceType = 'league_streak:'.Carbon::now('Africa/Cairo')->toDateString();
-                $alreadyCreditedToday = StudentXpLedger::query()
-                    ->where('student_id', $studentId)
-                    ->where('source_type', $todaySourceType)
-                    ->where('source_id', $league->id)
-                    ->exists();
-
-                if (! $alreadyCreditedToday) {
-                    $updates['xp_points'] = (int) $participant->xp_points + ($deltaDays * self::XP_STREAK_PER_DAY);
-                    StudentXpLedger::create([
+                $todaySourceType = 'league_streak:'.Carbon::now(StudentActivityService::DEFAULT_TIMEZONE)->toDateString();
+                $marker = StudentXpLedger::firstOrCreate(
+                    [
                         'student_id' => $studentId,
                         'source_type' => $todaySourceType,
                         'source_id' => $league->id,
+                    ],
+                    [
                         'points' => 0,
                         'reason_ar' => 'نقاط استمرارية الدوري اليومية',
-                    ]);
+                    ]
+                );
+
+                if ($marker->wasRecentlyCreated) {
+                    $updates['xp_points'] = (int) $participant->xp_points + ($deltaDays * self::XP_STREAK_PER_DAY);
                 }
             }
 

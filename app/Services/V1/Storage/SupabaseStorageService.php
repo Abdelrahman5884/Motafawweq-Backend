@@ -791,7 +791,6 @@ class SupabaseStorageService extends BaseService
             'image/jpeg' => 'jpg',
             'image/png' => 'png',
             'image/webp' => 'webp',
-            'image/svg+xml' => 'svg',
             'audio/mpeg' => 'mp3',
             'audio/mp3' => 'mp3',
             'audio/wav' => 'wav',

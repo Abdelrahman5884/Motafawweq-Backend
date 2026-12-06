@@ -212,6 +212,18 @@ class StudentExamTakingService extends BaseService
 
         if ($exam->starts_at && $exam->starts_at->isFuture()) {
             throw ValidationException::withMessages([
+                'exam' => [__('messages.exam_not_started_yet')],
+            ]);
+        }
+
+        if ($exam->questions->isEmpty()) {
+            throw ValidationException::withMessages([
+                'exam' => [__('messages.exam_has_no_questions')],
+            ]);
+        }
+
+        if ($exam->starts_at && $exam->starts_at->isFuture()) {
+            throw ValidationException::withMessages([
                 'exam' => ['لم يحن موعد بدء هذا الامتحان بعد.'],
             ]);
         }
@@ -333,6 +345,18 @@ class StudentExamTakingService extends BaseService
             ]);
         }
 
+        if ($exam->starts_at && $exam->starts_at->isFuture()) {
+            throw ValidationException::withMessages([
+                'exam' => [__('messages.exam_not_started_yet')],
+            ]);
+        }
+
+        if ($exam->questions->isEmpty()) {
+            throw ValidationException::withMessages([
+                'exam' => [__('messages.exam_has_no_questions')],
+            ]);
+        }
+
         $submitted = $this->transaction(function () use ($student, $exam, $data) {
             /** @var ExamSubmission|null $existing */
             $existing = ExamSubmission::where('exam_id', $exam->id)
@@ -349,8 +373,8 @@ class StudentExamTakingService extends BaseService
             $now = Carbon::now();
             $durationMinutes = max(5, (int) ($exam->duration_minutes ?: 30));
 
-            if ($existing && $existing->started_at) {
-                $startedAt = $existing->started_at;
+            if ($existing) {
+                $startedAt = $existing->started_at ?? $now;
                 if ($existing->expires_at && $now->greaterThan($existing->expires_at->copy()->addSeconds(60))) {
                     throw ValidationException::withMessages([
                         'exam' => ['انتهى الوقت المحدد للامتحان ولا يمكن قبول التسليم المتأخر.'],

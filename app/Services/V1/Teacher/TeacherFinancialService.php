@@ -50,9 +50,7 @@ class TeacherFinancialService
      */
     public function listCourseEnrollmentRequests(User $teacher, array $filters = []): array
     {
-        $hasFinancials = app(TeacherBillingService::class)
-            ->resolveActivePlanTier($teacher)
-            ->meets(TeacherPlanTier::requiredTierForFeature('financials'));
+        $hasFinancials = $this->hasFinancialsEntitlement($teacher);
 
         $baseQuery = StudentDirectPayment::query()
             ->where('teacher_id', $teacher->id)
@@ -138,15 +136,7 @@ class TeacherFinancialService
             throw (new ModelNotFoundException)->setModel(StudentDirectPayment::class, [$uuid]);
         }
 
-        // SECURITY: Paid direct payments require the teacher.plan:financials entitlement
-        if ((float) $payment->amount_egp > 0) {
-            $hasFinancials = app(TeacherBillingService::class)
-                ->resolveActivePlanTier($teacher)
-                ->meets(TeacherPlanTier::requiredTierForFeature('financials'));
-            if (! $hasFinancials) {
-                throw new AuthorizationException(__('messages.forbidden'));
-            }
-        }
+        $this->assertCanMutatePayment($teacher, $payment);
 
         $enrolledGroup = null;
 
@@ -280,15 +270,7 @@ class TeacherFinancialService
             throw (new ModelNotFoundException)->setModel(StudentDirectPayment::class, [$uuid]);
         }
 
-        // SECURITY: Paid direct payments require the teacher.plan:financials entitlement
-        if ((float) $payment->amount_egp > 0) {
-            $hasFinancials = app(TeacherBillingService::class)
-                ->resolveActivePlanTier($teacher)
-                ->meets(TeacherPlanTier::requiredTierForFeature('financials'));
-            if (! $hasFinancials) {
-                throw new AuthorizationException(__('messages.forbidden'));
-            }
-        }
+        $this->assertCanMutatePayment($teacher, $payment);
 
         $isFree = (float) $payment->amount_egp <= 0;
         $cleanReason = trim(strip_tags((string) ($reason ?? '')));
@@ -349,5 +331,19 @@ class TeacherFinancialService
         );
 
         return $freshPayment;
+    }
+
+    protected function hasFinancialsEntitlement(User $teacher): bool
+    {
+        return app(TeacherBillingService::class)
+            ->resolveActivePlanTier($teacher)
+            ->meets(TeacherPlanTier::requiredTierForFeature('financials'));
+    }
+
+    protected function assertCanMutatePayment(User $teacher, StudentDirectPayment $payment): void
+    {
+        if ((float) $payment->amount_egp > 0 && ! $this->hasFinancialsEntitlement($teacher)) {
+            throw new AuthorizationException(__('messages.forbidden'));
+        }
     }
 }

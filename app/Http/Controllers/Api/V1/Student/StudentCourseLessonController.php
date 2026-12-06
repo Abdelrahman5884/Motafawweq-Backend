@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Api\V1\Student;
 
+use App\Enums\CourseStatus;
+use App\Enums\LessonStatus;
 use App\Http\Controllers\Api\BaseApiController;
 use App\Http\Requests\V1\Student\RecordLessonProgressRequest;
 use App\Http\Requests\V1\Student\SaveLessonNoteRequest;
@@ -152,7 +154,13 @@ class StudentCourseLessonController extends BaseApiController
             return $this->forbiddenResponse(__('messages.invalid_signed_url'));
         }
 
-        $lesson = Lesson::where('uuid', $uuid)->firstOrFail();
+        $lesson = Lesson::with('course:id,status')->where('uuid', $uuid)->firstOrFail();
+        if (
+            $lesson->status !== LessonStatus::PUBLISHED
+            || ($lesson->course !== null && $lesson->course->status !== CourseStatus::PUBLISHED)
+        ) {
+            return $this->notFoundResponse(__('messages.not_found'));
+        }
         $disk = $lesson->media_disk ?? 'local';
 
         if (! $lesson->media_path || ! Storage::disk($disk)->exists($lesson->media_path)) {
@@ -219,7 +227,13 @@ class StudentCourseLessonController extends BaseApiController
             return $this->forbiddenResponse(__('messages.invalid_signed_url'));
         }
 
-        $lesson = Lesson::where('uuid', $uuid)->firstOrFail();
+        $lesson = Lesson::with('course:id,status')->where('uuid', $uuid)->firstOrFail();
+        if (
+            $lesson->status !== LessonStatus::PUBLISHED
+            || ($lesson->course !== null && $lesson->course->status !== CourseStatus::PUBLISHED)
+        ) {
+            return $this->notFoundResponse(__('messages.not_found'));
+        }
         $attachment = LessonAttachment::where('lesson_id', $lesson->id)
             ->where('uuid', $attachmentUuid)
             ->firstOrFail();
