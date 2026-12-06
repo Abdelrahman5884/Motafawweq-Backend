@@ -266,7 +266,7 @@ class SupabaseStorageService extends BaseService
         }
 
         // SECURITY: Inspect actual magic bytes of uploaded object to block spoofed MIME / active HTML/SVG uploads
-        $allowedMimes = $this->entityConfigs[$storedFile->entity_type]['mimes'] ?? [];
+        $allowedMimes = $this->entityConfigs[$storedFile->entity_type]['allowed_mimes'] ?? [];
         if ($allowedMimes !== []) {
             $sample = null;
             try {
@@ -413,7 +413,7 @@ class SupabaseStorageService extends BaseService
             $isGraded = HomeworkSubmission::query()
                 ->where('student_id', $storedFile->user_id)
                 ->where(function ($q) use ($storedFile) {
-                    $q->where('file_path', $storedFile->storage_path);
+                    $q->where('attachment_path', $storedFile->storage_path);
                     if ($storedFile->entity_id) {
                         $q->orWhere('uuid', $storedFile->entity_id);
                     }

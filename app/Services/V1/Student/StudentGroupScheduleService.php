@@ -645,7 +645,10 @@ class StudentGroupScheduleService extends BaseService
             : $canonicalStudentCode;
 
         $timestamp = now()->timestamp;
-        $secret = (string) config('app.key', 'motafawweq-secret');
+        $secret = (string) config('app.key');
+        if ($secret === '') {
+            throw new \RuntimeException('APP_KEY must be configured for attendance QR signing.');
+        }
         $signature = substr(hash_hmac('sha256', "{$student->id}|{$primaryBarcode}|{$timestamp}", $secret), 0, 16);
 
         return [

@@ -330,7 +330,7 @@ class SecurityAuditRemediationTest extends TestCase
             'uuid' => (string) Str::uuid(),
             'homework_id' => $homework->id,
             'student_id' => $student->id,
-            'file_path' => $storagePath,
+            'attachment_path' => $storagePath,
             'status' => 'graded',
             'score' => 18,
             'graded_at' => now(),
