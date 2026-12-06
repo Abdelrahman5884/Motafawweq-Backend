@@ -17,6 +17,7 @@ use App\Models\LeagueParticipant;
 use App\Models\StudentDailyActivity;
 use App\Models\StudentLessonProgress;
 use App\Models\StudentProfile;
+use App\Models\StudentXpLedger;
 use App\Models\User;
 use App\Services\V1\Student\StudentActivityService;
 use Carbon\Carbon;
@@ -817,21 +818,34 @@ class LeagueRulesService
 
             $deltaDays = $newStreakDays - $oldStreak;
 
-            // SECURITY: Enforce monotonic streak high-water mark per league so timezone oscillation
-            // (dipping streak from N+1 to N and back to N+1) cannot re-award +XP_STREAK_PER_DAY.
-            if ($deltaDays <= 0) {
-                continue;
-            }
-
             $updates = ['streak_days' => $newStreakDays];
 
-            if ($isLeagueActive) {
-                $updates['xp_points'] = (int) $participant->xp_points + ($deltaDays * self::XP_STREAK_PER_DAY);
+            // SECURITY: Award streak XP at most once per canonical Cairo calendar day per league so
+            // timezone oscillation (dipping streak N+1 -> N -> N+1) cannot farm unlimited XP, while
+            // still allowing genuine streak resets (e.g. 3 -> 1 after a missed day) to update display streak_days.
+            if ($isLeagueActive && $deltaDays > 0) {
+                $todaySourceType = 'league_streak:'.Carbon::now('Africa/Cairo')->toDateString();
+                $alreadyCreditedToday = StudentXpLedger::query()
+                    ->where('student_id', $studentId)
+                    ->where('source_type', $todaySourceType)
+                    ->where('source_id', $league->id)
+                    ->exists();
+
+                if (! $alreadyCreditedToday) {
+                    $updates['xp_points'] = (int) $participant->xp_points + ($deltaDays * self::XP_STREAK_PER_DAY);
+                    StudentXpLedger::create([
+                        'student_id' => $studentId,
+                        'source_type' => $todaySourceType,
+                        'source_id' => $league->id,
+                        'points' => 0,
+                        'reason_ar' => 'نقاط استمرارية الدوري اليومية',
+                    ]);
+                }
             }
 
             $participant->update($updates);
 
-            if ($isLeagueActive) {
+            if ($isLeagueActive && isset($updates['xp_points'])) {
                 $league->recalculateRanksAndMetrics();
             }
         }

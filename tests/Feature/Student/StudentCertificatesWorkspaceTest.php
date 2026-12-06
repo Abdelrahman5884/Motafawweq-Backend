@@ -275,15 +275,14 @@ class StudentCertificatesWorkspaceTest extends TestCase
 
         Sanctum::actingAs($student, [TokenType::ACCESS->value]);
 
-        // 1. Cross-course IDOR blocked with 403
+        // 1. Course and exam certificates are issued exclusively by teachers (self-claim blocked with 422)
         $this->postJson('/api/v1/student/certificates/claim', ['course_id' => $unsubscribedCourse->uuid])
-            ->assertForbidden();
+            ->assertUnprocessable();
 
-        // 2. Incomplete course rejected with 422
         $this->postJson('/api/v1/student/certificates/claim', ['course_id' => $course->uuid])
             ->assertUnprocessable();
 
-        // 3. Complete lesson 2 + add graded exam (94%) -> course becomes claimable!
+        // 2. Even after completing all lessons & scoring 94% on exam, self-claiming teacher/ministry tracks stays blocked (teacher-issued only)
         StudentLessonProgress::create([
             'student_id' => $student->id,
             'course_id' => $course->id,
@@ -316,60 +315,14 @@ class StudentCertificatesWorkspaceTest extends TestCase
 
         $wsBefore = $this->getJson('/api/v1/student/certificates/workspace');
         $wsBefore->assertOk();
-        $this->assertTrue($wsBefore->json('data.eligibility.teacher.eligible'));
-        $this->assertTrue($wsBefore->json('data.eligibility.ministry.eligible'));
-        $this->assertCount(1, $wsBefore->json('data.eligibility.teacher.claimableCourses'));
-        $this->assertSame($course->uuid, $wsBefore->json('data.eligibility.teacher.claimableCourses.0.courseId'));
 
-        // 4. Claim certificate -> creates real cryptographically signed CourseCertificate
-        $claimRes = $this->postJson('/api/v1/student/certificates/claim', ['course_id' => $course->uuid]);
-        $claimRes->assertCreated()
-            ->assertJsonPath('data.studentNameAr', 'منة الله كريم')
-            ->assertJsonPath('data.courseNameAr', 'الكيمياء العضوية المتقدمة')
-            ->assertJsonPath('data.instructorAr', 'د. أحمد الشافعي')
-            ->assertJsonPath('data.score', '94%')
-            ->assertJsonPath('data.completionRate', '100%');
-
-        $serial = $claimRes->json('data.serialId');
-        $this->assertNotEmpty($serial);
-
-        // 5. Public verification endpoint immediately validates the claimed certificate's HMAC signature
-        $this->getJson("/api/v1/verify-certificate/{$serial}")
-            ->assertOk()
-            ->assertJsonPath('data.isValid', true)
-            ->assertJsonPath('data.status', 'verified')
-            ->assertJsonPath('data.studentNameAr', 'منة الله كريم')
-            ->assertJsonPath('data.courseNameAr', 'الكيمياء العضوية المتقدمة');
-
-        // 6. Claiming again stays idempotent (no duplicate row) and claimableCourses is now empty
         $this->postJson('/api/v1/student/certificates/claim', ['course_id' => $course->uuid])
-            ->assertCreated()
-            ->assertJsonPath('data.serialId', $serial);
+            ->assertUnprocessable();
 
-        $this->assertSame(1, CourseCertificate::where('student_id', $student->id)->where('course_id', $course->id)->count());
-
-        $wsAfter = $this->getJson('/api/v1/student/certificates/workspace');
-        $wsAfter->assertOk();
-        $this->assertCount(0, $wsAfter->json('data.eligibility.teacher.claimableCourses'));
-        $this->assertCount(1, $wsAfter->json('data.certificates'));
-
-        // 7. Track 02 (ministry): Claim verified exam excellence certificate for the 94% graded exam!
-        $this->assertCount(1, $wsAfter->json('data.eligibility.ministry.claimableExams'));
-        $examClaim = $this->postJson('/api/v1/student/certificates/claim', [
+        $this->postJson('/api/v1/student/certificates/claim', [
             'track' => 'ministry',
             'target_id' => $exam->uuid,
-        ]);
-        $examClaim->assertCreated()
-            ->assertJsonPath('data.issuerType', 'ministry')
-            ->assertJsonPath('data.courseNameAr', 'امتحان شامل')
-            ->assertJsonPath('data.score', '94%');
-
-        $examSerial = $examClaim->json('data.serialId');
-        $this->getJson("/api/v1/verify-certificate/{$examSerial}")
-            ->assertOk()
-            ->assertJsonPath('data.isValid', true)
-            ->assertJsonPath('data.issuerType', 'ministry')
-            ->assertJsonPath('data.score', '94%');
+        ])->assertUnprocessable();
 
         // 8. Track 03 (league): Active course league is NOT claimable until league ends or teacher crowns it!
         $league = CourseLeague::create([
@@ -421,7 +374,7 @@ class StudentCertificatesWorkspaceTest extends TestCase
         ]);
         $leagueClaim->assertCreated()
             ->assertJsonPath('data.issuerType', 'league')
-            ->assertJsonPath('data.rankAr', 'المركز الأول 🥇')
+            ->assertJsonPath('data.rankAr', 'المركز الأول')
             ->assertJsonPath('data.pointsAr', '45 نقطة');
 
         $leagueSerial = $leagueClaim->json('data.serialId');
@@ -429,7 +382,7 @@ class StudentCertificatesWorkspaceTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.isValid', true)
             ->assertJsonPath('data.issuerType', 'league')
-            ->assertJsonPath('data.rankAr', 'المركز الأول 🥇');
+            ->assertJsonPath('data.rankAr', 'المركز الأول');
     }
 
     public function test_certificates_workspace_blocks_guests_and_non_students(): void

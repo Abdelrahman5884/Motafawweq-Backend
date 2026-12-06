@@ -924,13 +924,12 @@ Route::prefix('v1')->group(function () {
                     Route::get('/', [TeacherCourseController::class, 'index']);
                     Route::post('/', [TeacherCourseController::class, 'store'])
                         ->middleware('teacher.quota:courses');
-                    Route::get('/enrollment-requests', [TeacherCourseController::class, 'enrollmentRequests'])
-                        ->middleware('teacher.plan:financials');
+                    Route::get('/enrollment-requests', [TeacherCourseController::class, 'enrollmentRequests']);
                     Route::post('/enrollment-requests/{uuid}/approve', [TeacherCourseController::class, 'approveEnrollmentRequest'])
-                        ->middleware(['teacher.plan:financials', 'throttle:financial-mutation', 'idempotent'])
+                        ->middleware(['throttle:financial-mutation', 'idempotent'])
                         ->whereUuid('uuid');
                     Route::post('/enrollment-requests/{uuid}/reject', [TeacherCourseController::class, 'rejectEnrollmentRequest'])
-                        ->middleware(['teacher.plan:financials', 'throttle:financial-mutation', 'idempotent'])
+                        ->middleware(['throttle:financial-mutation', 'idempotent'])
                         ->whereUuid('uuid');
                     Route::get('/{uuid}', [TeacherCourseController::class, 'show'])
                         ->whereUuid('uuid');

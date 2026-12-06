@@ -56,7 +56,7 @@ class AdminRepublicLeagueAndNomineesTest extends TestCase
         if ($xp > 0) {
             StudentXpLedger::create([
                 'student_id' => $student->id,
-                'source_type' => 'teacher_league_bonus',
+                'source_type' => 'lesson_completed',
                 'source_id' => $student->id,
                 'points' => $xp,
                 'reason_ar' => 'نقاط تميز دوري الجمهورية',

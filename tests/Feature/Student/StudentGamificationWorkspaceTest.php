@@ -211,8 +211,8 @@ class StudentGamificationWorkspaceTest extends TestCase
             'ends_at' => Carbon::now()->addDays(29),
         ]);
 
-        // Complete 5 lessons this week -> completes wc-lessons (+50 XP)
-        for ($i = 1; $i <= 5; $i++) {
+        // Complete 8 lessons this week -> completes wc-lessons (+60 XP)
+        for ($i = 1; $i <= 8; $i++) {
             $lesson = Lesson::create([
                 'teacher_id' => $teacher->id,
                 'course_id' => $course->id,
@@ -253,8 +253,8 @@ class StudentGamificationWorkspaceTest extends TestCase
             'status' => ExamSubmissionStatus::SUBMITTED,
         ]);
 
-        // Submit 2 homeworks this week -> completes wc-homework (+30 XP)
-        for ($h = 1; $h <= 2; $h++) {
+        // Submit 3 homeworks this week -> completes wc-homework (+40 XP)
+        for ($h = 1; $h <= 3; $h++) {
             $hw = Homework::create([
                 'teacher_id' => $teacher->id,
                 'course_id' => $course->id,
@@ -282,42 +282,42 @@ class StudentGamificationWorkspaceTest extends TestCase
         $challenges = collect($res1->json('data.challenges'))->keyBy('id');
         $this->assertTrue($challenges['wc-lessons']['isCompleted']);
         $this->assertTrue($challenges['wc-lessons']['completed']);
-        $this->assertSame(50, $challenges['wc-lessons']['xpReward']);
+        $this->assertSame(60, $challenges['wc-lessons']['xpReward']);
         $this->assertSame('/student/courses', $challenges['wc-lessons']['link']);
         $this->assertSame('السبت', $challenges['wc-lessons']['resetDayAr']);
 
         $this->assertFalse($challenges['wc-exams']['isCompleted']);
         $this->assertSame(1, $challenges['wc-exams']['current']);
-        $this->assertSame(2, $challenges['wc-exams']['target']);
+        $this->assertSame(4, $challenges['wc-exams']['target']);
 
         // Ungraded exam must NOT satisfy wc-perfect
         $this->assertFalse($challenges['wc-perfect']['isCompleted']);
         $this->assertSame(0, $challenges['wc-perfect']['current']);
 
         $this->assertTrue($challenges['wc-homework']['isCompleted']);
-        $this->assertSame(30, $challenges['wc-homework']['xpReward']);
+        $this->assertSame(40, $challenges['wc-homework']['xpReward']);
         $this->assertSame('/student/homework', $challenges['wc-homework']['link']);
 
-        // Summary immediately includes newly awarded weekly challenge XP (50 + 30 = 80)
+        // Summary immediately includes newly awarded weekly challenge XP (60 + 40 = 100 -> Level 2)
         $summary = $res1->json('data.summary');
-        $this->assertSame(80, $summary['totalXp']);
-        $this->assertSame(1, $summary['level']);
-        $this->assertSame(80, $summary['xpInCurrentLevel']);
-        $this->assertSame(20, $summary['xpRemainingForNextLevel']);
-        $this->assertSame(80, $summary['levelProgressPercent']);
+        $this->assertSame(100, $summary['totalXp']);
+        $this->assertSame(2, $summary['level']);
+        $this->assertSame(0, $summary['xpInCurrentLevel']);
+        $this->assertSame(100, $summary['xpRemainingForNextLevel']);
+        $this->assertSame(0, $summary['levelProgressPercent']);
 
-        // Badges reflect real DB state: first-lesson & first-exam unlocked; lesson-explorer at 5/10; perfect-score locked
+        // Badges reflect real DB state: first-lesson & first-exam unlocked; lesson-explorer at 8/10; perfect-score locked
         $badges = collect($summary['badges'])->keyBy('id');
         $this->assertTrue($badges['first-lesson']['unlocked']);
         $this->assertFalse($badges['lesson-explorer']['unlocked']);
-        $this->assertSame(5, $badges['lesson-explorer']['current']);
+        $this->assertSame(8, $badges['lesson-explorer']['current']);
         $this->assertTrue($badges['first-exam']['unlocked']);
         $this->assertFalse($badges['perfect-score']['unlocked']);
 
         // Calling again must NEVER double-award XP (idempotent)
         $res2 = $this->getJson('/api/v1/student/gamification/workspace?timezone=Africa/Cairo');
         $res2->assertOk();
-        $this->assertSame(80, $res2->json('data.summary.totalXp'));
+        $this->assertSame(100, $res2->json('data.summary.totalXp'));
         $this->assertSame(2, StudentXpLedger::where('student_id', $student->id)->where('source_type', 'weekly_challenge')->count());
 
         // Weekly challenge XP must NEVER leak into the fresh teacher course league (stays at 0!)

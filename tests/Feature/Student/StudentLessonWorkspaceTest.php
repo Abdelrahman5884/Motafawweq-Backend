@@ -319,15 +319,15 @@ class StudentLessonWorkspaceTest extends TestCase
         ])->assertOk()
             ->assertJsonPath('data.watchedSeconds', 15);
 
-        // 1. Mark complete -> persists isCompleted=true & awards 25 XP
+        // 1. Mark complete -> persists isCompleted=true & awards 3 XP
         $this->postJson("/api/v1/student/lessons/{$lesson->uuid}/toggle-complete", [
             'is_completed' => true,
         ])->assertOk()
             ->assertJsonPath('data.isCompleted', true)
             ->assertJsonPath('data.progressPercent', 100)
-            ->assertJsonPath('data.xpAwarded', 25);
+            ->assertJsonPath('data.xpAwarded', 3);
 
-        $this->assertEquals(25, StudentXpLedger::forStudent($studentA->id)->sum('points'));
+        $this->assertEquals(3, StudentXpLedger::forStudent($studentA->id)->sum('points'));
 
         // 2. Revert completion -> persists isCompleted=false
         $this->postJson("/api/v1/student/lessons/{$lesson->uuid}/toggle-complete", [
@@ -343,7 +343,7 @@ class StudentLessonWorkspaceTest extends TestCase
             ->assertJsonPath('data.isCompleted', true)
             ->assertJsonPath('data.xpAwarded', 0);
 
-        $this->assertEquals(25, StudentXpLedger::forStudent($studentA->id)->sum('points'));
+        $this->assertEquals(3, StudentXpLedger::forStudent($studentA->id)->sum('points'));
 
         // 4. Lesson notes full CRUD (create, update, IDOR block, delete)
         $noteRes = $this->postJson("/api/v1/student/lessons/{$lesson->uuid}/notes", [

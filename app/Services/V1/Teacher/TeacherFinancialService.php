@@ -5,6 +5,7 @@ namespace App\Services\V1\Teacher;
 use App\Enums\DirectPaymentStatus;
 use App\Enums\EnrollmentStatus;
 use App\Enums\StudentNotificationType;
+use App\Enums\TeacherPlanTier;
 use App\Models\Course;
 use App\Models\GroupEnrollment;
 use App\Models\StudentDirectPayment;
@@ -14,6 +15,7 @@ use App\Repositories\Contracts\StudentDirectPaymentRepositoryInterface;
 use App\Services\V1\Student\StudentAccessService;
 use App\Services\V1\Student\StudentNotificationService;
 use App\Traits\HasSecurityAudit;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -48,9 +50,14 @@ class TeacherFinancialService
      */
     public function listCourseEnrollmentRequests(User $teacher, array $filters = []): array
     {
+        $hasFinancials = app(TeacherBillingService::class)
+            ->resolveActivePlanTier($teacher)
+            ->meets(TeacherPlanTier::requiredTierForFeature('financials'));
+
         $baseQuery = StudentDirectPayment::query()
             ->where('teacher_id', $teacher->id)
-            ->whereNotNull('course_id');
+            ->whereNotNull('course_id')
+            ->when(! $hasFinancials, fn ($q) => $q->where('amount_egp', '<=', 0));
 
         $counts = (clone $baseQuery)
             ->selectRaw('status, COUNT(*) as cnt')
@@ -129,6 +136,16 @@ class TeacherFinancialService
             );
 
             throw (new ModelNotFoundException)->setModel(StudentDirectPayment::class, [$uuid]);
+        }
+
+        // SECURITY: Paid direct payments require the teacher.plan:financials entitlement
+        if ((float) $payment->amount_egp > 0) {
+            $hasFinancials = app(TeacherBillingService::class)
+                ->resolveActivePlanTier($teacher)
+                ->meets(TeacherPlanTier::requiredTierForFeature('financials'));
+            if (! $hasFinancials) {
+                throw new AuthorizationException(__('messages.forbidden'));
+            }
         }
 
         $enrolledGroup = null;
@@ -261,6 +278,16 @@ class TeacherFinancialService
             );
 
             throw (new ModelNotFoundException)->setModel(StudentDirectPayment::class, [$uuid]);
+        }
+
+        // SECURITY: Paid direct payments require the teacher.plan:financials entitlement
+        if ((float) $payment->amount_egp > 0) {
+            $hasFinancials = app(TeacherBillingService::class)
+                ->resolveActivePlanTier($teacher)
+                ->meets(TeacherPlanTier::requiredTierForFeature('financials'));
+            if (! $hasFinancials) {
+                throw new AuthorizationException(__('messages.forbidden'));
+            }
         }
 
         $isFree = (float) $payment->amount_egp <= 0;

@@ -137,10 +137,17 @@ class StudentAiFeaturesTest extends TestCase
         $student = $this->createStudentWithPlan(StudentPlanTier::PRO);
         Sanctum::actingAs($student, [TokenType::ACCESS->value]);
 
+        $aiCourseRes = $this->postJson('/api/v1/student/ai-courses', [
+            'title_ar' => 'مقرر المراجعة الذكي',
+            'subject_ar' => 'الأحياء',
+        ])->assertCreated();
+        $aiCourseUuid = $aiCourseRes->json('data.id');
+
         // 1. Audio upload persists local file + returns cryptographic temporary signed mediaUrl
         $audioFile = UploadedFile::fake()->create('my-recording.webm', 120, 'audio/webm');
         $res = $this->post('/api/v1/student/converted-lectures', [
             'title_ar' => 'تسجيل المراجعة السريعة',
+            'ai_course_uuid' => $aiCourseUuid,
             'file' => $audioFile,
             'outputs' => ['graph', 'transcript', 'topics', 'quiz'],
         ], ['Idempotency-Key' => 'conv-audio-1'])->assertCreated();
@@ -157,6 +164,7 @@ class StudentAiFeaturesTest extends TestCase
         // 2. YouTube HTTPS URL accepted & dispatched to URL STT; SSRF localhost rejected
         $this->postJson('/api/v1/student/converted-lectures', [
             'title_ar' => 'محاضرة يوتيوب',
+            'ai_course_uuid' => $aiCourseUuid,
             'embed_url' => 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
             'outputs' => ['graph', 'transcript'],
         ], ['Idempotency-Key' => 'conv-url-1'])
@@ -166,6 +174,7 @@ class StudentAiFeaturesTest extends TestCase
 
         $this->postJson('/api/v1/student/converted-lectures', [
             'title_ar' => 'محاولة SSRF',
+            'ai_course_uuid' => $aiCourseUuid,
             'embed_url' => 'https://127.0.0.1/secret',
             'outputs' => ['transcript'],
         ], ['Idempotency-Key' => 'conv-url-ssrf'])->assertUnprocessable();
@@ -178,6 +187,7 @@ class StudentAiFeaturesTest extends TestCase
         );
         $this->post('/api/v1/student/converted-lectures', [
             'title_ar' => 'ملخص وورد',
+            'ai_course_uuid' => $aiCourseUuid,
             'file' => $docxFile,
             'outputs' => ['graph', 'topics', 'quiz'],
         ], ['Idempotency-Key' => 'conv-docx-1'])
@@ -490,6 +500,12 @@ class StudentAiFeaturesTest extends TestCase
         $student = $this->createStudentWithPlan(StudentPlanTier::PRO);
         Sanctum::actingAs($student, [TokenType::ACCESS->value]);
 
+        $aiCourseRes = $this->postJson('/api/v1/student/ai-courses', [
+            'title_ar' => 'مقرر الفيزياء الذكي',
+            'subject_ar' => 'الفيزياء',
+        ])->assertCreated();
+        $aiCourseUuid = $aiCourseRes->json('data.id');
+
         // 1. Upload Video + 2 Whiteboard Images + PDF in ONE combined request!
         $video = UploadedFile::fake()->create('lecture.mp4', 500, 'video/mp4');
         $img1 = UploadedFile::fake()->create('whiteboard-1.png', 100, 'image/png');
@@ -498,6 +514,7 @@ class StudentAiFeaturesTest extends TestCase
 
         $res = $this->post('/api/v1/student/converted-lectures', [
             'title_ar' => 'حصة الفيزياء كاملة بالصور والملخص',
+            'ai_course_uuid' => $aiCourseUuid,
             'files' => [$video, $img1, $img2, $pdf],
             'outputs' => ['graph', 'transcript', 'topics', 'quiz'],
         ], ['Idempotency-Key' => 'conv-multi-1'])->assertCreated();

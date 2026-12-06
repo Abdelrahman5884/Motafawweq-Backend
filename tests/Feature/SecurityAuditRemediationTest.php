@@ -20,6 +20,7 @@ use App\Models\LeagueParticipant;
 use App\Models\StoredFile;
 use App\Models\StudentDirectPayment;
 use App\Models\StudyGroup;
+use App\Models\TeacherSubscription;
 use App\Models\User;
 use App\Services\V1\LeagueRulesService;
 use App\Services\V1\Storage\SupabaseStorageService;
@@ -221,6 +222,16 @@ class SecurityAuditRemediationTest extends TestCase
     public function test_direct_payment_cannot_be_rejected_after_confirmation(): void
     {
         $teacher = $this->makeUser(UserRole::TEACHER);
+        TeacherSubscription::create([
+            'uuid' => (string) Str::uuid(),
+            'teacher_id' => $teacher->id,
+            'plan_tier' => 'plus',
+            'plan_name_ar' => 'بلس',
+            'amount_egp' => 100,
+            'status' => 'active',
+            'starts_at' => now()->subDay(),
+            'renews_at' => now()->addMonth(),
+        ]);
         $student = $this->makeUser(UserRole::STUDENT);
 
         $payment = StudentDirectPayment::create([
@@ -356,9 +367,31 @@ class SecurityAuditRemediationTest extends TestCase
     public function test_free_teacher_cannot_bypass_financials_plan_gate_via_course_enrollment_requests(): void
     {
         $teacher = $this->makeUser(UserRole::TEACHER);
+        $student = $this->makeUser(UserRole::STUDENT);
+        $course = Course::create([
+            'uuid' => (string) Str::uuid(),
+            'teacher_id' => $teacher->id,
+            'title_ar' => 'كورس مدفوع',
+            'status' => CourseStatus::PUBLISHED->value,
+        ]);
+        $paidRequest = StudentDirectPayment::create([
+            'uuid' => (string) Str::uuid(),
+            'teacher_id' => $teacher->id,
+            'student_id' => $student->id,
+            'course_id' => $course->id,
+            'student_name_ar' => $student->name,
+            'course_name_ar' => $course->title_ar,
+            'amount_egp' => 250,
+            'payment_method' => 'vodafone',
+            'reference_num' => 'PAID-GATE-1',
+            'status' => DirectPaymentStatus::PENDING->value,
+            'paid_at' => now(),
+        ]);
+
         Sanctum::actingAs($teacher, ['access', 'role:teacher']);
 
-        $this->getJson('/api/v1/teacher/courses/enrollment-requests')->assertStatus(403);
+        $this->postJson("/api/v1/teacher/courses/enrollment-requests/{$paidRequest->uuid}/approve")
+            ->assertStatus(403);
     }
 
     public function test_student_cannot_access_unpublished_draft_course(): void

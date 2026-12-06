@@ -14,9 +14,11 @@ use App\Enums\InvoiceStatus;
 use App\Enums\LessonStatus;
 use App\Enums\ParentNotificationType;
 use App\Enums\PaymentMethod;
+use App\Enums\StudentNotificationType;
 use App\Enums\StudentPlanTier;
 use App\Enums\TeacherNotificationType;
 use App\Enums\UserRole;
+use App\Enums\VerificationCodeType;
 use App\Models\CenterAbsenceAlert;
 use App\Models\CenterProfile;
 use App\Models\Course;
@@ -33,12 +35,16 @@ use App\Models\StudentInvoice;
 use App\Models\StudentLessonProgress;
 use App\Models\StudentRiskSignal;
 use App\Models\StudentSubscription;
+use App\Models\StudyGroup;
 use App\Models\User;
+use App\Notifications\Auth\VerifyEmailOtpNotification;
 use App\Services\BaseService;
+use App\Services\V1\Auth\OtpService;
 use App\Services\V1\Center\CenterNotificationService;
 use App\Services\V1\Student\StudentAccessService;
 use App\Services\V1\Student\StudentActivityService;
 use App\Services\V1\Student\StudentBillingService;
+use App\Services\V1\Student\StudentNotificationService;
 use App\Services\V1\Teacher\TeacherNotificationService;
 use Carbon\Carbon;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -323,7 +329,7 @@ class ParentPortalService extends BaseService
             'metadata' => ['childName' => $student->name, 'action' => 'linked'],
         ]);
 
-        app(\App\Services\V1\Student\StudentNotificationService::class)->notify((int) $student->id, \App\Enums\StudentNotificationType::SECURITY_ALERT, [
+        app(StudentNotificationService::class)->notify((int) $student->id, StudentNotificationType::SECURITY_ALERT, [
             'title_ar' => 'تنبيه أمني: تم ربط حساب ولي أمر بحسابك',
             'title_en' => 'Security Alert: Parent Account Linked',
             'body_ar' => "قام حساب ولي الأمر «{$parent->name}» بربط حسابه بحسابك باستخدام كود الطالب. إذا لم تتعرف على هذا الحساب تواصل مع الدعم فوراً.",
@@ -585,12 +591,12 @@ class ParentPortalService extends BaseService
                 if ($emailChanged && config('auth_security.require_email_verification', false)) {
                     $parent->forceFill(['email_verified_at' => null])->save();
                     try {
-                        $code = app(\App\Services\V1\Auth\OtpService::class)->generate(
+                        $code = app(OtpService::class)->generate(
                             $parent,
-                            \App\Enums\VerificationCodeType::EMAIL_VERIFICATION,
+                            VerificationCodeType::EMAIL_VERIFICATION,
                             request()?->ip()
                         );
-                        $parent->notify(new \App\Notifications\Auth\VerifyEmailOtpNotification(
+                        $parent->notify(new VerifyEmailOtpNotification(
                             $code,
                             (int) config('auth_security.otp.ttl_minutes', 10)
                         ));
@@ -1424,14 +1430,28 @@ class ParentPortalService extends BaseService
     ): array {
         $entitlements = $entitlements ?? $this->studentAccessService->getEntitlements($child);
 
-        $homeworks = (! empty($entitlements['teacher_ids']) || ! empty($entitlements['course_ids']))
+        $groupTeacherIds = ! empty($entitlements['group_ids'])
+            ? StudyGroup::query()
+                ->whereIn('id', $entitlements['group_ids'])
+                ->whereNotNull('teacher_id')
+                ->pluck('teacher_id')
+                ->unique()
+                ->all()
+            : [];
+
+        $homeworks = (! empty($entitlements['teacher_ids']) || ! empty($entitlements['course_ids']) || ! empty($groupTeacherIds))
             ? Homework::query()
-                ->where(function ($q) use ($entitlements): void {
+                ->where(function ($q) use ($entitlements, $groupTeacherIds): void {
                     if (! empty($entitlements['teacher_ids'])) {
                         $q->whereIn('teacher_id', $entitlements['teacher_ids']);
                     }
                     if (! empty($entitlements['course_ids'])) {
                         $q->orWhereIn('course_id', $entitlements['course_ids']);
+                    }
+                    if (! empty($groupTeacherIds)) {
+                        $q->orWhere(function ($sub) use ($groupTeacherIds): void {
+                            $sub->whereNull('course_id')->whereIn('teacher_id', $groupTeacherIds);
+                        });
                     }
                 })
                 ->with(['teacher:id,name', 'course:id,subject_ar,subject_en'])

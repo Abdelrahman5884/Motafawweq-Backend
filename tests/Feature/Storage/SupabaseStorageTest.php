@@ -180,8 +180,8 @@ class SupabaseStorageTest extends TestCase
         $fileId = $presignRes->json('data.file_id');
         $stored = StoredFile::where('uuid', $fileId)->firstOrFail();
 
-        // Simulate client successfully uploading directly to the storage disk
-        Storage::disk('supabase')->put($stored->storage_path, 'fake audio binary data');
+        // Simulate client successfully uploading valid MP3 bytes directly to the storage disk
+        Storage::disk('supabase')->put($stored->storage_path, "ID3\x03\x00\x00\x00\x00\x00\x00\xFF\xFB\x90\x00".str_repeat("\x00", 128));
 
         $confirmRes = $this->withToken($token)
             ->postJson('/api/v1/storage/confirm-upload', [

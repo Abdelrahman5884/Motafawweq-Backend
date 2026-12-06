@@ -3,6 +3,7 @@
 namespace Tests\Feature\Teacher;
 
 use App\Enums\BillingPeriod;
+use App\Enums\CourseStatus;
 use App\Enums\DayOfWeek;
 use App\Enums\EnrollmentStatus;
 use App\Enums\PaymentMethod;
@@ -435,7 +436,16 @@ class TeacherSubscriptionGatingTest extends TestCase
             ->assertJsonPath('data.activeSub.planTier', 'pro')
             ->assertJsonPath('data.activeSub.amountEgp', 150);
 
+        $proCourse = Course::create([
+            'teacher_id' => $teacher->id,
+            'title_ar' => 'مقرر برو بالذكاء الاصطناعي',
+            'subject_ar' => 'الفيزياء',
+            'grade_ar' => 'الصف الثالث الثانوي',
+            'status' => CourseStatus::PUBLISHED->value,
+        ]);
+
         $lessonRes = $this->postJson('/api/v1/teacher/lessons', [
+            'course_id' => $proCourse->uuid,
             'title_ar' => 'حصة برو بالذكاء الاصطناعي',
             'media_mode' => 'video',
             'ai_features_requested' => [

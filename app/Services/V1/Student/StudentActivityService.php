@@ -350,7 +350,8 @@ class StudentActivityService extends BaseService
             ? $profile->last_active_date->toDateString()
             : ($profile->last_active_date ? substr((string) $profile->last_active_date, 0, 10) : null);
 
-        if ($lastActiveStr === $todayDate && (int) $profile->current_streak_days > 0) {
+        // Only take the fast-path when streak >= 2 (a streak of 1 may have been reset today and must compute streakWasReset)
+        if ($lastActiveStr === $todayDate && (int) $profile->current_streak_days > 1) {
             if ($profile->isDirty()) {
                 $profile->save();
             }
