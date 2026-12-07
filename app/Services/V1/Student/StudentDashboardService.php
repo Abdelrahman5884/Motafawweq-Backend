@@ -49,7 +49,10 @@ class StudentDashboardService extends BaseService
                 ->where('status', CourseStatus::PUBLISHED)
                 ->with([
                     'teacher:id,name',
-                    'lessons' => fn ($q) => $q->where('status', LessonStatus::PUBLISHED)->orderBy('id'),
+                    'lessons' => fn ($q) => $q
+                        ->select(['id', 'uuid', 'course_id', 'title_ar', 'title_en', 'duration_seconds', 'duration_label', 'status', 'created_at'])
+                        ->where('status', LessonStatus::PUBLISHED)
+                        ->orderBy('id'),
                 ])
                 ->get()
             : collect();

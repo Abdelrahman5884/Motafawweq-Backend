@@ -59,9 +59,10 @@ class PlatformPublicController extends BaseApiController
             ];
         };
 
+        $cacheKey = app(\App\Services\V1\Admin\PlatformSettingsService::class)->cacheKey('public:landing:stats:v1');
         $data = app()->runningUnitTests()
             ? $build()
-            : Cache::remember('public:landing:stats:v1', now()->addSeconds(60), $build);
+            : Cache::remember($cacheKey, now()->addSeconds(60), $build);
 
         return $this->successResponse($data, __('messages.data_retrieved'));
     }

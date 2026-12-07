@@ -48,8 +48,10 @@ class SecurityHeaders
         // Content Security Policy (API-safe)
         $response->headers->set('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none';");
 
-        // Strictly prevent browser or proxy caching on privileged admin & auth responses
-        if ($request->is('api/v1/admin*') || $request->is('api/v1/auth*')) {
+        // Explicit HTTP caching policy: public catalog cacheable at CDN/browser, private/authenticated APIs never shared-cached
+        if ($request->is('api/v1/public/*') && $request->isMethod('GET') && $response->getStatusCode() === 200) {
+            $response->headers->set('Cache-Control', 'public, max-age=60, s-maxage=300, stale-while-revalidate=60');
+        } elseif ($request->is('api/v1/*') && ! $request->is('api/v1/media/*') && ! str_contains($request->path(), '/stream')) {
             $response->headers->set('Cache-Control', 'no-store, no-cache, must-revalidate, max-age=0, private');
             $response->headers->set('Pragma', 'no-cache');
             $response->headers->set('Expires', '0');

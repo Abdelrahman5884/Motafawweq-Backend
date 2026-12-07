@@ -1475,56 +1475,58 @@ Route::prefix('v1')->group(function () {
             });
         });
 
-    // Signed media & attachment streaming (authorized via cryptographic temporary signed URLs)
-    Route::prefix('teacher/lessons')->group(function () {
-        Route::get('/{uuid}/media/stream', [TeacherStudioController::class, 'streamMedia'])
-            ->whereUuid('uuid')
-            ->name('api.v1.teacher.lessons.media.stream');
-        Route::get('/{uuid}/attachments/{attachmentUuid}/stream', [TeacherStudioController::class, 'streamAttachment'])
-            ->whereUuid(['uuid', 'attachmentUuid'])
-            ->name('api.v1.teacher.lessons.attachments.stream');
-    });
+    // Signed media & attachment streaming (authorized via cryptographic temporary signed URLs + IP rate limit)
+    Route::middleware(['throttle:media-stream'])->group(function () {
+        Route::prefix('teacher/lessons')->group(function () {
+            Route::get('/{uuid}/media/stream', [TeacherStudioController::class, 'streamMedia'])
+                ->whereUuid('uuid')
+                ->name('api.v1.teacher.lessons.media.stream');
+            Route::get('/{uuid}/attachments/{attachmentUuid}/stream', [TeacherStudioController::class, 'streamAttachment'])
+                ->whereUuid(['uuid', 'attachmentUuid'])
+                ->name('api.v1.teacher.lessons.attachments.stream');
+        });
 
-    Route::prefix('media/student-lessons')->group(function () {
-        Route::get('/{uuid}/media/stream', [StudentCourseLessonController::class, 'streamMedia'])
-            ->whereUuid('uuid')
-            ->name('api.v1.student.lessons.media.stream');
-        Route::get('/{uuid}/attachments/{attachmentUuid}/stream', [StudentCourseLessonController::class, 'streamAttachment'])
-            ->whereUuid(['uuid', 'attachmentUuid'])
-            ->name('api.v1.student.lessons.attachments.stream');
-    });
+        Route::prefix('media/student-lessons')->group(function () {
+            Route::get('/{uuid}/media/stream', [StudentCourseLessonController::class, 'streamMedia'])
+                ->whereUuid('uuid')
+                ->name('api.v1.student.lessons.media.stream');
+            Route::get('/{uuid}/attachments/{attachmentUuid}/stream', [StudentCourseLessonController::class, 'streamAttachment'])
+                ->whereUuid(['uuid', 'attachmentUuid'])
+                ->name('api.v1.student.lessons.attachments.stream');
+        });
 
-    Route::prefix('media/student-converted-lectures')->group(function () {
-        Route::get('/{uuid}/media/stream', [StudentConvertedLectureController::class, 'streamMedia'])
-            ->whereUuid('uuid')
-            ->name('api.v1.student.converted-lectures.media.stream');
-        Route::get('/{uuid}/attachments/{attachmentId}/stream', [StudentConvertedLectureController::class, 'streamAttachment'])
-            ->whereUuid(['uuid', 'attachmentId'])
-            ->name('api.v1.student.converted-lectures.attachments.stream');
-    });
+        Route::prefix('media/student-converted-lectures')->group(function () {
+            Route::get('/{uuid}/media/stream', [StudentConvertedLectureController::class, 'streamMedia'])
+                ->whereUuid('uuid')
+                ->name('api.v1.student.converted-lectures.media.stream');
+            Route::get('/{uuid}/attachments/{attachmentId}/stream', [StudentConvertedLectureController::class, 'streamAttachment'])
+                ->whereUuid(['uuid', 'attachmentId'])
+                ->name('api.v1.student.converted-lectures.attachments.stream');
+        });
 
-    Route::prefix('media/student-homeworks')->group(function () {
-        Route::get('/{uuid}/attachment/stream', [StudentHomeworkController::class, 'streamHomeworkAttachment'])
-            ->whereUuid('uuid')
-            ->name('api.v1.student.homeworks.attachment.stream');
-        Route::get('/submissions/{submissionUuid}/attachment/stream', [StudentHomeworkController::class, 'streamSubmissionAttachment'])
-            ->whereUuid('submissionUuid')
-            ->name('api.v1.student.homeworks.submission.attachment.stream');
-    });
+        Route::prefix('media/student-homeworks')->group(function () {
+            Route::get('/{uuid}/attachment/stream', [StudentHomeworkController::class, 'streamHomeworkAttachment'])
+                ->whereUuid('uuid')
+                ->name('api.v1.student.homeworks.attachment.stream');
+            Route::get('/submissions/{submissionUuid}/attachment/stream', [StudentHomeworkController::class, 'streamSubmissionAttachment'])
+                ->whereUuid('submissionUuid')
+                ->name('api.v1.student.homeworks.submission.attachment.stream');
+        });
 
-    Route::prefix('media/teacher-homeworks')->group(function () {
-        Route::get('/{uuid}/attachment/stream', [TeacherHomeworkController::class, 'streamAttachment'])
-            ->whereUuid('uuid')
-            ->name('api.v1.teacher.homeworks.attachment.stream');
-        Route::get('/submissions/{submissionUuid}/attachment/stream', [TeacherHomeworkController::class, 'streamSubmissionAttachment'])
-            ->whereUuid('submissionUuid')
-            ->name('api.v1.teacher.homeworks.submission.attachment.stream');
-    });
+        Route::prefix('media/teacher-homeworks')->group(function () {
+            Route::get('/{uuid}/attachment/stream', [TeacherHomeworkController::class, 'streamAttachment'])
+                ->whereUuid('uuid')
+                ->name('api.v1.teacher.homeworks.attachment.stream');
+            Route::get('/submissions/{submissionUuid}/attachment/stream', [TeacherHomeworkController::class, 'streamSubmissionAttachment'])
+                ->whereUuid('submissionUuid')
+                ->name('api.v1.teacher.homeworks.submission.attachment.stream');
+        });
 
-    Route::prefix('media/admin/subscription-receipts')->group(function () {
-        Route::get('/{role}/{uuid}', [AdminFinancialController::class, 'streamSubscriptionReceipt'])
-            ->where(['role' => 'student|teacher|center'])
-            ->whereUuid('uuid')
-            ->name('api.v1.admin.subscriptions.receipt.stream');
+        Route::prefix('media/admin/subscription-receipts')->group(function () {
+            Route::get('/{role}/{uuid}', [AdminFinancialController::class, 'streamSubscriptionReceipt'])
+                ->where(['role' => 'student|teacher|center'])
+                ->whereUuid('uuid')
+                ->name('api.v1.admin.subscriptions.receipt.stream');
+        });
     });
 });

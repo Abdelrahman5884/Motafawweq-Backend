@@ -149,8 +149,13 @@ class ParentPortalTest extends TestCase
             ->assertStatus(422)
             ->assertJsonValidationErrors(['student_code']);
 
-        // Link student B by center barcode
-        $this->postJson('/api/v1/parent/children/link', ['student_code' => 'STD-001-0002-ABCDEF'], ['Idempotency-Key' => 'link-b'])
+        // Printed center barcode MUST be rejected for parent linking (A7/D1 security hardening)
+        $this->postJson('/api/v1/parent/children/link', ['student_code' => 'STD-001-0002-ABCDEF'], ['Idempotency-Key' => 'link-b-barcode'])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['student_code']);
+
+        // Link student B by their official student_code
+        $this->postJson('/api/v1/parent/children/link', ['student_code' => $studentB->student_code], ['Idempotency-Key' => 'link-b'])
             ->assertStatus(201)
             ->assertJsonPath('data.id', $studentB->id);
 

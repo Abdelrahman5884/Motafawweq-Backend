@@ -18,7 +18,7 @@ class GroupEnrollmentRepository extends BaseRepository implements GroupEnrollmen
     {
         $query = $this->model->where('study_group_id', $groupId)
             ->where('status', EnrollmentStatus::ENROLLED->value)
-            ->with(['student']);
+            ->with(['student:id,name,email,phone,student_code,avatar']);
 
         if (! empty($search)) {
             $this->applySearchFilter($query, trim($search));
@@ -31,7 +31,7 @@ class GroupEnrollmentRepository extends BaseRepository implements GroupEnrollmen
     {
         $query = $this->model->where('study_group_id', $groupId)
             ->where('status', EnrollmentStatus::PENDING->value)
-            ->with(['student']);
+            ->with(['student:id,name,email,phone,student_code,avatar']);
 
         if (! empty($search)) {
             $this->applySearchFilter($query, trim($search));

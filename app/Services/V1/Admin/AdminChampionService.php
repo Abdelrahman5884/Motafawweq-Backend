@@ -144,7 +144,12 @@ class AdminChampionService extends BaseService
                 ->limit(24)
                 ->get();
 
-            return $pinned->map(fn (PlatformChampion $c) => $c->toFrontendArray())->values()->all();
+            return $pinned->map(function (PlatformChampion $c): array {
+                $payload = $c->toFrontendArray();
+                unset($payload['studentId'], $payload['republicLeagueId']);
+
+                return $payload;
+            })->values()->all();
         });
     }
 

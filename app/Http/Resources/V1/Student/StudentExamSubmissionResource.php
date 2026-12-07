@@ -62,27 +62,29 @@ class StudentExamSubmissionResource extends BaseJsonResource
             }
         }
 
-        $leagueXpAwarded = 0;
-        if (isset($this->league_xp_runtime)) {
-            $leagueXpAwarded = (int) $this->league_xp_runtime;
-        } elseif (isset($this->xp_awarded_runtime)) {
-            $leagueXpAwarded = (int) $this->xp_awarded_runtime;
-        } elseif ($this->id && $this->student_id) {
-            $leagueXpAwarded = (int) StudentXpLedger::where('student_id', $this->student_id)
-                ->whereIn('source_type', ['exam_submitted', 'exam_essay_graded', 'exam_full_mark_bonus'])
+        $needLeagueXp = ! isset($this->league_xp_runtime) && ! isset($this->xp_awarded_runtime);
+        $needAchievementXp = ! isset($this->achievement_xp_runtime);
+        $xpBySource = [];
+
+        if (($needLeagueXp || $needAchievementXp) && $this->id && $this->student_id) {
+            $xpBySource = StudentXpLedger::where('student_id', $this->student_id)
                 ->where('source_id', $this->id)
-                ->sum('points');
+                ->whereIn('source_type', ['exam_submitted', 'exam_essay_graded', 'exam_full_mark_bonus', 'exam_achievement'])
+                ->selectRaw('source_type, SUM(points) as total_pts')
+                ->groupBy('source_type')
+                ->pluck('total_pts', 'source_type')
+                ->all();
         }
 
-        $achievementXpAwarded = 0;
-        if (isset($this->achievement_xp_runtime)) {
-            $achievementXpAwarded = (int) $this->achievement_xp_runtime;
-        } elseif ($this->id && $this->student_id) {
-            $achievementXpAwarded = (int) StudentXpLedger::where('student_id', $this->student_id)
-                ->where('source_type', 'exam_achievement')
-                ->where('source_id', $this->id)
-                ->sum('points');
-        }
+        $leagueXpAwarded = isset($this->league_xp_runtime)
+            ? (int) $this->league_xp_runtime
+            : (isset($this->xp_awarded_runtime)
+                ? (int) $this->xp_awarded_runtime
+                : (int) (($xpBySource['exam_submitted'] ?? 0) + ($xpBySource['exam_essay_graded'] ?? 0) + ($xpBySource['exam_full_mark_bonus'] ?? 0)));
+
+        $achievementXpAwarded = isset($this->achievement_xp_runtime)
+            ? (int) $this->achievement_xp_runtime
+            : (int) ($xpBySource['exam_achievement'] ?? 0);
         $xpAwarded = $leagueXpAwarded;
 
         $review = [];

@@ -56,6 +56,19 @@ return [
 
     /*
     |--------------------------------------------------------------------------
+    | Trusted Reverse Proxies
+    |--------------------------------------------------------------------------
+    |
+    | Explicit comma-separated CIDR/IP allowlist of reverse proxies (e.g.
+    | Nginx, Cloudflare, or local tunnel) whose X-Forwarded-* headers are
+    | trusted. Kept in config so `php artisan config:cache` preserves it.
+    |
+    */
+
+    'trusted_proxies' => env('TRUSTED_PROXIES', '127.0.0.1'),
+
+    /*
+    |--------------------------------------------------------------------------
     | Application Timezone
     |--------------------------------------------------------------------------
     |

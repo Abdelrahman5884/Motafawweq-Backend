@@ -14,6 +14,7 @@ use App\Http\Middleware\ForceJsonResponse;
 use App\Http\Middleware\SanitizeInput;
 use App\Http\Middleware\SecurityHeaders;
 use App\Http\Middleware\SetLocale;
+use App\Http\Middleware\TrustConfiguredProxies;
 use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -42,15 +43,11 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        // Trust reverse proxies only from explicit TRUSTED_PROXIES CIDR allowlist (never blind '*' in production)
-        $trustedProxies = env('TRUSTED_PROXIES');
-        if (is_string($trustedProxies) && trim($trustedProxies) !== '') {
-            $middleware->trustProxies(
-                at: trim($trustedProxies) === '*'
-                    ? '*'
-                    : array_values(array_filter(array_map('trim', explode(',', $trustedProxies))))
-            );
-        }
+        // Trust reverse proxies from cached config('app.trusted_proxies') — safe under `php artisan config:cache`
+        $middleware->replace(
+            \Illuminate\Http\Middleware\TrustProxies::class,
+            TrustConfiguredProxies::class
+        );
 
         // Enforce Locale, JSON, Security Headers, Sanitization & Maintenance Policy on all API requests
         $middleware->api(prepend: [

@@ -395,9 +395,11 @@ class AuthSecurityTest extends TestCase
     {
         $user = $this->makeUser();
 
+        // Unknown email returns generic 200 (anti-enumeration) without sending any reset OTP
         $this->postJson('/api/v1/auth/password/forgot', ['email' => 'ghost@motafawweq.test'])
-            ->assertStatus(422)
-            ->assertJsonValidationErrors('email');
+            ->assertOk()
+            ->assertJsonPath('data', null);
+        Notification::assertNothingSent();
 
         $this->postJson('/api/v1/auth/password/forgot', ['email' => 'user@motafawweq.test'])
             ->assertOk()

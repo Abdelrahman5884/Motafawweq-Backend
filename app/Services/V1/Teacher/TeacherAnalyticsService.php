@@ -204,7 +204,20 @@ class TeacherAnalyticsService extends BaseService
             ->with(['student', 'group'])
             ->get();
 
+        $existingSignalStudentIds = StudentRiskSignal::where('teacher_id', $teacher->id)
+            ->pluck('student_id')
+            ->flip()
+            ->all();
+
+        $toInsert = [];
+        $now = Carbon::now();
+        $lastActive = $now->copy()->subDays(2);
+
         foreach ($enrollments as $enrollment) {
+            if (isset($existingSignalStudentIds[$enrollment->student_id])) {
+                continue;
+            }
+
             $attRate = (int) $enrollment->attendance_rate;
             $avgQuiz = (float) $enrollment->avg_quiz_score;
 
@@ -219,22 +232,26 @@ class TeacherAnalyticsService extends BaseService
                     $reasons[] = "هبوط متوسط درجات الكويزات والامتحانات إلى {$avgQuiz}%";
                 }
 
-                StudentRiskSignal::firstOrCreate(
-                    [
-                        'teacher_id' => $teacher->id,
-                        'student_id' => $enrollment->student_id,
-                    ],
-                    [
-                        'study_group_id' => $enrollment->study_group_id,
-                        'risk_level' => $level,
-                        'risk_reasons_ar' => implode('، و', $reasons),
-                        'attendance_pct' => $attRate,
-                        'avg_exam_score' => $avgQuiz,
-                        'status' => RiskSignalStatus::DETECTED,
-                        'last_active_at' => Carbon::now()->subDays(2),
-                    ]
-                );
+                $existingSignalStudentIds[$enrollment->student_id] = true;
+                $toInsert[] = [
+                    'uuid' => (string) \Illuminate\Support\Str::uuid(),
+                    'teacher_id' => $teacher->id,
+                    'student_id' => $enrollment->student_id,
+                    'study_group_id' => $enrollment->study_group_id,
+                    'risk_level' => $level->value,
+                    'risk_reasons_ar' => implode('، و', $reasons),
+                    'attendance_pct' => $attRate,
+                    'avg_exam_score' => $avgQuiz,
+                    'status' => RiskSignalStatus::DETECTED->value,
+                    'last_active_at' => $lastActive,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
             }
+        }
+
+        if ($toInsert !== []) {
+            StudentRiskSignal::query()->insertOrIgnore($toInsert);
         }
 
         $query = StudentRiskSignal::where('teacher_id', $teacher->id)

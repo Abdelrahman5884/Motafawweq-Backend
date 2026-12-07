@@ -37,10 +37,11 @@ class PublicMarketplaceService
         $page = max(1, (int) ($filters['page'] ?? 1));
         $perPage = min(50, max(1, (int) ($filters['per_page'] ?? 12)));
 
+        $cacheKey = app(\App\Services\V1\Admin\PlatformSettingsService::class)->cacheKey(self::SNAPSHOT_CACHE_KEY);
         $snapshot = app()->runningUnitTests()
             ? $this->buildSnapshot()
             : Cache::remember(
-                self::SNAPSHOT_CACHE_KEY,
+                $cacheKey,
                 now()->addSeconds(self::SNAPSHOT_TTL_SECONDS),
                 fn (): array => $this->buildSnapshot()
             );

@@ -186,36 +186,52 @@ class StudentCourseLessonController extends BaseApiController
             }
         }
 
-        $content = Storage::disk($disk)->get($lesson->media_path);
-        $totalLength = strlen($content);
+        $totalLength = (int) Storage::disk($disk)->size($lesson->media_path);
         $rangeHeader = $request->header('Range');
+        $start = 0;
+        $end = max(0, $totalLength - 1);
+        $statusCode = 200;
 
-        if ($rangeHeader && preg_match('/bytes=(\d*)-(\d*)/i', $rangeHeader, $matches)) {
+        if ($rangeHeader && $totalLength > 0 && preg_match('/bytes=(\d*)-(\d*)/i', $rangeHeader, $matches)) {
             $start = $matches[1] !== '' ? (int) $matches[1] : 0;
             $end = $matches[2] !== '' ? (int) $matches[2] : ($totalLength - 1);
-            $start = max(0, min($start, max(0, $totalLength - 1)));
-            $end = max($start, min($end, max(0, $totalLength - 1)));
-            $length = ($end - $start) + 1;
-
-            return response(
-                substr($content, $start, $length),
-                206,
-                array_merge($headers, [
-                    'Accept-Ranges' => 'bytes',
-                    'Content-Range' => "bytes {$start}-{$end}/{$totalLength}",
-                    'Content-Length' => (string) $length,
-                ])
-            );
+            $start = max(0, min($start, $totalLength - 1));
+            $end = max($start, min($end, $totalLength - 1));
+            $statusCode = 206;
         }
 
-        return response(
-            $content,
-            200,
-            array_merge($headers, [
-                'Accept-Ranges' => 'bytes',
-                'Content-Length' => (string) $totalLength,
-            ])
-        );
+        $length = $totalLength > 0 ? (($end - $start) + 1) : 0;
+        $streamHeaders = array_merge($headers, [
+            'Accept-Ranges' => 'bytes',
+            'Content-Length' => (string) $length,
+        ]);
+        if ($statusCode === 206) {
+            $streamHeaders['Content-Range'] = "bytes {$start}-{$end}/{$totalLength}";
+        }
+
+        return response()->stream(function () use ($disk, $lesson, $start, $length): void {
+            $stream = Storage::disk($disk)->readStream($lesson->media_path);
+            if (! is_resource($stream)) {
+                return;
+            }
+            try {
+                if ($start > 0) {
+                    @fseek($stream, $start);
+                }
+                $remaining = $length;
+                while ($remaining > 0 && ! feof($stream)) {
+                    $chunk = fread($stream, min(65536, $remaining));
+                    if ($chunk === false || $chunk === '') {
+                        break;
+                    }
+                    echo $chunk;
+                    flush();
+                    $remaining -= strlen($chunk);
+                }
+            } finally {
+                fclose($stream);
+            }
+        }, $statusCode, $streamHeaders);
     }
 
     /**

@@ -106,6 +106,7 @@ class CourseLeague extends Model
 
     /**
      * Recalculate participant rankings, badges, tiers and movement arrows based on XP.
+     * Uses batched SQL CASE updates (1 query per 200 rows instead of N sequential UPDATEs).
      */
     public function recalculateRanksAndMetrics(): self
     {
@@ -114,8 +115,9 @@ class CourseLeague extends Model
             ->orderByDesc('xp_points')
             ->orderByDesc('streak_days')
             ->orderBy('id')
-            ->get();
+            ->get(['id', 'rank', 'xp_points', 'streak_days']);
 
+        $rows = [];
         $rank = 1;
         foreach ($participants as $participant) {
             $prev = $participant->rank;
@@ -140,15 +142,81 @@ class CourseLeague extends Model
                 default => 'منافس نشط',
             };
 
-            $participant->update([
-                'previous_rank' => $prev,
+            $rows[] = [
+                'id' => (int) $participant->id,
+                'previous_rank' => $prev !== null ? (int) $prev : null,
                 'rank' => $newRank,
                 'movement' => $movement,
                 'tier' => $tier,
                 'badge_title_ar' => $badge,
-            ]);
+            ];
 
             $rank++;
+        }
+
+        if ($rows !== []) {
+            $now = now()->toDateTimeString();
+            foreach (array_chunk($rows, 200) as $chunk) {
+                $ids = [];
+                $prevCases = [];
+                $rankCases = [];
+                $moveCases = [];
+                $tierCases = [];
+                $badgeCases = [];
+                $bindingsPrev = [];
+                $bindingsRank = [];
+                $bindingsMove = [];
+                $bindingsTier = [];
+                $bindingsBadge = [];
+
+                foreach ($chunk as $r) {
+                    $ids[] = $r['id'];
+                    if ($r['previous_rank'] === null) {
+                        $prevCases[] = 'WHEN ? THEN NULL';
+                        $bindingsPrev[] = $r['id'];
+                    } else {
+                        $prevCases[] = 'WHEN ? THEN ?';
+                        $bindingsPrev[] = $r['id'];
+                        $bindingsPrev[] = $r['previous_rank'];
+                    }
+                    $rankCases[] = 'WHEN ? THEN ?';
+                    $bindingsRank[] = $r['id'];
+                    $bindingsRank[] = $r['rank'];
+
+                    $moveCases[] = 'WHEN ? THEN ?';
+                    $bindingsMove[] = $r['id'];
+                    $bindingsMove[] = $r['movement'];
+
+                    $tierCases[] = 'WHEN ? THEN ?';
+                    $bindingsTier[] = $r['id'];
+                    $bindingsTier[] = $r['tier'];
+
+                    $badgeCases[] = 'WHEN ? THEN ?';
+                    $bindingsBadge[] = $r['id'];
+                    $bindingsBadge[] = $r['badge_title_ar'];
+                }
+
+                $placeholders = implode(',', array_fill(0, count($ids), '?'));
+                $sql = sprintf(
+                    'UPDATE league_participants SET previous_rank = CASE id %s END, `rank` = CASE id %s END, movement = CASE id %s END, tier = CASE id %s END, badge_title_ar = CASE id %s END, updated_at = ? WHERE id IN (%s)',
+                    implode(' ', $prevCases),
+                    implode(' ', $rankCases),
+                    implode(' ', $moveCases),
+                    implode(' ', $tierCases),
+                    implode(' ', $badgeCases),
+                    $placeholders
+                );
+
+                \Illuminate\Support\Facades\DB::update($sql, array_merge(
+                    $bindingsPrev,
+                    $bindingsRank,
+                    $bindingsMove,
+                    $bindingsTier,
+                    $bindingsBadge,
+                    [$now],
+                    $ids
+                ));
+            }
         }
 
         $this->update([

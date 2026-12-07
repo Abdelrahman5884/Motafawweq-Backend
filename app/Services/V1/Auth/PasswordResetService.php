@@ -33,14 +33,14 @@ class PasswordResetService extends BaseService
     {
         $user = $this->userRepository->findByEmail($email);
 
-        if (! $user) {
-            throw ValidationException::withMessages([
-                'email' => [__('messages.email_not_found')],
+        if (! $user || $user->status === UserStatus::SUSPENDED) {
+            // Anti-enumeration: never disclose whether an email exists or is suspended
+            $this->logSecurityEvent('PASSWORD_RESET_SILENT_IGNORE', [
+                'email_hash' => hash('sha256', strtolower(trim($email))),
+                'reason' => ! $user ? 'not_found' : 'suspended',
             ]);
-        }
 
-        if ($user->status === UserStatus::SUSPENDED) {
-            throw AuthSecurityException::accountSuspended();
+            return;
         }
 
         $code = $this->otpService->generate($user, VerificationCodeType::PASSWORD_RESET, $ip);

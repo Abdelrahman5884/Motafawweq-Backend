@@ -847,10 +847,11 @@ class TeacherRosterService extends BaseService
         $safeEmail = 'std_'.time().'_'.Str::random(5).'@student.motafawweq.local';
 
         do {
-            $studentCode = 'STD-'.random_int(100000, 999999);
+            $studentCode = 'STD-'.strtoupper(Str::random(6));
         } while (User::where('student_code', $studentCode)->exists());
 
-        return User::create([
+        $user = new User();
+        $user->forceFill([
             'name' => $name,
             'email' => $safeEmail,
             'phone' => $phone !== '' ? $phone : '010'.random_int(10000000, 99999999),
@@ -860,6 +861,9 @@ class TeacherRosterService extends BaseService
             'student_code' => $studentCode,
             'email_verified_at' => now(),
         ]);
+        $user->save();
+
+        return $user;
     }
 
     /**

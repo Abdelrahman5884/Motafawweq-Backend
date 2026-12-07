@@ -276,17 +276,6 @@ class ParentPortalService extends BaseService
             ->with('studentProfile')
             ->first();
 
-        if (! $student) {
-            $enrollment = GroupEnrollment::query()
-                ->whereRaw('UPPER(student_barcode) = ?', [$normalized])
-                ->with(['student.studentProfile'])
-                ->first();
-
-            if ($enrollment?->student && $enrollment->student->isStudent()) {
-                $student = $enrollment->student;
-            }
-        }
-
         if (! $student || ! $student->isActive()) {
             throw ValidationException::withMessages([
                 'student_code' => [__('messages.parent.child_code_not_found')],
@@ -300,6 +289,19 @@ class ParentPortalService extends BaseService
         if ($alreadyLinked) {
             throw ValidationException::withMessages([
                 'student_code' => [__('messages.parent.child_already_linked')],
+            ]);
+        }
+
+        // Security cap (A7/D1): limit linked guardians per student to max 2 accounts
+        $linkedParentsCount = \Illuminate\Support\Facades\DB::table('parent_student')
+            ->where('student_id', $student->id)
+            ->count();
+
+        if ($linkedParentsCount >= 2) {
+            throw ValidationException::withMessages([
+                'student_code' => [app()->getLocale() === 'ar'
+                    ? 'وصل هذا الطالب للحد الأقصى لعدد حسابات أولياء الأمور المرتبطة (حسابين).'
+                    : 'This student has reached the maximum number of linked guardian accounts (2).'],
             ]);
         }
 
@@ -1338,9 +1340,33 @@ class ParentPortalService extends BaseService
                 ->all()
             : [];
 
-        $higherCountCache = [];
+        // Preload graded scores per exam in 1 batched query (eliminates up to 200 N+1 rank COUNT queries)
+        $gradedExamIds = $submissions
+            ->filter(function (ExamSubmission $s): bool {
+                $st = $s->status instanceof ExamSubmissionStatus ? $s->status->value : (string) $s->status;
 
-        $items = $submissions->map(function (ExamSubmission $sub) use ($cohortCountByExam, &$higherCountCache) {
+                return $st === ExamSubmissionStatus::GRADED->value && $s->score !== null;
+            })
+            ->pluck('exam_id')
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        $scoresByExam = [];
+        if ($gradedExamIds !== []) {
+            $allScores = ExamSubmission::query()
+                ->whereIn('exam_id', $gradedExamIds)
+                ->where('status', ExamSubmissionStatus::GRADED->value)
+                ->whereNotNull('score')
+                ->get(['exam_id', 'score']);
+
+            foreach ($allScores as $row) {
+                $scoresByExam[(int) $row->exam_id][] = (float) $row->score;
+            }
+        }
+
+        $items = $submissions->map(function (ExamSubmission $sub) use ($cohortCountByExam, $scoresByExam) {
             $exam = $sub->exam;
             $statusVal = $sub->status instanceof ExamSubmissionStatus ? $sub->status->value : (string) $sub->status;
             $isGraded = $statusVal === ExamSubmissionStatus::GRADED->value;
@@ -1355,16 +1381,14 @@ class ParentPortalService extends BaseService
 
             $totalCohort = $cohortCountByExam[$sub->exam_id] ?? 0;
             if ($isGraded && $scoreVal !== null && $totalCohort > 0) {
-                $cacheKey = $sub->exam_id.':'.(float) $sub->score;
-                if (! array_key_exists($cacheKey, $higherCountCache)) {
-                    $higherCountCache[$cacheKey] = ExamSubmission::query()
-                        ->where('exam_id', $sub->exam_id)
-                        ->where('status', ExamSubmissionStatus::GRADED->value)
-                        ->whereNotNull('score')
-                        ->where('score', '>', (float) $sub->score)
-                        ->count();
+                $targetScore = (float) $sub->score;
+                $higherCount = 0;
+                foreach ($scoresByExam[(int) $sub->exam_id] ?? [] as $otherScore) {
+                    if ($otherScore > $targetScore) {
+                        $higherCount++;
+                    }
                 }
-                $rank = $higherCountCache[$cacheKey] + 1;
+                $rank = $higherCount + 1;
                 $rankAr = "المركز {$rank} من {$totalCohort}";
                 $rankEn = "Rank #{$rank} of {$totalCohort}";
             }
