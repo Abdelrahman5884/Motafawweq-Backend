@@ -1000,7 +1000,7 @@ class AdminSystemService extends BaseService
             'totalAlerts' => count($alerts),
             'criticalCount' => $criticalCount,
             'warningCount' => $warningCount,
-            'failedJobsCount' => count($failedJobsList),
+            'failedJobsCount' => (int) ($ctx['queueFailedJobs'] ?? count($failedJobsList)),
             'recentErrorsCount' => count($recentErrors),
             'services' => $services,
             'alerts' => $alerts,
