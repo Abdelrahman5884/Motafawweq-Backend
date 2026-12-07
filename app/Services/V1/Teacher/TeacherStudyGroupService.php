@@ -41,7 +41,9 @@ class TeacherStudyGroupService extends BaseService
     public function getGroupsMeta(User $teacher, int $filteredTotal): array
     {
         $planTier = $this->billingService->resolveActivePlanTier($teacher);
-        $activeGroupsCount = StudyGroup::where('teacher_id', $teacher->id)->count();
+        $activeGroupsCount = StudyGroup::where('teacher_id', $teacher->id)
+            ->whereNull('center_id')
+            ->count();
 
         return [
             'total' => $filteredTotal,
@@ -51,6 +53,73 @@ class TeacherStudyGroupService extends BaseService
             'planTier' => $planTier->value,
             'allowsSchedule' => $planTier->allowsSchedule(),
         ];
+    }
+
+    /**
+     * List read-only active Educational Center study groups assigned to this teacher.
+     * Teachers cannot mutate center group settings/halls/fees, but CAN target them when creating exams.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    public function listCenterAssignedGroups(User $teacher): array
+    {
+        $groups = StudyGroup::query()
+            ->whereNotNull('center_id')
+            ->where('teacher_id', $teacher->id)
+            ->where('status', 'active')
+            ->where(function ($q) use ($teacher) {
+                $q->whereNull('center_teacher_id')
+                    ->orWhereHas('centerTeacher', function ($ct) use ($teacher) {
+                        $ct->where('teacher_user_id', $teacher->id)
+                            ->where('status', 'active');
+                    });
+            })
+            ->with([
+                'center:id,name',
+                'centerBranch:id,uuid,name_ar',
+                'centerRoom:id,uuid,name_ar',
+                'scheduleSlots',
+            ])
+            ->withCount([
+                'enrolledEnrollments as enrolled_count',
+                'exams as exams_count',
+            ])
+            ->orderByDesc('created_at')
+            ->get();
+
+        return $groups->map(function (StudyGroup $g) {
+            return [
+                'id' => $g->uuid,
+                'uuid' => $g->uuid,
+                'nameAr' => $g->name_ar,
+                'nameEn' => $g->name_en ?? $g->name_ar,
+                'subjectAr' => $g->subject_ar,
+                'subjectEn' => $g->subject_en ?? $g->subject_ar,
+                'gradeAr' => $g->grade_ar,
+                'gradeEn' => $g->grade_en ?? $g->grade_ar,
+                'centerId' => (int) $g->center_id,
+                'centerName' => $g->center_name ?: ($g->center?->name ?? 'السنتر التعليمي'),
+                'branchNameAr' => $g->centerBranch?->name_ar ?? 'الفرع الرئيسي',
+                'hallName' => $g->centerRoom?->name_ar ?: ($g->hall_name ?: 'القاعة الرئيسية'),
+                'scheduleAr' => $g->schedule_ar,
+                'scheduleEn' => $g->schedule_en ?? $g->schedule_ar,
+                'maxStudents' => (int) $g->max_students,
+                'enrolledCount' => (int) ($g->enrolled_count ?? 0),
+                'examsCount' => (int) ($g->exams_count ?? 0),
+                'joinCode' => $g->join_code,
+                'status' => $g->status,
+                'isCenterGroup' => true,
+                'readOnly' => true,
+                'scheduleSlots' => $g->scheduleSlots->map(fn ($s) => [
+                    'id' => $s->uuid ?? (string) $s->id,
+                    'day' => $s->day_of_week instanceof \BackedEnum ? $s->day_of_week->value : (string) $s->day_of_week,
+                    'startTime' => $s->start_time,
+                    'endTime' => $s->end_time,
+                    'hallName' => $s->hall_name,
+                ])->values()->all(),
+                'createdAt' => $g->created_at?->toIso8601String(),
+            ];
+        })->values()->all();
     }
 
     /**

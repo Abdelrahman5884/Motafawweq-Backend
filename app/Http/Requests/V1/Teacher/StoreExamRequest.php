@@ -18,6 +18,7 @@ class StoreExamRequest extends BaseApiRequest
         $titleAr = $this->input('title_ar') ?? $this->input('titleAr');
         $titleEn = $this->input('title_en') ?? $this->input('titleEn');
         $courseId = $this->input('course_id') ?? $this->input('courseId');
+        $studyGroupId = $this->input('study_group_id') ?? $this->input('studyGroupId');
         $courseTitleAr = $this->input('course_title_ar') ?? $this->input('courseTitleAr');
         $durationMinutes = $this->input('duration_minutes') ?? $this->input('durationMinutes');
         $fullMark = $this->input('full_mark') ?? $this->input('fullMark');
@@ -35,6 +36,9 @@ class StoreExamRequest extends BaseApiRequest
         }
         if ($courseId !== null) {
             $merged['course_id'] = $courseId;
+        }
+        if ($studyGroupId !== null && trim((string) $studyGroupId) !== '') {
+            $merged['study_group_id'] = trim((string) $studyGroupId);
         }
         if ($courseTitleAr !== null) {
             $merged['course_title_ar'] = trim(strip_tags((string) $courseTitleAr));
@@ -139,6 +143,8 @@ class StoreExamRequest extends BaseApiRequest
             'titleEn' => ['nullable', 'string', 'max:200'],
             'course_id' => ['nullable', 'string'],
             'courseId' => ['nullable', 'string'],
+            'study_group_id' => ['nullable', 'string', 'max:64'],
+            'studyGroupId' => ['nullable', 'string', 'max:64'],
             'course_title_ar' => ['nullable', 'string', 'max:200'],
             'courseTitleAr' => ['nullable', 'string', 'max:200'],
             'stage' => ['nullable', 'string', 'max:50'],

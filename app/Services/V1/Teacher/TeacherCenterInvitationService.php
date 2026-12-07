@@ -7,6 +7,7 @@ use App\Enums\UserRole;
 use App\Models\CenterConnectedUser;
 use App\Models\CenterProfile;
 use App\Models\CenterTeacher;
+use App\Models\StudyGroup;
 use App\Models\User;
 use App\Services\BaseService;
 use App\Services\V1\Center\CenterNotificationService;
@@ -102,6 +103,11 @@ class TeacherCenterInvitationService extends BaseService
                     'connected_at' => now(),
                 ]
             );
+
+            // Sync any Center study groups already assigned to this CenterTeacher record
+            StudyGroup::where('center_id', $record->center_id)
+                ->where('center_teacher_id', $record->id)
+                ->update(['teacher_id' => $teacher->id]);
 
             $this->logSecurityEvent('teacher.center_invitation.accepted', [
                 'center_teacher_uuid' => $record->uuid,

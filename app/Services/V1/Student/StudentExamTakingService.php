@@ -43,7 +43,7 @@ class StudentExamTakingService extends BaseService
     {
         $entitlements = $this->accessService->getEntitlements($student);
 
-        if (empty($entitlements['teacher_ids']) && empty($entitlements['course_ids'])) {
+        if (empty($entitlements['teacher_ids']) && empty($entitlements['course_ids']) && empty($entitlements['group_ids'])) {
             return [];
         }
 
@@ -56,14 +56,24 @@ class StudentExamTakingService extends BaseService
         $exams = Exam::query()
             ->whereIn('status', [ExamStatus::ACTIVE, ExamStatus::CLOSED])
             ->where(function ($q) use ($entitlements) {
-                if (! empty($entitlements['teacher_ids'])) {
-                    $q->whereIn('teacher_id', $entitlements['teacher_ids']);
+                if (! empty($entitlements['group_ids'])) {
+                    $q->whereIn('study_group_id', $entitlements['group_ids']);
                 }
-                if (! empty($entitlements['course_ids'])) {
-                    $q->orWhereIn('course_id', $entitlements['course_ids']);
+                if (! empty($entitlements['teacher_ids']) || ! empty($entitlements['course_ids'])) {
+                    $q->orWhere(function ($nonGroup) use ($entitlements) {
+                        $nonGroup->whereNull('study_group_id')
+                            ->where(function ($sub) use ($entitlements) {
+                                if (! empty($entitlements['teacher_ids'])) {
+                                    $sub->whereIn('teacher_id', $entitlements['teacher_ids']);
+                                }
+                                if (! empty($entitlements['course_ids'])) {
+                                    $sub->orWhereIn('course_id', $entitlements['course_ids']);
+                                }
+                            });
+                    });
                 }
             })
-            ->with(['teacher:id,name', 'course:id,grade_ar'])
+            ->with(['teacher:id,name', 'course:id,grade_ar', 'studyGroup:id,uuid,name_ar,center_id,center_name'])
             ->withCount('questions')
             ->latest()
             ->get();
@@ -88,10 +98,17 @@ class StudentExamTakingService extends BaseService
                     $exam->title_en,
                     $exam->course_title_ar,
                     $exam->teacher?->name,
+                    $exam->studyGroup?->name_ar,
+                    $exam->studyGroup?->center_name,
                     $rawGrade,
                     $normalizedGrade,
                     MinistryCurriculumCatalog::gradeSearchAliases($normalizedGrade),
                 ]);
+            }
+
+            // Group-targeted exams ALWAYS appear for explicitly enrolled group members
+            if ($exam->study_group_id !== null) {
+                return true;
             }
 
             // Default browse: keep student's current grade, unscoped exams, or already attempted exams
@@ -133,6 +150,9 @@ class StudentExamTakingService extends BaseService
                     'titleAr' => $exam->title_ar,
                     'titleEn' => $exam->title_en ?? $exam->title_ar,
                     'courseTitleAr' => $exam->course_title_ar,
+                    'studyGroupId' => $exam->studyGroup?->uuid,
+                    'studyGroupNameAr' => $exam->studyGroup?->name_ar,
+                    'centerNameAr' => $exam->center_id ? ($exam->studyGroup?->center_name ?: null) : null,
                     'gradeAr' => $normalizedGrade ?? $rawGrade,
                     'isSameGrade' => $isSameGrade,
                     'teacherName' => $exam->teacher?->name ?? '',
@@ -175,7 +195,7 @@ class StudentExamTakingService extends BaseService
             throw (new ModelNotFoundException)->setModel(Exam::class, [$examUuid]);
         }
 
-        $this->accessService->assertCanAccess($student, $exam, (int) $exam->teacher_id, $exam->course_id ? (int) $exam->course_id : null);
+        $this->accessService->assertCanAccessExam($student, $exam);
 
         /** @var ExamSubmission|null $submission */
         $submission = ExamSubmission::where('exam_id', $exam->id)
@@ -202,7 +222,7 @@ class StudentExamTakingService extends BaseService
             throw (new ModelNotFoundException)->setModel(Exam::class, [$examUuid]);
         }
 
-        $this->accessService->assertCanAccess($student, $exam, (int) $exam->teacher_id, $exam->course_id ? (int) $exam->course_id : null);
+        $this->accessService->assertCanAccessExam($student, $exam);
 
         if ($exam->status !== ExamStatus::ACTIVE) {
             throw ValidationException::withMessages([
@@ -337,7 +357,7 @@ class StudentExamTakingService extends BaseService
             throw (new ModelNotFoundException)->setModel(Exam::class, [$examUuid]);
         }
 
-        $this->accessService->assertCanAccess($student, $exam, (int) $exam->teacher_id, $exam->course_id ? (int) $exam->course_id : null);
+        $this->accessService->assertCanAccessExam($student, $exam);
 
         if ($exam->status !== ExamStatus::ACTIVE) {
             throw ValidationException::withMessages([
@@ -672,7 +692,7 @@ class StudentExamTakingService extends BaseService
             throw (new ModelNotFoundException)->setModel(Exam::class, [$examUuid]);
         }
 
-        $this->accessService->assertCanAccess($student, $exam, (int) $exam->teacher_id, $exam->course_id ? (int) $exam->course_id : null);
+        $this->accessService->assertCanAccessExam($student, $exam);
 
         $submission = ExamSubmission::where('exam_id', $exam->id)
             ->where('student_id', $student->id)

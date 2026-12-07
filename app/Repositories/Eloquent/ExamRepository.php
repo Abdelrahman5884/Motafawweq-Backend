@@ -19,7 +19,7 @@ class ExamRepository extends BaseRepository implements ExamRepositoryInterface
     public function getForTeacher(int $teacherId, array $filters = []): Collection
     {
         $query = $this->model->forTeacher($teacherId)
-            ->with(['course', 'questions'])
+            ->with(['course', 'questions', 'studyGroup:id,uuid,name_ar,name_en,center_id,center_name,subject_ar,grade_ar', 'teacher:id,name'])
             ->withCount([
                 'questions',
                 'submissions as total_submissions_count' => fn ($q) => $q->whereIn('status', [
@@ -52,7 +52,7 @@ class ExamRepository extends BaseRepository implements ExamRepositoryInterface
     {
         /** @var Exam|null $exam */
         $exam = $this->model->where('uuid', $uuid)
-            ->with(['course', 'questions'])
+            ->with(['course', 'questions', 'studyGroup:id,uuid,name_ar,name_en,center_id,center_name,subject_ar,grade_ar', 'teacher:id,name'])
             ->withCount([
                 'questions',
                 'submissions as total_submissions_count' => fn ($q) => $q->whereIn('status', [

@@ -151,7 +151,45 @@ class StudentAccessService extends BaseService
 
     public function canAccessExam(User $student, Exam $exam): bool
     {
+        if (! $student->isStudent() || ! $student->isActive()) {
+            return false;
+        }
+
+        // Group-targeted exams (including Center cohort exams) are strictly scoped to enrolled members of that exact group.
+        if ($exam->study_group_id !== null) {
+            $entitlements = $this->getEntitlements($student);
+
+            return in_array((int) $exam->study_group_id, $entitlements['group_ids'], true);
+        }
+
         return $this->canAccessTeacherContent($student, (int) $exam->teacher_id, $exam->course_id ? (int) $exam->course_id : null);
+    }
+
+    /**
+     * Strictly assert that the student can access the given exam (handling group-scoped & standalone exams).
+     *
+     * @throws AuthorizationException
+     */
+    public function assertCanAccessExam(User $student, Exam $exam): void
+    {
+        if (! $this->canAccessExam($student, $exam)) {
+            $this->logSecurityEvent(
+                'student.idor_attempt_blocked',
+                [
+                    'attempted_by_user_id' => $student->id,
+                    'resource_owner_id' => (int) $exam->teacher_id,
+                    'course_id' => $exam->course_id ? (int) $exam->course_id : null,
+                    'study_group_id' => $exam->study_group_id ? (int) $exam->study_group_id : null,
+                    'center_id' => $exam->center_id ? (int) $exam->center_id : null,
+                    'resource_type' => Exam::class,
+                    'resource_uuid' => $exam->uuid ?? $exam->getKey(),
+                ],
+                'warning',
+                $exam
+            );
+
+            throw new AuthorizationException(__('messages.forbidden_resource_owner'));
+        }
     }
 
     public function canAccessHomework(User $student, Homework $homework): bool

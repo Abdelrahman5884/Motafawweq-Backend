@@ -19,6 +19,7 @@ use App\Http\Controllers\Api\V1\Center\CenterAttendanceController;
 use App\Http\Controllers\Api\V1\Center\CenterBillingController;
 use App\Http\Controllers\Api\V1\Center\CenterBranchController;
 use App\Http\Controllers\Api\V1\Center\CenterDashboardController;
+use App\Http\Controllers\Api\V1\Center\CenterExamController;
 use App\Http\Controllers\Api\V1\Center\CenterFinancialController;
 use App\Http\Controllers\Api\V1\Center\CenterGroupController;
 use App\Http\Controllers\Api\V1\Center\CenterNotificationController;
@@ -1004,6 +1005,7 @@ Route::prefix('v1')->group(function () {
                 // Stage 7 & 8: Study Groups, Schedule & Student Roster
                 Route::prefix('groups')->group(function () {
                     Route::get('/', [TeacherStudyGroupController::class, 'index']);
+                    Route::get('/center-assigned', [TeacherStudyGroupController::class, 'centerAssigned']);
                     Route::post('/', [TeacherStudyGroupController::class, 'store'])
                         ->middleware('teacher.quota:groups');
                     Route::get('/{uuid}', [TeacherStudyGroupController::class, 'show'])
@@ -1332,6 +1334,9 @@ Route::prefix('v1')->group(function () {
                     Route::get('/{uuid}/roster', [CenterGroupController::class, 'roster'])
                         ->whereUuid('uuid')
                         ->middleware('throttle:center-read');
+                    Route::get('/{uuid}/exam-results', [CenterExamController::class, 'groupExamResults'])
+                        ->whereUuid('uuid')
+                        ->middleware('throttle:center-read');
                     Route::post('/{uuid}/students', [CenterGroupController::class, 'enrollStudent'])
                         ->whereUuid('uuid')
                         ->middleware(['throttle:center-write', 'center.quota:users']);
@@ -1363,6 +1368,30 @@ Route::prefix('v1')->group(function () {
                             ->whereUuid('sessionUuid')
                             ->middleware('throttle:center-read');
                     });
+                });
+
+                // Center Exams & Submissions Review (Synced automatically from affiliated Teachers' Center-Group Exams)
+                Route::prefix('exams')->group(function () {
+                    Route::get('/', [CenterExamController::class, 'index'])
+                        ->middleware('throttle:center-read');
+                    Route::get('/{uuid}', [CenterExamController::class, 'show'])
+                        ->whereUuid('uuid')
+                        ->middleware('throttle:center-read');
+                    Route::patch('/{uuid}/toggle-status', [CenterExamController::class, 'toggleStatus'])
+                        ->whereUuid('uuid')
+                        ->middleware('throttle:center-write');
+                    Route::patch('/{uuid}/toggle-results', [CenterExamController::class, 'toggleResults'])
+                        ->whereUuid('uuid')
+                        ->middleware('throttle:center-write');
+                    Route::get('/{uuid}/submissions', [CenterExamController::class, 'submissions'])
+                        ->whereUuid('uuid')
+                        ->middleware('throttle:center-read');
+                    Route::get('/{uuid}/submissions/{submissionUuid}', [CenterExamController::class, 'showSubmission'])
+                        ->whereUuid(['uuid', 'submissionUuid'])
+                        ->middleware('throttle:center-read');
+                    Route::patch('/{uuid}/submissions/{submissionUuid}/grade-essay', [CenterExamController::class, 'gradeEssay'])
+                        ->whereUuid(['uuid', 'submissionUuid'])
+                        ->middleware('throttle:center-write');
                 });
 
                 // Smart Gate Attendance, Register, Absence Alerts & Export

@@ -44,6 +44,15 @@ class TeacherExamResource extends BaseJsonResource
             'titleEn' => $this->title_en ?? $this->title_ar,
             'courseId' => $this->whenLoaded('course', fn () => $this->course?->uuid),
             'courseTitleAr' => $this->course_title_ar ?: ($this->whenLoaded('course', fn () => $this->course?->title_ar) ?? 'المقرر الدراسي'),
+            'studyGroupId' => $this->relationLoaded('studyGroup') ? $this->studyGroup?->uuid : null,
+            'studyGroupNameAr' => $this->relationLoaded('studyGroup') ? $this->studyGroup?->name_ar : null,
+            'centerId' => $this->center_id ? (int) $this->center_id : null,
+            'centerNameAr' => $this->relationLoaded('studyGroup') && $this->studyGroup?->center_id
+                ? ($this->studyGroup->center_name ?: null)
+                : null,
+            'isCenterExam' => $this->center_id !== null,
+            'teacherId' => $this->teacher_id ? (int) $this->teacher_id : null,
+            'teacherNameAr' => $this->relationLoaded('teacher') ? ($this->teacher?->name ?? '') : null,
             'stage' => $this->stage,
             'gradeAr' => $this->grade_ar,
             'durationMinutes' => (int) $this->duration_minutes,

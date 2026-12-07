@@ -2,6 +2,8 @@
 
 namespace App\Services\V1\Teacher;
 
+use App\Enums\CenterNotificationType;
+use App\Enums\EnrollmentStatus;
 use App\Enums\ExamQuestionType;
 use App\Enums\ExamStatus;
 use App\Enums\ExamSubmissionStatus;
@@ -11,11 +13,15 @@ use App\Models\Exam;
 use App\Models\ExamQuestion;
 use App\Models\ExamSubmission;
 use App\Models\ExamSubmissionAnswer;
+use App\Models\GroupEnrollment;
+use App\Models\StudyGroup;
 use App\Models\User;
 use App\Repositories\Contracts\ExamRepositoryInterface;
 use App\Services\BaseService;
+use App\Services\V1\Center\CenterNotificationService;
 use App\Services\V1\Student\StudentNotificationService;
 use Carbon\Carbon;
+use Illuminate\Auth\Access\AuthorizationException;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -58,6 +64,13 @@ class TeacherExamService extends BaseService
         // Check Free Tier Question Bank Quota if applicable
         $this->assertQuestionBankQuota($teacher, count($rawQuestions));
 
+        // Resolve optional target StudyGroup (personal OR active center-assigned group for this teacher)
+        $targetGroup = null;
+        $groupIdentifier = $data['study_group_id'] ?? $data['studyGroupId'] ?? null;
+        if ($groupIdentifier) {
+            $targetGroup = $this->resolveAuthorizedStudyGroup($teacher, (string) $groupIdentifier);
+        }
+
         // Resolve Course if provided
         $courseId = null;
         $courseTitle = trim((string) ($data['course_title_ar'] ?? $data['courseTitleAr'] ?? ''));
@@ -74,7 +87,11 @@ class TeacherExamService extends BaseService
             }
         }
 
-        $created = $this->transaction(function () use ($teacher, $data, $rawQuestions, $courseId, $courseTitle) {
+        if ($targetGroup && $courseTitle === '') {
+            $courseTitle = $targetGroup->subject_ar ?: $targetGroup->name_ar;
+        }
+
+        $created = $this->transaction(function () use ($teacher, $data, $rawQuestions, $courseId, $courseTitle, $targetGroup) {
             $titleAr = trim(strip_tags((string) ($data['title_ar'] ?? $data['titleAr'] ?? 'امتحان جديد')));
             $titleEn = trim(strip_tags((string) ($data['title_en'] ?? $data['titleEn'] ?? $titleAr)));
             $durationMinutes = max(5, (int) ($data['duration_minutes'] ?? $data['durationMinutes'] ?? 60));
@@ -95,11 +112,14 @@ class TeacherExamService extends BaseService
             $exam = Exam::create([
                 'teacher_id' => $teacher->id,
                 'course_id' => $courseId,
+                'study_group_id' => $targetGroup?->id,
+                // Always derived strictly on the server from the authorized StudyGroup (never from client input)
+                'center_id' => $targetGroup?->center_id,
                 'course_title_ar' => $courseTitle ?: 'المقرر الدراسي',
                 'title_ar' => $titleAr,
                 'title_en' => $titleEn,
                 'stage' => trim((string) ($data['stage'] ?? 'sec')),
-                'grade_ar' => trim((string) ($data['grade_ar'] ?? $data['gradeAr'] ?? 'الصف الثالث الثانوي')),
+                'grade_ar' => trim((string) ($data['grade_ar'] ?? $data['gradeAr'] ?? ($targetGroup?->grade_ar ?: 'الصف الثالث الثانوي'))),
                 'duration_minutes' => $durationMinutes,
                 'pass_score' => $passScore,
                 'status' => $statusEnum,
@@ -115,9 +135,16 @@ class TeacherExamService extends BaseService
                 'exam_uuid' => $exam->uuid,
                 'questions_count' => $exam->questions_count,
                 'full_mark' => $exam->full_mark,
+                'study_group_id' => $exam->study_group_id,
+                'center_id' => $exam->center_id,
             ], 'info', $exam);
 
-            return $exam->load(['questions', 'course']);
+            return $exam->load([
+                'questions',
+                'course',
+                'studyGroup:id,uuid,name_ar,name_en,center_id,center_name,subject_ar,grade_ar',
+                'teacher:id,name',
+            ]);
         });
 
         if ($created->status === ExamStatus::ACTIVE) {
@@ -162,6 +189,17 @@ class TeacherExamService extends BaseService
                             $fillable['course_title_ar'] = $course->title_ar;
                         }
                     }
+                }
+            }
+            if (array_key_exists('study_group_id', $data) || array_key_exists('studyGroupId', $data)) {
+                $groupIdentifier = $data['study_group_id'] ?? $data['studyGroupId'];
+                if ($groupIdentifier) {
+                    $resolvedGroup = $this->resolveAuthorizedStudyGroup($teacher, (string) $groupIdentifier);
+                    $fillable['study_group_id'] = $resolvedGroup->id;
+                    $fillable['center_id'] = $resolvedGroup->center_id;
+                } else {
+                    $fillable['study_group_id'] = null;
+                    $fillable['center_id'] = null;
                 }
             }
             if (isset($data['duration_minutes']) || isset($data['durationMinutes'])) {
@@ -277,10 +315,26 @@ class TeacherExamService extends BaseService
         $sourceExam = $this->examRepository->findByUuidForTeacher($uuid, $teacher);
 
         return $this->transaction(function () use ($teacher, $sourceExam) {
+            $duplicateGroupId = null;
+            $duplicateCenterId = null;
+            if ($sourceExam->study_group_id) {
+                try {
+                    $verifiedGroup = $this->resolveAuthorizedStudyGroup($teacher, (string) $sourceExam->study_group_id);
+                    $duplicateGroupId = $verifiedGroup->id;
+                    $duplicateCenterId = $verifiedGroup->center_id;
+                } catch (\Throwable) {
+                    // If teacher is no longer assigned to the group, keep duplicated exam standalone
+                    $duplicateGroupId = null;
+                    $duplicateCenterId = null;
+                }
+            }
+
             /** @var Exam $newExam */
             $newExam = Exam::create([
                 'teacher_id' => $teacher->id,
                 'course_id' => $sourceExam->course_id,
+                'study_group_id' => $duplicateGroupId,
+                'center_id' => $duplicateCenterId,
                 'course_title_ar' => $sourceExam->course_title_ar,
                 'title_ar' => $sourceExam->title_ar.' (نسخة مكررة)',
                 'title_en' => ($sourceExam->title_en ?: $sourceExam->title_ar).' (Copy)',
@@ -321,7 +375,12 @@ class TeacherExamService extends BaseService
                 'new_exam_uuid' => $newExam->uuid,
             ], 'info', $newExam);
 
-            return $newExam->load(['questions', 'course']);
+            return $newExam->load([
+                'questions',
+                'course',
+                'studyGroup:id,uuid,name_ar,name_en,center_id,center_name,subject_ar,grade_ar',
+                'teacher:id,name',
+            ]);
         });
     }
 
@@ -458,7 +517,12 @@ class TeacherExamService extends BaseService
      */
     protected function loadExamWithMetrics(Exam $exam): Exam
     {
-        return $exam->fresh(['questions', 'course'])
+        return $exam->fresh([
+            'questions',
+            'course',
+            'studyGroup:id,uuid,name_ar,name_en,center_id,center_name,subject_ar,grade_ar',
+            'teacher:id,name',
+        ])
             ->loadCount([
                 'questions',
                 'submissions as total_submissions_count' => fn ($q) => $q->whereIn('status', [
@@ -485,10 +549,104 @@ class TeacherExamService extends BaseService
         }
     }
 
+    /**
+     * Resolve and strictly verify that the teacher is authorized to create/assign an exam
+     * for the requested StudyGroup (either their own personal group OR an active Center group assigned to them).
+     *
+     * @throws AuthorizationException
+     * @throws ValidationException
+     */
+    protected function resolveAuthorizedStudyGroup(User $teacher, string $identifier): StudyGroup
+    {
+        $query = StudyGroup::with(['centerTeacher:id,teacher_user_id,status']);
+        if (Str::isUuid($identifier)) {
+            $group = $query->where('uuid', $identifier)->first();
+        } elseif (is_numeric($identifier)) {
+            $group = $query->where('id', (int) $identifier)->first();
+        } else {
+            $group = null;
+        }
+
+        if (! $group) {
+            throw ValidationException::withMessages([
+                'study_group_id' => ['المجموعة الدراسية المحددة غير موجودة.'],
+            ]);
+        }
+
+        $isAssignedTeacher = (int) $group->teacher_id === (int) $teacher->id;
+        $isActiveGroup = $group->status === 'active';
+        $isCenterTeacherAuthorized = true;
+
+        if ($group->center_id !== null && $group->center_teacher_id !== null) {
+            $ct = $group->centerTeacher;
+            $isCenterTeacherAuthorized = $ct !== null
+                && (int) $ct->teacher_user_id === (int) $teacher->id
+                && $ct->status === 'active';
+        }
+
+        if (! $isAssignedTeacher || ! $isActiveGroup || ! $isCenterTeacherAuthorized) {
+            $this->logSecurityEvent('teacher.exam.unauthorized_group_target', [
+                'teacher_id' => $teacher->id,
+                'study_group_uuid' => $group->uuid,
+                'study_group_teacher_id' => $group->teacher_id,
+                'study_group_center_id' => $group->center_id,
+                'study_group_status' => $group->status,
+            ], 'warning', $group);
+
+            throw new AuthorizationException(__('messages.forbidden_resource_owner'));
+        }
+
+        return $group;
+    }
+
     protected function notifyExamPublished(User $teacher, Exam $exam): void
     {
         $duePartAr = $exam->due_date ? ' • آخر موعد '.$exam->due_date->format('Y-m-d') : '';
         $duePartEn = $exam->due_date ? ' • Due '.$exam->due_date->format('Y-m-d') : '';
+
+        if ($exam->study_group_id !== null) {
+            $groupNameAr = $exam->studyGroup?->name_ar ?: 'مجموعتك الدراسية';
+            $studentIds = GroupEnrollment::query()
+                ->where('study_group_id', $exam->study_group_id)
+                ->where('status', EnrollmentStatus::ENROLLED->value)
+                ->pluck('student_id')
+                ->all();
+
+            if (! empty($studentIds)) {
+                app(StudentNotificationService::class)->notifyMany($studentIds, StudentNotificationType::EXAM_PUBLISHED, [
+                    'title_ar' => 'امتحان جديد لمجموعتك متاح الآن',
+                    'title_en' => 'New Group Exam Published',
+                    'body_ar' => "نشر أ/ {$teacher->name} امتحان «{$exam->title_ar}» لمجموعة «{$groupNameAr}» (المدة {$exam->duration_minutes} دقيقة{$duePartAr}).",
+                    'body_en' => "{$teacher->name} published \"{$exam->title_en}\" for group \"{$groupNameAr}\" ({$exam->duration_minutes} min{$duePartEn}).",
+                    'action_url' => '/student/exam',
+                    'actor_name' => $teacher->name,
+                    'metadata' => [
+                        'examUuid' => $exam->uuid,
+                        'studyGroupUuid' => $exam->studyGroup?->uuid,
+                    ],
+                    'dedupe_key' => "n8:exam:{$exam->id}",
+                ]);
+            }
+
+            if ($exam->center_id !== null) {
+                app(CenterNotificationService::class)->notify((int) $exam->center_id, CenterNotificationType::TEACHER_INVITATION_RESPONSE, [
+                    'title_ar' => "امتحان جديد لمجموعة «{$groupNameAr}»",
+                    'title_en' => "New Exam Published for \"{$groupNameAr}\"",
+                    'body_ar' => "أنشأ أ/ {$teacher->name} امتحان «{$exam->title_ar}» لمجموعة «{$groupNameAr}» وأصبح متاحاً الآن للطلاب والسنتر لمتابعة النتائج.",
+                    'body_en' => "{$teacher->name} published \"{$exam->title_en}\" for cohort \"{$groupNameAr}\".",
+                    'action_url' => '/center/exams',
+                    'actor_name' => $teacher->name,
+                    'priority' => 'normal',
+                    'metadata' => [
+                        'examUuid' => $exam->uuid,
+                        'studyGroupUuid' => $exam->studyGroup?->uuid,
+                    ],
+                    'dedupe_key' => "c:exam-pub:{$exam->id}",
+                ]);
+            }
+
+            return;
+        }
 
         app(StudentNotificationService::class)->notifyTeacherAudience(
             $teacher->id,

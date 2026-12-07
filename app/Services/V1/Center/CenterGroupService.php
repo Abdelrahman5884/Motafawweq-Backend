@@ -327,6 +327,7 @@ class CenterGroupService extends BaseService
             }
             if ($hasTeacher) {
                 $payload['center_teacher_id'] = $centerTeacher?->id;
+                $payload['teacher_id'] = $centerTeacher?->teacher_user_id ?? $center->id;
                 if ($centerTeacher) {
                     $payload['teacher_name_override'] = $centerTeacher->name_ar;
                 }

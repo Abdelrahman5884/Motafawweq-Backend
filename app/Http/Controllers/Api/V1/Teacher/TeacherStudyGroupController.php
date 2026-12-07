@@ -38,6 +38,21 @@ class TeacherStudyGroupController extends BaseApiController
     }
 
     /**
+     * GET /api/v1/teacher/groups/center-assigned
+     * List read-only active Educational Center study groups assigned to this teacher.
+     */
+    public function centerAssigned(): JsonResponse
+    {
+        $groups = $this->groupService->listCenterAssignedGroups($this->authenticatedUser());
+
+        return $this->successResponse(
+            $groups,
+            __('messages.groups_fetched'),
+            meta: ['total' => count($groups)]
+        );
+    }
+
+    /**
      * POST /api/v1/teacher/groups
      * Create a new study group with schedule slots and join code.
      */
