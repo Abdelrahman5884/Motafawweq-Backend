@@ -34,8 +34,9 @@ use Symfony\Component\HttpFoundation\Response;
 class StudentBillingService extends BaseService
 {
     /**
-     * Authoritative fallback pricing matrix (EGP) for the 3 student subscription tiers:
-     * Free (0 EGP), Plus (50 / 200 / 350 EGP), Pro (80 / 320 / 560 EGP).
+     * Authoritative fallback pricing matrix (EGP) for the 2 student subscription tiers:
+     * Free (0 EGP — includes all Leagues, Gamification, Certificates, Quizzes & Analytics)
+     * and Pro (80 / 320 / 560 EGP — unlocks full AI study suite).
      * Live DB values (including Super Admin discounts & temporary free promos) always take precedence.
      */
     public const PRICING = [
@@ -43,11 +44,6 @@ class StudentBillingService extends BaseService
             'monthly' => 0.0,
             'term' => 0.0,
             'annual' => 0.0,
-        ],
-        'plus' => [
-            'monthly' => 50.0,
-            'term' => 200.0,
-            'annual' => 350.0,
         ],
         'pro' => [
             'monthly' => 80.0,
@@ -62,7 +58,7 @@ class StudentBillingService extends BaseService
     ) {}
 
     /**
-     * Authoritative 3-tier student subscription plans catalog (Free, Plus, Pro).
+     * Authoritative 2-tier student subscription plans catalog (Free, Pro).
      *
      * @return array<int, array<string, mixed>>
      */
@@ -74,8 +70,8 @@ class StudentBillingService extends BaseService
                 'tier' => StudentPlanTier::FREE->value,
                 'nameAr' => 'باقة الطالب المجانية',
                 'nameEn' => 'Student Free',
-                'subtitleAr' => 'مثالية للبدء ومتابعة المقررات والواجبات اليومية مجاناً.',
-                'subtitleEn' => 'Great for getting started with lessons, schedules, and homework for free.',
+                'subtitleAr' => 'مجاناً بالكامل: المقررات، الواجبات، دوريات المتفوقين، التحديات والأوسمة، الشهادات المعتمدة والاختبارات التدريبية.',
+                'subtitleEn' => '100% Free: lessons, homework, Honors Leagues, badges, challenges, verified QR certificates & practice exams.',
                 'popular' => false,
                 'pricing' => [
                     'monthly' => [
@@ -83,8 +79,8 @@ class StudentBillingService extends BaseService
                         'originalPriceEgp' => null,
                         'periodAr' => 'مجاناً مدى الحياة',
                         'periodEn' => 'Forever Free',
-                        'badgeAr' => 'مجانية 100%',
-                        'badgeEn' => '100% Free',
+                        'badgeAr' => 'مجانية 100% • شاملة الدوريات والشهادات',
+                        'badgeEn' => '100% Free • Leagues & Certificates',
                     ],
                     'term' => [
                         'priceEgp' => 0,
@@ -104,71 +100,14 @@ class StudentBillingService extends BaseService
                     ],
                 ],
                 'featuresAr' => [
-                    'الوصول للحصص المنشورة في مجموعاتك والملخصات الأساسية',
-                    'الانضمام لمجموعات المعلمين عبر كود الدعوة وحل الواجبات',
-                    'متابعة الجدول الأسبوعي وسجل الحضور والاستريك اليومي',
-                    'حل الاختبارات الدورية المقررة من المعلم',
-                ],
-                'featuresEn' => [
-                    'Access published lessons and core notes in your groups',
-                    'Join teacher study groups via join code and submit homework',
-                    'Weekly study schedule, attendance log, and daily streak tracker',
-                    'Take scheduled exams assigned by your teachers',
-                ],
-                'limitationsAr' => [
-                    'دوريات المتفوقين (دوري المعلمين ودوري الجمهورية) والأوسمة والتحديات الأسبوعية',
-                    'شهادات الإتمام والتفوق المعتمدة بكود QR',
-                    'تحويل المحاضرات الذكي بالـ AI وتوليد كويزات البابل شيت',
-                ],
-                'limitationsEn' => [
-                    'Honors Leagues (Course & Republic Leagues), badges & weekly challenges',
-                    'Verified QR completion & excellence certificates',
-                    'AI Smart Lecture Converter & Bubble-Sheet quiz generation',
-                ],
-            ],
-            [
-                'id' => 'plan-plus',
-                'tier' => StudentPlanTier::PLUS->value,
-                'nameAr' => 'باقة الطالب بلس (Plus)',
-                'nameEn' => 'Student Plus',
-                'subtitleAr' => 'للطالب الطموح: دوريات المتفوقين، التحديات والأوسمة، الشهادات المعتمدة والاختبارات التدريبية.',
-                'subtitleEn' => 'For ambitious students: Honors Leagues, badges, weekly challenges, certificates & practice exams.',
-                'popular' => false,
-                'pricing' => [
-                    'monthly' => [
-                        'priceEgp' => 50,
-                        'originalPriceEgp' => null,
-                        'periodAr' => 'اشتراك شهري (30 يوماً)',
-                        'periodEn' => 'Monthly (30 days)',
-                        'badgeAr' => 'شاملة الدوريات والتفوق',
-                        'badgeEn' => 'Leagues & Honors',
-                    ],
-                    'term' => [
-                        'priceEgp' => 200,
-                        'originalPriceEgp' => 250,
-                        'periodAr' => 'نصف سنة دراسية (5 شهور)',
-                        'periodEn' => 'Semester Pass (5 Months)',
-                        'badgeAr' => 'وفر 20%',
-                        'badgeEn' => 'Save 20%',
-                    ],
-                    'annual' => [
-                        'priceEgp' => 350,
-                        'originalPriceEgp' => 500,
-                        'periodAr' => 'سنة دراسية كاملة (12 شهراً)',
-                        'periodEn' => 'Full Academic Year',
-                        'badgeAr' => 'وفر 30%',
-                        'badgeEn' => 'Save 30%',
-                    ],
-                ],
-                'featuresAr' => [
-                    'كل مزايا الباقة المجانية بدون قيود أو إعلانات',
+                    'الوصول للحصص المنشورة في مجموعاتك، الجدول الأسبوعي، الحضور وحل الواجبات والاختبارات',
                     'المنافسة الكاملة في دوري المعلمين ودوري أبطال الجمهورية ونظام النقاط والترتيب',
                     'لوحة إنجازاتي الكاملة: التحديات الأسبوعية، شارات التميز، وخريطة الالتزام اليومي',
                     'شهادات إتمام وتفوق رسمية موثّقة برقم تسلسلي وكود QR',
                     'اختبارات تدريبية وبنوك أسئلة غير محدودة مع تحليلات الأداء وتقارير ولي الأمر',
                 ],
                 'featuresEn' => [
-                    'Everything in Student Free with zero limits',
+                    'Full access to published lessons, weekly schedule, attendance, homework & exams',
                     'Full access to Teacher Course Leagues, Republic League & official rankings',
                     'Achievements hub: weekly challenges, badges & 52-week activity heatmap',
                     'Official verified certificates with serial ID and QR verification',
@@ -176,9 +115,11 @@ class StudentBillingService extends BaseService
                 ],
                 'limitationsAr' => [
                     'تحويل المحاضرات الذكي بالـ AI (صوت وفيديو وPDF) وتوليد كويزات البابل شيت الفورية',
+                    'مركز تقوية نقاط الضعف بالـ AI وخطة المراجعة الذكية',
                 ],
                 'limitationsEn' => [
                     'AI Smart Lecture Converter (Audio, Video & PDF) & instant Bubble-Sheet quiz generator',
+                    'AI Weak-Areas Diagnostics Hub & Smart Revision Planner',
                 ],
             ],
             [
@@ -186,8 +127,8 @@ class StudentBillingService extends BaseService
                 'tier' => StudentPlanTier::PRO->value,
                 'nameAr' => 'باقة الطالب برو (Pro)',
                 'nameEn' => 'Student Pro',
-                'subtitleAr' => 'كل مزايا بلس والدوريات + كامل أدوات الذكاء الاصطناعي لتحويل المحاضرات وتفوق الثانوية العامة.',
-                'subtitleEn' => 'Everything in Plus & Leagues + the complete AI study suite for top academic performance.',
+                'subtitleAr' => 'كل مزايا الباقة المجانية والدوريات + كامل أدوات الذكاء الاصطناعي لتحويل المحاضرات وتفوق الثانوية العامة.',
+                'subtitleEn' => 'Everything in Student Free & Leagues + the complete AI study suite for top academic performance.',
                 'popular' => true,
                 'pricing' => [
                     'monthly' => [
@@ -216,14 +157,14 @@ class StudentBillingService extends BaseService
                     ],
                 ],
                 'featuresAr' => [
-                    'كل مزايا باقة الطالب بلس (الدوريات والأوسمة والشهادات) بلا حدود',
+                    'كل مزايا باقة الطالب المجانية (الدوريات والأوسمة والشهادات والكويزات) بلا حدود',
                     'تحويل المحاضرات الذكي بالـ AI (تفريغ صوت وفيديو وPDF إلى ملخصات)',
                     'توليد كويزات البابل شيت الفورية من أي محاضرة مع شرح كل إجابة',
                     'مركز تقوية نقاط الضعف الذكي وخرائط المفاهيم وخطة المراجعة الشخصية',
                     'أولوية كاملة في معسكرات المراجعة النهائية ودعم فني سريع',
                 ],
                 'featuresEn' => [
-                    'Everything in Student Plus (Leagues, Badges & Certificates) unlimited',
+                    'Everything in Student Free (Leagues, Badges, Certificates & Quizzes) unlimited',
                     'AI Smart Lecture Converter (Audio, Video & PDF to smart summaries)',
                     'Instant Bubble-Sheet quiz generator with step-by-step explanations',
                     'AI Weak-Areas Hub, concept maps & personalized revision planner',
@@ -236,7 +177,8 @@ class StudentBillingService extends BaseService
     }
 
     /**
-     * Resolve only the student's active plan tier (auto-expiring past-due paid plans to Free).
+     * Resolve only the student's active plan tier (auto-expiring past-due paid plans to Free
+     * and normalizing retired legacy Plus records seamlessly to Free).
      */
     public function resolveActivePlanTier(User $student): StudentPlanTier
     {
@@ -253,6 +195,11 @@ class StudentBillingService extends BaseService
         $tier = $active->plan_tier instanceof StudentPlanTier
             ? $active->plan_tier
             : (StudentPlanTier::tryFrom((string) $active->plan_tier) ?? StudentPlanTier::FREE);
+
+        // Retired Student Plus tier is merged into Student Free (all Plus features are now free)
+        if ($tier === StudentPlanTier::PLUS) {
+            return StudentPlanTier::FREE;
+        }
 
         if ($tier !== StudentPlanTier::FREE && $active->renews_at && $active->renews_at->isPast()) {
             $active->update(['status' => 'expired']);
@@ -279,6 +226,10 @@ class StudentBillingService extends BaseService
             $active = null;
         }
 
+        if ($active && $active->plan_tier === StudentPlanTier::PLUS) {
+            $active = null;
+        }
+
         if (! $active) {
             return [
                 'id' => null,
@@ -296,14 +247,14 @@ class StudentBillingService extends BaseService
                 'daysRemaining' => null,
                 'amountEgp' => 0.0,
                 'highlightsAr' => [
-                    'الحصص المسجلة ومجموعات المعلمين',
-                    'الواجبات والامتحانات الدورية',
-                    'الجدول الأسبوعي والاستريك اليومي',
+                    'الحصص المسجلة ومجموعات المعلمين والواجبات والامتحانات',
+                    'دوري المعلمين ودوري الجمهورية والأوسمة والتحديات الأسبوعية',
+                    'الشهادات المعتمدة بكود QR والاختبارات التدريبية',
                 ],
                 'highlightsEn' => [
-                    'Recorded lessons & study groups',
-                    'Homeworks & periodic exams',
-                    'Weekly schedule & daily streak',
+                    'Recorded lessons, study groups, homework & exams',
+                    'Course & Republic Leagues, badges & weekly challenges',
+                    'Verified QR certificates & practice quizzes',
                 ],
                 'unlockedFeatures' => StudentPlanTier::FREE->unlockedFeatures(),
             ];
@@ -326,19 +277,13 @@ class StudentBillingService extends BaseService
             StudentPlanTier::PRO => [
                 'تحويل المحاضرات الذكي بالـ AI',
                 'توليد كويزات البابل شيت الفورية',
-                'شهادات رسمية بكود QR',
+                'دوري المتفوقين والشهادات الرسمية بكود QR',
                 'تقارير أسبوعية لولي الأمر',
             ],
-            StudentPlanTier::PLUS => [
-                'دوري المعلمين والجمهورية والأوسمة',
-                'التحديات الأسبوعية ولوحة الإنجازات',
-                'شهادات رسمية بكود QR',
-                'اختبارات وتحليلات أداء وتقارير ولي الأمر',
-            ],
-            StudentPlanTier::FREE => [
-                'الحصص المسجلة ومجموعات المعلمين',
-                'الواجبات والامتحانات الدورية',
-                'الجدول الأسبوعي والاستريك اليومي',
+            default => [
+                'الحصص المسجلة ومجموعات المعلمين والواجبات والامتحانات',
+                'دوري المعلمين ودوري الجمهورية والأوسمة والتحديات الأسبوعية',
+                'الشهادات المعتمدة بكود QR والاختبارات التدريبية',
             ],
         };
 
@@ -346,19 +291,13 @@ class StudentBillingService extends BaseService
             StudentPlanTier::PRO => [
                 'AI Smart Lecture Converter',
                 'Instant Bubble-Sheet Quizzes',
-                'Official QR Certificates',
+                'Honors Leagues & Official QR Certificates',
                 'Weekly Parent Reports',
             ],
-            StudentPlanTier::PLUS => [
-                'Course & Republic Leagues',
-                'Weekly Challenges & Badges',
-                'Official QR Certificates',
-                'Analytics & Parent Reports',
-            ],
-            StudentPlanTier::FREE => [
-                'Recorded Lessons & Groups',
-                'Homeworks & Periodic Exams',
-                'Weekly Schedule & Streak',
+            default => [
+                'Recorded lessons, study groups, homework & exams',
+                'Course & Republic Leagues, badges & weekly challenges',
+                'Verified QR certificates & practice quizzes',
             ],
         };
 
@@ -583,6 +522,12 @@ class StudentBillingService extends BaseService
         $tier = StudentPlanTier::tryFrom($rawTier);
         if (! $tier) {
             throw ValidationException::withMessages(['plan_tier' => ['الباقة المحددة غير صالحة.']]);
+        }
+
+        if ($tier === StudentPlanTier::PLUS) {
+            throw ValidationException::withMessages([
+                'plan_tier' => ['تم دمج كافة مزايا باقة بلس داخل باقة الطالب المجانية تلقائياً! يمكنك الاستمتاع بها مجاناً الآن أو الترقية لباقة الطالب برو (Pro) لأدوات الذكاء الاصطناعي.'],
+            ]);
         }
 
         if ($tier === StudentPlanTier::FREE) {

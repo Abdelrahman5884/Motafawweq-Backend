@@ -138,13 +138,18 @@ class AdminFinancialsPricingPayoutsAndCouponsTest extends TestCase
 
         // First read auto-seeds 9 default plans (3 center, 3 teacher, 3 student) with full features & 3-cycle prices
         $listRes = $this->getJson('/api/v1/admin/financials/plans')->assertOk();
-        $this->assertCount(9, $listRes->json('data'));
-        $studentPlus = collect($listRes->json('data'))->firstWhere('slug', 'plan-student-plus');
-        $this->assertNotNull($studentPlus);
-        $this->assertEquals(50.0, (float) $studentPlus['priceEgp']);
-        $this->assertEquals(200.0, (float) $studentPlus['termPriceEgp']);
-        $this->assertEquals(350.0, (float) $studentPlus['annualPriceEgp']);
-        $this->assertGreaterThanOrEqual(5, count($studentPlus['featuresAr']));
+        $this->assertCount(8, $listRes->json('data'));
+        $this->assertNull(collect($listRes->json('data'))->firstWhere('slug', 'plan-student-plus'));
+        $studentFree = collect($listRes->json('data'))->firstWhere('slug', 'plan-student-free');
+        $this->assertNotNull($studentFree);
+        $this->assertEquals(0.0, (float) $studentFree['priceEgp']);
+        $this->assertGreaterThanOrEqual(5, count($studentFree['featuresAr']));
+        $studentPro = collect($listRes->json('data'))->firstWhere('slug', 'plan-student-pro');
+        $this->assertNotNull($studentPro);
+        $this->assertEquals(80.0, (float) $studentPro['priceEgp']);
+        $this->assertEquals(320.0, (float) $studentPro['termPriceEgp']);
+        $this->assertEquals(560.0, (float) $studentPro['annualPriceEgp']);
+        $this->assertGreaterThanOrEqual(5, count($studentPro['featuresAr']));
 
         // Create custom VIP plan
         $createRes = $this->postJson('/api/v1/admin/financials/plans', [
@@ -178,7 +183,7 @@ class AdminFinancialsPricingPayoutsAndCouponsTest extends TestCase
         // Delete & Reset defaults
         $this->deleteJson("/api/v1/admin/financials/plans/{$planUuid}")->assertOk();
         $resetRes = $this->postJson('/api/v1/admin/financials/plans/reset-defaults')->assertOk();
-        $this->assertCount(9, $resetRes->json('data'));
+        $this->assertCount(8, $resetRes->json('data'));
     }
 
     public function test_payout_encryption_atomic_approval_prevents_double_payout_and_supports_idempotency(): void
@@ -375,12 +380,12 @@ class AdminFinancialsPricingPayoutsAndCouponsTest extends TestCase
         $teacher = User::factory()->create(['name' => 'معلم المراجعة', 'role' => UserRole::TEACHER]);
         $center = User::factory()->center()->create(['name' => 'سنتر المراجعة']);
 
-        // 1. Seed default plans and apply compare-at strikethrough discount (100 -> 60 = 40% off) on Student Plus
+        // 1. Seed default plans and apply compare-at strikethrough discount (100 -> 60 = 40% off) on Student Pro
         Sanctum::actingAs($admin, ['access']);
         $plansRes = $this->getJson('/api/v1/admin/financials/plans')->assertOk();
-        $studentPlus = collect($plansRes->json('data'))->firstWhere('slug', 'plan-student-plus');
-        $this->assertNotNull($studentPlus);
-        $planUuid = (string) $studentPlus['id'];
+        $studentPro = collect($plansRes->json('data'))->firstWhere('slug', 'plan-student-pro');
+        $this->assertNotNull($studentPro);
+        $planUuid = (string) $studentPro['id'];
 
         $this->putJson("/api/v1/admin/financials/plans/{$planUuid}", [
             'priceEgp' => 60,
@@ -391,11 +396,11 @@ class AdminFinancialsPricingPayoutsAndCouponsTest extends TestCase
             ->assertJsonPath('data.discountPercent', 40);
 
         // Public catalog & student billing reflect live discount
-        $pubStudentPlus = collect($this->getJson('/api/v1/public/pricing-plans?role=student')->assertOk()->json('data'))
-            ->firstWhere('slug', 'plan-student-plus');
-        $this->assertEquals(100.0, (float) $pubStudentPlus['originalPriceEgp']);
-        $this->assertEquals(60.0, (float) $pubStudentPlus['priceEgp']);
-        $this->assertEquals(40.0, (float) $pubStudentPlus['discountPercent']);
+        $pubStudentPro = collect($this->getJson('/api/v1/public/pricing-plans?role=student')->assertOk()->json('data'))
+            ->firstWhere('slug', 'plan-student-pro');
+        $this->assertEquals(100.0, (float) $pubStudentPro['originalPriceEgp']);
+        $this->assertEquals(60.0, (float) $pubStudentPro['priceEgp']);
+        $this->assertEquals(40.0, (float) $pubStudentPro['discountPercent']);
 
         // Clear compare-at offer back to null cleanly
         $this->putJson("/api/v1/admin/financials/plans/{$planUuid}", [
@@ -427,7 +432,7 @@ class AdminFinancialsPricingPayoutsAndCouponsTest extends TestCase
 
         Sanctum::actingAs($student, ['access']);
         $stdReq = $this->post('/api/v1/student/billing/subscribe', [
-            'plan_tier' => 'plus',
+            'plan_tier' => 'pro',
             'billing_period' => 'monthly',
             'payment_method' => 'vodafone',
             'sender_phone' => '01012345678',

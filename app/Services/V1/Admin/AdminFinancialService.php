@@ -795,6 +795,12 @@ class AdminFinancialService extends BaseService
      */
     public function createPlan(User $admin, array $data): array
     {
+        if (strtolower((string) ($data['target_role'] ?? '')) === 'student' && strtolower((string) ($data['tier_key'] ?? '')) === 'plus') {
+            throw ValidationException::withMessages([
+                'tier_key' => ['تم إلغاء باقة الطالب بلس ودمج كافة مزاياها في الباقة المجانية. المتاح للطلاب: المجانية (free) وبرو (pro).'],
+            ]);
+        }
+
         $promoFields = $this->sanitizePlanPromotionFields($data, null);
 
         $plan = new PlatformSubscriptionPlan(array_merge([
@@ -839,6 +845,14 @@ class AdminFinancialService extends BaseService
         /** @var PlatformSubscriptionPlan $plan */
         $plan = PlatformSubscriptionPlan::query()->where('uuid', $uuid)->firstOrFail();
 
+        $effectiveRole = strtolower((string) ($data['target_role'] ?? $plan->target_role));
+        $effectiveTier = strtolower((string) ($data['tier_key'] ?? $plan->tier_key));
+        if ($effectiveRole === 'student' && $effectiveTier === 'plus') {
+            throw ValidationException::withMessages([
+                'tier_key' => ['تم إلغاء باقة الطالب بلس ودمج كافة مزاياها في الباقة المجانية. المتاح للطلاب: المجانية (free) وبرو (pro).'],
+            ]);
+        }
+
         $beforePrice = (float) $plan->price_egp;
         $allowed = [
             'target_role', 'tier_key', 'name_ar', 'name_en', 'billing_cycle',
@@ -873,6 +887,14 @@ class AdminFinancialService extends BaseService
         /** @var PlatformSubscriptionPlan $plan */
         $plan = PlatformSubscriptionPlan::query()->where('uuid', $uuid)->firstOrFail();
 
+        $effectiveRole = strtolower((string) ($data['target_role'] ?? $plan->target_role));
+        $effectiveTier = strtolower((string) ($data['tier_key'] ?? $plan->tier_key));
+        if ($effectiveRole === 'student' && $effectiveTier === 'plus') {
+            throw ValidationException::withMessages([
+                'tier_key' => ['تم إلغاء باقة الطالب بلس ودمج كافة مزاياها في الباقة المجانية. المتاح للطلاب: المجانية (free) وبرو (pro).'],
+            ]);
+        }
+
         $plan->forceFill([
             'is_active' => ! (bool) $plan->is_active,
             'updated_by' => $admin->id,
@@ -893,6 +915,14 @@ class AdminFinancialService extends BaseService
     {
         /** @var PlatformSubscriptionPlan $plan */
         $plan = PlatformSubscriptionPlan::query()->where('uuid', $uuid)->firstOrFail();
+
+        $effectiveRole = strtolower((string) ($data['target_role'] ?? $plan->target_role));
+        $effectiveTier = strtolower((string) ($data['tier_key'] ?? $plan->tier_key));
+        if ($effectiveRole === 'student' && $effectiveTier === 'plus') {
+            throw ValidationException::withMessages([
+                'tier_key' => ['تم إلغاء باقة الطالب بلس ودمج كافة مزاياها في الباقة المجانية. المتاح للطلاب: المجانية (free) وبرو (pro).'],
+            ]);
+        }
 
         $plan->delete();
         $this->settingsService->bumpCacheEpoch();
@@ -2067,7 +2097,7 @@ class AdminFinancialService extends BaseService
                 ],
             ],
 
-            // ── 3. Students (الطلاب) ──
+            // ── 3. Students (الطلاب — Free with all Leagues/Certificates/Quizzes + Pro AI) ──
             [
                 'slug' => 'plan-student-free',
                 'target_role' => 'student',
@@ -2078,46 +2108,19 @@ class AdminFinancialService extends BaseService
                 'price_egp' => 0,
                 'term_price_egp' => 0,
                 'annual_price_egp' => 0,
-                'badge_ar' => 'مجانية 100%',
-                'badge_en' => '100% Free',
+                'badge_ar' => 'مجانية 100% • شاملة الدوريات والشهادات',
+                'badge_en' => '100% Free • Leagues & Certificates',
                 'is_popular' => false,
                 'display_order' => 1,
                 'features_ar' => [
-                    'الوصول للحصص المنشورة في مجموعاتك والملخصات الأساسية',
-                    'الانضمام لمجموعات المعلمين عبر كود الدعوة وحل الواجبات',
-                    'متابعة الجدول الأسبوعي وسجل الحضور والاستريك اليومي',
-                    'حل الاختبارات الدورية المقررة من المعلم',
-                ],
-                'features_en' => [
-                    'Access published lessons and core notes in your groups',
-                    'Join teacher study groups via join code and submit homework',
-                    'Weekly study schedule, attendance log, and daily streak tracker',
-                    'Take scheduled exams assigned by your teachers',
-                ],
-            ],
-            [
-                'slug' => 'plan-student-plus',
-                'target_role' => 'student',
-                'tier_key' => 'plus',
-                'name_ar' => 'باقة الطالب بلس (Plus)',
-                'name_en' => 'Student Plus',
-                'billing_cycle' => 'monthly',
-                'price_egp' => 50,
-                'term_price_egp' => 200,
-                'annual_price_egp' => 350,
-                'badge_ar' => 'شاملة الدوريات والتفوق',
-                'badge_en' => 'Leagues & Honors',
-                'is_popular' => false,
-                'display_order' => 2,
-                'features_ar' => [
-                    'كل مزايا الباقة المجانية بدون قيود أو إعلانات',
+                    'الوصول للحصص المنشورة في مجموعاتك، الجدول الأسبوعي، الحضور وحل الواجبات والاختبارات',
                     'المنافسة الكاملة في دوري المعلمين ودوري أبطال الجمهورية ونظام النقاط والترتيب',
                     'لوحة إنجازاتي الكاملة: التحديات الأسبوعية، شارات التميز، وخريطة الالتزام اليومي',
                     'شهادات إتمام وتفوق رسمية موثّقة برقم تسلسلي وكود QR',
                     'اختبارات تدريبية وبنوك أسئلة غير محدودة مع تحليلات الأداء وتقارير ولي الأمر',
                 ],
                 'features_en' => [
-                    'Everything in Student Free with zero limits',
+                    'Full access to published lessons, weekly schedule, attendance, homework & exams',
                     'Full access to Teacher Course Leagues, Republic League & official rankings',
                     'Achievements hub: weekly challenges, badges & 52-week activity heatmap',
                     'Official verified certificates with serial ID and QR verification',
@@ -2137,16 +2140,16 @@ class AdminFinancialService extends BaseService
                 'badge_ar' => 'الأكثر طلباً • شاملة AI',
                 'badge_en' => 'Most Popular • AI',
                 'is_popular' => true,
-                'display_order' => 3,
+                'display_order' => 2,
                 'features_ar' => [
-                    'كل مزايا باقة الطالب بلس (الدوريات والأوسمة والشهادات) بلا حدود',
+                    'كل مزايا باقة الطالب المجانية (الدوريات والأوسمة والشهادات والكويزات) بلا حدود',
                     'تحويل المحاضرات الذكي بالـ AI (تفريغ صوت وفيديو وPDF إلى ملخصات)',
                     'توليد كويزات البابل شيت الفورية من أي محاضرة مع شرح كل إجابة',
                     'مركز تقوية نقاط الضعف الذكي وخرائط المفاهيم وخطة المراجعة الشخصية',
                     'أولوية كاملة في معسكرات المراجعة النهائية ودعم فني سريع',
                 ],
                 'features_en' => [
-                    'Everything in Student Plus (Leagues, Badges & Certificates) unlimited',
+                    'Everything in Student Free (Leagues, Badges, Certificates & Quizzes) unlimited',
                     'AI Smart Lecture Converter (Audio, Video & PDF to smart summaries)',
                     'Instant Bubble-Sheet quiz generator with step-by-step explanations',
                     'AI Weak-Areas Hub, concept maps & personalized revision planner',

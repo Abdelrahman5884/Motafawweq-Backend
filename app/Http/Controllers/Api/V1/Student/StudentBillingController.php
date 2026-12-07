@@ -38,7 +38,7 @@ class StudentBillingController extends BaseApiController
     public function subscribe(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'plan_tier' => ['required', 'string', 'in:free,plus,pro'],
+            'plan_tier' => ['required', 'string', 'in:free,pro'],
             'billing_period' => ['nullable', 'string', 'in:monthly,term,annual'],
             'payment_method' => ['nullable', 'string', 'max:30'],
             'coupon_code' => ['nullable', 'string', 'max:50'],

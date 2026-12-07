@@ -79,15 +79,12 @@ class StudentBillingWorkspaceTest extends TestCase
             ->assertJsonPath('data.pendingRequest', null);
 
         $plans = collect($res->json('data.plans'));
-        $this->assertCount(3, $plans);
-        $this->assertSame(['free', 'plus', 'pro'], $plans->pluck('tier')->all());
+        $this->assertCount(2, $plans);
+        $this->assertSame(['free', 'pro'], $plans->pluck('tier')->all());
         $this->assertSame(0, $plans[0]['pricing']['monthly']['priceEgp']);
-        $this->assertSame(50, $plans[1]['pricing']['monthly']['priceEgp']);
-        $this->assertSame(200, $plans[1]['pricing']['term']['priceEgp']);
-        $this->assertSame(350, $plans[1]['pricing']['annual']['priceEgp']);
-        $this->assertSame(80, $plans[2]['pricing']['monthly']['priceEgp']);
-        $this->assertSame(320, $plans[2]['pricing']['term']['priceEgp']);
-        $this->assertSame(560, $plans[2]['pricing']['annual']['priceEgp']);
+        $this->assertSame(80, $plans[1]['pricing']['monthly']['priceEgp']);
+        $this->assertSame(320, $plans[1]['pricing']['term']['priceEgp']);
+        $this->assertSame(560, $plans[1]['pricing']['annual']['priceEgp']);
     }
 
     public function test_paid_subscription_requires_receipt_super_admin_approval_and_cancel_before_switch(): void
@@ -109,18 +106,18 @@ class StudentBillingWorkspaceTest extends TestCase
 
         Sanctum::actingAs($student, [TokenType::ACCESS->value]);
 
-        // 1. Validate coupon on Plus Term (200 EGP -> 20% = 40 EGP off -> 160 EGP)
+        // 1. Validate coupon on Pro Term (320 EGP -> 20% = 64 EGP off -> 256 EGP)
         $this->postJson('/api/v1/student/billing/coupons/validate', [
             'code' => 'std20',
-            'amount_egp' => 200,
+            'amount_egp' => 320,
         ])->assertOk()
             ->assertJsonPath('data.discountPercent', 20)
-            ->assertJsonPath('data.discountEgp', 40)
-            ->assertJsonPath('data.finalAmountEgp', 160);
+            ->assertJsonPath('data.discountEgp', 64)
+            ->assertJsonPath('data.finalAmountEgp', 256);
 
         // 2. Paid subscription WITHOUT receipt & transaction code is rejected (422)
         $this->postJson('/api/v1/student/billing/subscribe', [
-            'plan_tier' => 'plus',
+            'plan_tier' => 'pro',
             'billing_period' => 'term',
             'payment_method' => 'vodafone',
             'sender_phone' => '01012345678',
@@ -128,7 +125,7 @@ class StudentBillingWorkspaceTest extends TestCase
 
         // 3. Paid subscription WITH receipt & transaction_ref enters pending_review (NOT active yet!)
         $subRes = $this->post('/api/v1/student/billing/subscribe', [
-            'plan_tier' => 'plus',
+            'plan_tier' => 'pro',
             'billing_period' => 'term',
             'payment_method' => 'vodafone',
             'coupon_code' => 'STD20',
@@ -141,12 +138,12 @@ class StudentBillingWorkspaceTest extends TestCase
             ->assertJsonPath('data.requiresApproval', true)
             ->assertJsonPath('data.status', 'pending_review')
             ->assertJsonPath('data.activeSub.planTier', 'free')
-            ->assertJsonPath('data.pendingRequest.planTier', 'plus')
+            ->assertJsonPath('data.pendingRequest.planTier', 'pro')
             ->assertJsonPath('data.pendingRequest.transactionReference', 'VF-STD-99881')
             ->assertJsonPath('data.pendingRequest.hasReceipt', true)
-            ->assertJsonPath('data.invoice.baseAmountEgp', 200)
-            ->assertJsonPath('data.invoice.discountAmountEgp', 40)
-            ->assertJsonPath('data.invoice.amountEgp', 160)
+            ->assertJsonPath('data.invoice.baseAmountEgp', 320)
+            ->assertJsonPath('data.invoice.discountAmountEgp', 64)
+            ->assertJsonPath('data.invoice.amountEgp', 256)
             ->assertJsonPath('data.invoice.status', 'pending')
             ->assertJsonPath('data.invoice.couponCode', 'STD20');
 
@@ -164,7 +161,7 @@ class StudentBillingWorkspaceTest extends TestCase
             ->assertStatus(409)
             ->assertJsonPath('error_code', 'PENDING_SUBSCRIPTION_EXISTS');
 
-        // 5. Super Admin approves request -> activates Plus & marks invoice paid
+        // 5. Super Admin approves request -> activates Pro Term & marks invoice paid
         Sanctum::actingAs($admin, [TokenType::ACCESS->value]);
         $this->postJson("/api/v1/admin/financials/subscription-requests/student/{$pendingUuid}/approve")
             ->assertOk()
@@ -173,14 +170,14 @@ class StudentBillingWorkspaceTest extends TestCase
         Sanctum::actingAs($student, [TokenType::ACCESS->value]);
         $this->getJson('/api/v1/student/billing')
             ->assertOk()
-            ->assertJsonPath('data.activeSub.planTier', 'plus')
+            ->assertJsonPath('data.activeSub.planTier', 'pro')
             ->assertJsonPath('data.activeSub.billingPeriod', 'term')
             ->assertJsonPath('data.activeSub.isFree', false)
             ->assertJsonPath('data.activeSub.canCancel', true)
             ->assertJsonPath('data.activeSub.mustCancelToSwitch', true)
             ->assertJsonPath('data.pendingRequest', null);
 
-        // 6. Direct switch to Pro without cancelling Plus returns 409 ACTIVE_SUBSCRIPTION_EXISTS
+        // 6. Direct switch to Pro Annual without cancelling active Pro Term returns 409 ACTIVE_SUBSCRIPTION_EXISTS
         $this->post('/api/v1/student/billing/subscribe', [
             'plan_tier' => 'pro',
             'billing_period' => 'annual',
@@ -192,11 +189,11 @@ class StudentBillingWorkspaceTest extends TestCase
             ->assertStatus(409)
             ->assertJsonPath('error_code', 'ACTIVE_SUBSCRIPTION_EXISTS');
 
-        // 7. Cancel active Plus subscription -> reverts immediately to Free
+        // 7. Cancel active Pro Term subscription -> reverts immediately to Free
         $this->postJson('/api/v1/student/billing/cancel')
             ->assertOk()
             ->assertJsonPath('data.activeSub.planTier', 'free')
-            ->assertJsonPath('data.previousPlan', 'plus')
+            ->assertJsonPath('data.previousPlan', 'pro')
             ->assertJsonPath('data.cancelledType', 'active_subscription');
 
         $this->assertSame(1, StudentSubscription::where('student_id', $student->id)->where('status', 'cancelled')->count());
@@ -256,9 +253,9 @@ class StudentBillingWorkspaceTest extends TestCase
 
         Sanctum::actingAs($student, [TokenType::ACCESS->value]);
 
-        // 1. Submit paid Plus -> pending_review -> cancel pending request cleanly
+        // 1. Submit paid Pro -> pending_review -> cancel pending request cleanly
         $this->post('/api/v1/student/billing/subscribe', [
-            'plan_tier' => 'plus',
+            'plan_tier' => 'pro',
             'billing_period' => 'monthly',
             'payment_method' => 'vodafone',
             'sender_phone' => '01012345678',
@@ -312,12 +309,13 @@ class StudentBillingWorkspaceTest extends TestCase
             ->assertJsonPath('data.activeSub.canCancel', true)
             ->assertJsonPath('data.activeSub.amountEgp', 0);
 
-        // 4. Reject flow test on a second student
+        // 4. Reject flow test on a second student (paid Pro request after turning off free promo)
+        PlatformSubscriptionPlan::where('slug', 'plan-student-pro')->update(['free_promo_enabled' => false]);
         $student2 = $this->createStudent('std.reject@motafawweq.com');
         Sanctum::actingAs($student2, [TokenType::ACCESS->value]);
 
         $pendingRes = $this->post('/api/v1/student/billing/subscribe', [
-            'plan_tier' => 'plus',
+            'plan_tier' => 'pro',
             'billing_period' => 'monthly',
             'payment_method' => 'fawry',
             'transaction_ref' => 'FWR-BAD-001',
