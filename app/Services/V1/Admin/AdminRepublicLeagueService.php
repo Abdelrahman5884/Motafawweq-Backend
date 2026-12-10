@@ -666,7 +666,7 @@ class AdminRepublicLeagueService extends BaseService
             ->select([
                 'es2.student_id',
                 DB::raw('COUNT(*) as exams_solved'),
-                DB::raw("SUM(CASE WHEN es2.status = 'graded' AND es2.is_full_mark = 1 THEN 1 ELSE 0 END) as perfect_exams"),
+                DB::raw("SUM(CASE WHEN es2.status = 'graded' AND es2.is_full_mark = true THEN 1 ELSE 0 END) as perfect_exams"),
             ])
             ->groupBy('es2.student_id');
 

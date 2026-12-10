@@ -100,8 +100,8 @@ class AdminChampionService extends BaseService
         // Global summary counts for header badges (1 lightweight aggregate query)
         $summaryRow = PlatformChampion::query()
             ->selectRaw('COUNT(*) as total_cnt')
-            ->selectRaw('SUM(CASE WHEN is_pinned = 1 THEN 1 ELSE 0 END) as pinned_cnt')
-            ->selectRaw('SUM(CASE WHEN is_pinned = 0 THEN 1 ELSE 0 END) as hidden_cnt')
+            ->selectRaw('SUM(CASE WHEN is_pinned = true THEN 1 ELSE 0 END) as pinned_cnt')
+            ->selectRaw('SUM(CASE WHEN is_pinned = false THEN 1 ELSE 0 END) as hidden_cnt')
             ->selectRaw("SUM(CASE WHEN source = 'republic_league' THEN 1 ELSE 0 END) as league_cnt")
             ->first();
 

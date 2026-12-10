@@ -1311,7 +1311,7 @@ class ParentPortalService extends BaseService
 
         $gradedStats = (clone $baseQuery)
             ->where('status', ExamSubmissionStatus::GRADED->value)
-            ->selectRaw('COUNT(*) as total_graded, AVG(percentage) as avg_pct, SUM(CASE WHEN is_passed = 1 THEN 1 ELSE 0 END) as passed_count, SUM(CASE WHEN is_full_mark = 1 THEN 1 ELSE 0 END) as full_mark_count')
+            ->selectRaw('COUNT(*) as total_graded, AVG(percentage) as avg_pct, SUM(CASE WHEN is_passed = true THEN 1 ELSE 0 END) as passed_count, SUM(CASE WHEN is_full_mark = true THEN 1 ELSE 0 END) as full_mark_count')
             ->first();
 
         $paginator = (clone $baseQuery)

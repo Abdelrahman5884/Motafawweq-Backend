@@ -142,7 +142,7 @@ class TeacherAnalyticsService extends BaseService
         if ($questions->isNotEmpty()) {
             $answerStats = ExamSubmissionAnswer::query()
                 ->whereIn('exam_question_id', $questions->pluck('id')->all())
-                ->selectRaw('exam_question_id, COUNT(*) as total_answers, SUM(CASE WHEN is_correct = 0 OR points_awarded = 0 THEN 1 ELSE 0 END) as incorrect_answers')
+                ->selectRaw('exam_question_id, COUNT(*) as total_answers, SUM(CASE WHEN is_correct = false OR points_awarded = 0 THEN 1 ELSE 0 END) as incorrect_answers')
                 ->groupBy('exam_question_id')
                 ->get()
                 ->keyBy('exam_question_id');

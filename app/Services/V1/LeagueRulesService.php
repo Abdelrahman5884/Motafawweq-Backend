@@ -512,7 +512,7 @@ class LeagueRulesService
             ->select([
                 'exam_submissions.student_id',
                 DB::raw('COUNT(*) as exams_solved'),
-                DB::raw("SUM(CASE WHEN exam_submissions.status = 'graded' AND exam_submissions.is_full_mark = 1 THEN 1 ELSE 0 END) as perfect_exams"),
+                DB::raw("SUM(CASE WHEN exam_submissions.status = 'graded' AND exam_submissions.is_full_mark = true THEN 1 ELSE 0 END) as perfect_exams"),
             ])
             ->groupBy('exam_submissions.student_id')
             ->get()
