@@ -616,7 +616,7 @@ class StudentGroupScheduleService extends BaseService
         $records = GroupAttendanceRecord::query()
             ->where('student_id', $student->id)
             ->with(['session.group:id,uuid,name_ar'])
-            ->latest('recorded_at')
+            ->orderByRaw('COALESCE(scanned_at, created_at) DESC')
             ->limit(60)
             ->get();
 
@@ -695,7 +695,7 @@ class StudentGroupScheduleService extends BaseService
                 'groupNameAr' => $r->session?->group?->name_ar,
                 'sessionDate' => $r->session?->session_date?->format('Y-m-d'),
                 'status' => $r->status instanceof AttendanceStatus ? $r->status->value : (string) $r->status,
-                'recordedAt' => $r->recorded_at?->toIso8601String(),
+                'recordedAt' => ($r->scanned_at ?? $r->created_at)?->toIso8601String(),
             ])->values()->all(),
         ];
     }
