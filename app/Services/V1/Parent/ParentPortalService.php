@@ -732,7 +732,7 @@ class ParentPortalService extends BaseService
                 'group.teacher.teacherProfile:id,user_id,name_ar,name_en,title_ar,subject_ar,subject_en',
                 'group.center:id,name,phone',
                 'group.center.centerProfile:id,user_id,name_ar,name_en,phone',
-                'group.centerRoom:id,name_ar,name_en,floor_label',
+                'group.centerRoom:id,name_ar,name_en,floor',
                 'group.scheduleSlots',
                 'group.course:id,title_ar,title_en,subject_ar,subject_en,lessons_count',
             ])
@@ -829,7 +829,7 @@ class ParentPortalService extends BaseService
                 'session:id,study_group_id,session_date,title_ar',
                 'group:id,name_ar,name_en,subject_ar,subject_en,hall_name,teacher_id,teacher_name_override,center_room_id',
                 'group.teacher:id,name',
-                'group.centerRoom:id,name_ar,name_en,floor_label',
+                'group.centerRoom:id,name_ar,name_en,floor',
             ])
             ->orderByDesc('scanned_at')
             ->orderByDesc('id')
@@ -1093,7 +1093,7 @@ class ParentPortalService extends BaseService
             ->with([
                 'group.teacher:id,name,avatar',
                 'group.teacher.teacherProfile:id,user_id,name_ar,name_en,title_ar,subject_ar,subject_en',
-                'group.centerRoom:id,name_ar,name_en,floor_label',
+                'group.centerRoom:id,name_ar,name_en,floor',
                 'group.course:id,title_ar,title_en,subject_ar,subject_en',
             ])
             ->get();
@@ -1270,7 +1270,7 @@ class ParentPortalService extends BaseService
                 'session:id,study_group_id,session_date,title_ar',
                 'group:id,name_ar,name_en,subject_ar,subject_en,hall_name,teacher_id,teacher_name_override,center_room_id',
                 'group.teacher:id,name',
-                'group.centerRoom:id,name_ar,name_en,floor_label',
+                'group.centerRoom:id,name_ar,name_en,floor',
             ])
             ->orderByDesc('scanned_at')
             ->orderByDesc('id');
@@ -1805,7 +1805,7 @@ class ParentPortalService extends BaseService
         $subjectBaseEn = $group?->subject_en ?: ($group?->name_en ?: $subjectBaseAr);
 
         $roomLabel = $group?->centerRoom?->name_ar
-            ? trim($group->centerRoom->name_ar.($group->centerRoom->floor_label ? " - {$group->centerRoom->floor_label}" : ''))
+            ? trim($group->centerRoom->name_ar.($group->centerRoom->floor ? " - {$group->centerRoom->floor}" : ''))
             : ($group?->hall_name ?: 'قاعة السنتر');
 
         $statusVal = $record->status instanceof AttendanceStatus ? $record->status->value : (string) $record->status;

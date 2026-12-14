@@ -42,6 +42,65 @@ class AiMicroserviceClient
         return $req;
     }
 
+    protected function isColdWakeResponse(\Illuminate\Http\Client\Response $response): bool
+    {
+        $status = $response->status();
+        if (in_array($status, [502, 503, 504], true)) {
+            return true;
+        }
+
+        // Hosting wake-proxy can briefly return 401 {"detail":"bad agent token"} while waking a sleeping box
+        if ($status === 401 && stripos((string) $response->body(), 'bad agent token') !== false) {
+            return true;
+        }
+
+        return false;
+    }
+
+    /**
+     * Execute an HTTP call to the AI microservice with bounded retries for cold-waking cloud instances.
+     *
+     * @param  callable(): \Illuminate\Http\Client\Response  $requestFn
+     */
+    protected function sendWithWakeRetry(callable $requestFn, int $maxAttempts = 3): \Illuminate\Http\Client\Response
+    {
+        $attempt = 0;
+        $lastException = null;
+
+        while ($attempt < $maxAttempts) {
+            $attempt++;
+            try {
+                $response = $requestFn();
+                if (! $this->isColdWakeResponse($response) || $attempt >= $maxAttempts) {
+                    return $response;
+                }
+
+                Log::info('AI microservice waking from idle, retrying request', [
+                    'attempt' => $attempt,
+                    'status' => $response->status(),
+                ]);
+            } catch (ConnectionException $e) {
+                $lastException = $e;
+                if ($attempt >= $maxAttempts) {
+                    throw $e;
+                }
+
+                Log::info('AI microservice connection retry during cold wake', [
+                    'attempt' => $attempt,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+
+            usleep(2_000_000);
+        }
+
+        if ($lastException !== null) {
+            throw $lastException;
+        }
+
+        throw new RuntimeException(__('messages.ai.service_unavailable'));
+    }
+
     /**
      * Check AI microservice availability and loaded STT/LLM model status.
      *
@@ -50,7 +109,7 @@ class AiMicroserviceClient
     public function health(): array
     {
         try {
-            $response = $this->client(5)->get('/health');
+            $response = $this->sendWithWakeRetry(fn () => $this->client(8)->get('/health'), 2);
             if ($response->successful()) {
                 return (array) $response->json();
             }
@@ -77,26 +136,33 @@ class AiMicroserviceClient
             throw new RuntimeException(__('messages.ai.media_file_unreadable'));
         }
 
-        $stream = fopen($localFilePath, 'rb');
-        if ($stream === false) {
-            throw new RuntimeException(__('messages.ai.media_file_unreadable'));
+        $fields = [];
+        if ($language !== null && $language !== '' && strtolower($language) !== 'auto') {
+            $fields['language'] = strtolower(trim($language));
+        }
+        if ($speaker !== null && trim($speaker) !== '') {
+            $fields['speaker'] = trim($speaker);
+        }
+        if ($context !== null && trim($context) !== '') {
+            $fields['context'] = mb_substr(trim($context), 0, 400);
         }
 
         try {
-            $fields = [];
-            if ($language !== null && $language !== '' && strtolower($language) !== 'auto') {
-                $fields['language'] = strtolower(trim($language));
-            }
-            if ($speaker !== null && trim($speaker) !== '') {
-                $fields['speaker'] = trim($speaker);
-            }
-            if ($context !== null && trim($context) !== '') {
-                $fields['context'] = mb_substr(trim($context), 0, 400);
-            }
-
-            $response = $this->client($this->requestTimeout)
-                ->attach('file', $stream, $originalFilename ?: basename($localFilePath))
-                ->post('/api/v1/stt/jobs', $fields);
+            $response = $this->sendWithWakeRetry(function () use ($localFilePath, $originalFilename, $fields) {
+                $stream = fopen($localFilePath, 'rb');
+                if ($stream === false) {
+                    throw new RuntimeException(__('messages.ai.media_file_unreadable'));
+                }
+                try {
+                    return $this->client($this->requestTimeout)
+                        ->attach('file', $stream, $originalFilename ?: basename($localFilePath))
+                        ->post('/api/v1/stt/jobs', $fields);
+                } finally {
+                    if (is_resource($stream)) {
+                        fclose($stream);
+                    }
+                }
+            });
 
             if (! $response->successful()) {
                 $detail = (string) ($response->json('detail') ?? $response->body());
@@ -116,10 +182,6 @@ class AiMicroserviceClient
             ]);
 
             throw new RuntimeException(__('messages.ai.service_unavailable'), 0, $e);
-        } finally {
-            if (is_resource($stream)) {
-                fclose($stream);
-            }
         }
     }
 
@@ -142,7 +204,7 @@ class AiMicroserviceClient
                 'context' => ($context && trim($context) !== '') ? mb_substr(trim($context), 0, 400) : null,
             ];
 
-            $response = $this->client(30)->post('/api/v1/stt/jobs/from-url', $payload);
+            $response = $this->sendWithWakeRetry(fn () => $this->client(30)->post('/api/v1/stt/jobs/from-url', $payload));
 
             if (! $response->successful()) {
                 $detail = (string) ($response->json('detail') ?? $response->body());
@@ -173,7 +235,7 @@ class AiMicroserviceClient
     public function getTranscriptionJob(string $remoteJobId): array
     {
         try {
-            $response = $this->client(15)->get("/api/v1/stt/jobs/{$remoteJobId}");
+            $response = $this->sendWithWakeRetry(fn () => $this->client(15)->get("/api/v1/stt/jobs/{$remoteJobId}"), 2);
 
             if ($response->status() === 404) {
                 return [
@@ -216,7 +278,7 @@ class AiMicroserviceClient
     public function startAnalysisJob(array $payload): array
     {
         try {
-            $response = $this->client(30)->post('/api/v1/analysis/jobs', $payload);
+            $response = $this->sendWithWakeRetry(fn () => $this->client(30)->post('/api/v1/analysis/jobs', $payload));
 
             if (! $response->successful()) {
                 $detail = (string) ($response->json('detail') ?? $response->body());
@@ -254,15 +316,22 @@ class AiMicroserviceClient
             throw new RuntimeException(__('messages.ai.media_file_unreadable'));
         }
 
-        $stream = fopen($localFilePath, 'rb');
-        if ($stream === false) {
-            throw new RuntimeException(__('messages.ai.media_file_unreadable'));
-        }
-
         try {
-            $response = $this->client($this->requestTimeout)
-                ->attach('file', $stream, $originalFilename ?: basename($localFilePath))
-                ->post('/api/v1/analysis/jobs/from-document', $fields);
+            $response = $this->sendWithWakeRetry(function () use ($localFilePath, $originalFilename, $fields) {
+                $stream = fopen($localFilePath, 'rb');
+                if ($stream === false) {
+                    throw new RuntimeException(__('messages.ai.media_file_unreadable'));
+                }
+                try {
+                    return $this->client($this->requestTimeout)
+                        ->attach('file', $stream, $originalFilename ?: basename($localFilePath))
+                        ->post('/api/v1/analysis/jobs/from-document', $fields);
+                } finally {
+                    if (is_resource($stream)) {
+                        fclose($stream);
+                    }
+                }
+            });
 
             if (! $response->successful()) {
                 $detail = (string) ($response->json('detail') ?? $response->body());
@@ -282,10 +351,6 @@ class AiMicroserviceClient
             ]);
 
             throw new RuntimeException(__('messages.ai.service_unavailable'), 0, $e);
-        } finally {
-            if (is_resource($stream)) {
-                fclose($stream);
-            }
         }
     }
 
@@ -303,20 +368,27 @@ class AiMicroserviceClient
             throw new RuntimeException(__('messages.ai.media_file_unreadable'));
         }
 
-        $stream = fopen($localFilePath, 'rb');
-        if ($stream === false) {
-            throw new RuntimeException(__('messages.ai.media_file_unreadable'));
+        $fields = [];
+        if ($label !== null && trim($label) !== '') {
+            $fields['label'] = mb_substr(trim($label), 0, 120);
         }
 
         try {
-            $fields = [];
-            if ($label !== null && trim($label) !== '') {
-                $fields['label'] = mb_substr(trim($label), 0, 120);
-            }
-
-            $response = $this->client(max(90, $this->requestTimeout))
-                ->attach('file', $stream, $originalFilename ?: basename($localFilePath))
-                ->post('/api/v1/analysis/extract-text', $fields);
+            $response = $this->sendWithWakeRetry(function () use ($localFilePath, $originalFilename, $fields) {
+                $stream = fopen($localFilePath, 'rb');
+                if ($stream === false) {
+                    throw new RuntimeException(__('messages.ai.media_file_unreadable'));
+                }
+                try {
+                    return $this->client(max(90, $this->requestTimeout))
+                        ->attach('file', $stream, $originalFilename ?: basename($localFilePath))
+                        ->post('/api/v1/analysis/extract-text', $fields);
+                } finally {
+                    if (is_resource($stream)) {
+                        fclose($stream);
+                    }
+                }
+            });
 
             if (! $response->successful()) {
                 $detail = (string) ($response->json('detail') ?? $response->body());
@@ -336,10 +408,6 @@ class AiMicroserviceClient
             ]);
 
             throw new RuntimeException(__('messages.ai.service_unavailable'), 0, $e);
-        } finally {
-            if (is_resource($stream)) {
-                fclose($stream);
-            }
         }
     }
 
@@ -351,7 +419,7 @@ class AiMicroserviceClient
     public function getAnalysisJob(string $remoteJobId): array
     {
         try {
-            $response = $this->client(15)->get("/api/v1/analysis/jobs/{$remoteJobId}");
+            $response = $this->sendWithWakeRetry(fn () => $this->client(15)->get("/api/v1/analysis/jobs/{$remoteJobId}"), 2);
 
             if ($response->status() === 404) {
                 return [

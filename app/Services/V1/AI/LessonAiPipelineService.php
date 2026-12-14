@@ -15,6 +15,8 @@ use App\Repositories\Contracts\LessonRepositoryInterface;
 use App\Services\BaseService;
 use App\Services\V1\Teacher\TeacherNotificationService;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use RuntimeException;
 
@@ -91,29 +93,41 @@ class LessonAiPipelineService extends BaseService
             $analysisTasks[] = 'concept_graph';
         }
 
+        $lesson->loadMissing(['transcriptSegments', 'attachments']);
         $hasTranscript = $lesson->transcriptSegments->isNotEmpty();
         $hasMedia = ! empty($lesson->media_path) || ! empty($lesson->embed_url);
+        $readableAttachments = $this->getReadableAttachments($lesson);
+        $hasAttachments = $readableAttachments->isNotEmpty();
+
         $needsStt = ($features['speechToText'] && (! $hasTranscript || $force))
             || (! empty($analysisTasks) && ! $hasTranscript);
 
         if ($needsStt) {
-            if (! $hasMedia) {
+            if ($hasMedia) {
+                $sttJob = $this->sttService->startForLesson($teacher, $lessonUuid, $sttLang, $force);
+
+                if (! empty($analysisTasks)) {
+                    if ($sttJob->isActive()) {
+                        $this->attachPendingAnalysisTasks($sttJob, $analysisTasks, $resolvedMode);
+                    } elseif ($sttJob->status === AiProcessingJob::STATUS_COMPLETED) {
+                        $lesson->load('transcriptSegments');
+                        if ($lesson->transcriptSegments->isNotEmpty()) {
+                            $this->dispatchAnalysisJob($teacher, $lesson, $analysisTasks, $force, $resolvedMode);
+                        }
+                    }
+                }
+            } elseif ($hasAttachments) {
+                $extractedCount = $this->extractTranscriptFromAttachments($lesson, $teacher, $readableAttachments, true);
+                if ($extractedCount < 1) {
+                    throw new RuntimeException(__('messages.ai.analysis_error'));
+                }
+                $lesson->load('transcriptSegments');
+                $tasksToRun = ! empty($analysisTasks) ? $analysisTasks : ['polish_transcript', 'explanation'];
+                $this->dispatchAnalysisJob($teacher, $lesson, $tasksToRun, true, $resolvedMode);
+            } else {
                 throw ValidationException::withMessages([
                     'media' => [__('messages.ai.lesson_media_required')],
                 ]);
-            }
-
-            $sttJob = $this->sttService->startForLesson($teacher, $lessonUuid, $sttLang, $force);
-
-            if (! empty($analysisTasks)) {
-                if ($sttJob->isActive()) {
-                    $this->attachPendingAnalysisTasks($sttJob, $analysisTasks, $resolvedMode);
-                } elseif ($sttJob->status === AiProcessingJob::STATUS_COMPLETED) {
-                    $lesson->load('transcriptSegments');
-                    if ($lesson->transcriptSegments->isNotEmpty()) {
-                        $this->dispatchAnalysisJob($teacher, $lesson, $analysisTasks, $force, $resolvedMode);
-                    }
-                }
             }
         } elseif (! empty($analysisTasks)) {
             $this->dispatchAnalysisJob($teacher, $lesson, $analysisTasks, $force, $resolvedMode);
@@ -146,26 +160,38 @@ class LessonAiPipelineService extends BaseService
             ]);
         }
 
-        // If no transcript exists yet, seamlessly transcribe first and chain the requested analysis tasks
+        // If no transcript exists yet, seamlessly transcribe audio/video OR OCR/extract lesson attachments first
+        $lesson->loadMissing(['transcriptSegments', 'attachments']);
         if ($lesson->transcriptSegments->isEmpty()) {
             $hasMedia = ! empty($lesson->media_path) || ! empty($lesson->embed_url);
-            if (! $hasMedia) {
+            $readableAttachments = $this->getReadableAttachments($lesson);
+            $hasAttachments = $readableAttachments->isNotEmpty();
+
+            if ($hasMedia) {
+                $sttJob = $this->sttService->startForLesson($teacher, $lessonUuid, null, false);
+                if ($sttJob->isActive()) {
+                    $this->attachPendingAnalysisTasks($sttJob, $cleanTasks, $resolvedMode);
+                } elseif ($sttJob->status === AiProcessingJob::STATUS_COMPLETED) {
+                    $lesson->load('transcriptSegments');
+                    if ($lesson->transcriptSegments->isNotEmpty()) {
+                        $this->dispatchAnalysisJob($teacher, $lesson, $cleanTasks, $force, $resolvedMode);
+                    }
+                }
+
+                return $this->getStatusForLesson($teacher, $lessonUuid);
+            }
+
+            if ($hasAttachments) {
+                $extractedCount = $this->extractTranscriptFromAttachments($lesson, $teacher, $readableAttachments, true);
+                if ($extractedCount < 1) {
+                    throw new RuntimeException(__('messages.ai.analysis_error'));
+                }
+                $lesson->load('transcriptSegments');
+            } else {
                 throw ValidationException::withMessages([
                     'transcript' => [__('messages.ai.transcript_or_media_required')],
                 ]);
             }
-
-            $sttJob = $this->sttService->startForLesson($teacher, $lessonUuid, null, false);
-            if ($sttJob->isActive()) {
-                $this->attachPendingAnalysisTasks($sttJob, $cleanTasks, $resolvedMode);
-            } elseif ($sttJob->status === AiProcessingJob::STATUS_COMPLETED) {
-                $lesson->load('transcriptSegments');
-                if ($lesson->transcriptSegments->isNotEmpty()) {
-                    $this->dispatchAnalysisJob($teacher, $lesson, $cleanTasks, $force, $resolvedMode);
-                }
-            }
-
-            return $this->getStatusForLesson($teacher, $lessonUuid);
         }
 
         $this->dispatchAnalysisJob($teacher, $lesson, $cleanTasks, $force, $resolvedMode);
@@ -214,7 +240,7 @@ class LessonAiPipelineService extends BaseService
             }
         }
 
-        $lesson->loadMissing(['transcriptSegments', 'chapters', 'conceptGraph']);
+        $lesson->loadMissing(['transcriptSegments', 'chapters', 'conceptGraph', 'attachments']);
 
         $formattedStt = LessonSpeechToTextService::formatJob($sttJob);
         $formattedAnalysis = LessonSpeechToTextService::formatJob($analysisJob);
@@ -226,10 +252,14 @@ class LessonAiPipelineService extends BaseService
             : ($formattedStt ?? $formattedAnalysis);
 
         $conceptsCount = $this->countConceptNodes($lesson->conceptGraph?->tree_data);
+        $hasMedia = ! empty($lesson->media_path) || ! empty($lesson->embed_url);
+        $hasAttachments = $this->getReadableAttachments($lesson)->isNotEmpty();
 
         return [
             'lessonId' => $lesson->uuid,
-            'hasMedia' => ! empty($lesson->media_path) || ! empty($lesson->embed_url),
+            'hasMedia' => $hasMedia,
+            'hasAttachments' => $hasAttachments,
+            'hasAiSource' => $hasMedia || $hasAttachments,
             'mediaMode' => $lesson->media_mode?->value ?? (string) $lesson->media_mode,
             'aiFeatures' => $lesson->ai_features_requested ?? [
                 'speechToText' => true,
@@ -374,6 +404,152 @@ class LessonAiPipelineService extends BaseService
         );
 
         return $job;
+    }
+
+    /**
+     * Collect lesson attachments (PDFs, DOCX/PPTX/TXT, or Whiteboard Images) that the AI engine can read/OCR.
+     *
+     * @return \Illuminate\Support\Collection<int, \App\Models\LessonAttachment>
+     */
+    protected function getReadableAttachments(Lesson $lesson): \Illuminate\Support\Collection
+    {
+        $allowedExt = ['pdf', 'txt', 'md', 'docx', 'pptx', 'png', 'jpg', 'jpeg', 'webp', 'bmp'];
+
+        return $lesson->attachments
+            ->filter(function ($att) use ($allowedExt): bool {
+                if (empty($att->storage_path)) {
+                    return false;
+                }
+                $ext = strtolower(pathinfo((string) ($att->original_file_name ?: $att->storage_path), PATHINFO_EXTENSION));
+
+                return in_array($ext, $allowedExt, true);
+            })
+            ->sortBy('display_order')
+            ->take(10)
+            ->values();
+    }
+
+    /**
+     * Run Vision OCR / Document text extraction on a lesson's attachments and persist extracted segments as LessonTranscript.
+     *
+     * @param  \Illuminate\Support\Collection<int, \App\Models\LessonAttachment>  $attachments
+     */
+    protected function extractTranscriptFromAttachments(
+        Lesson $lesson,
+        User $teacher,
+        \Illuminate\Support\Collection $attachments,
+        bool $replaceExisting = true
+    ): int {
+        $defaultSpeaker = trim((string) ($teacher->name ?: 'المعلم'));
+        $collected = [];
+        $pseudoSeconds = 0;
+
+        foreach ($attachments as $att) {
+            $diskName = (string) ($att->storage_disk ?: 'local');
+            $storagePath = (string) $att->storage_path;
+            $originalName = (string) ($att->original_file_name ?: basename($storagePath));
+            $ext = strtolower(pathinfo($originalName, PATHINFO_EXTENSION)) ?: 'bin';
+
+            $tempFile = null;
+            try {
+                $disk = Storage::disk($diskName);
+                if (! $disk->exists($storagePath)) {
+                    continue;
+                }
+
+                $localPath = null;
+                if ($diskName === 'local' || $diskName === 'public') {
+                    $candidate = $disk->path($storagePath);
+                    if (is_file($candidate) && is_readable($candidate)) {
+                        $localPath = $candidate;
+                    }
+                }
+
+                if ($localPath === null) {
+                    $tempFile = sys_get_temp_dir().DIRECTORY_SEPARATOR.'lesson_att_'.Str::uuid().'.'.$ext;
+                    $readStream = $disk->readStream($storagePath);
+                    if ($readStream === false) {
+                        continue;
+                    }
+                    $writeStream = fopen($tempFile, 'wb');
+                    if ($writeStream === false) {
+                        if (is_resource($readStream)) {
+                            fclose($readStream);
+                        }
+
+                        continue;
+                    }
+                    stream_copy_to_stream($readStream, $writeStream);
+                    fclose($writeStream);
+                    if (is_resource($readStream)) {
+                        fclose($readStream);
+                    }
+                    $localPath = $tempFile;
+                }
+
+                $extracted = $this->aiClient->extractFileText(
+                    $localPath,
+                    $originalName,
+                    (string) ($att->title ?: $originalName)
+                );
+
+                $segments = is_array($extracted['segments'] ?? null) ? $extracted['segments'] : [];
+                foreach ($segments as $seg) {
+                    if (! is_array($seg)) {
+                        continue;
+                    }
+                    $text = trim(strip_tags((string) ($seg['text'] ?? '')));
+                    if ($text === '') {
+                        continue;
+                    }
+                    $collected[] = [
+                        'speaker' => mb_substr(trim(strip_tags((string) ($seg['speaker'] ?? $att->title ?? $defaultSpeaker))) ?: $defaultSpeaker, 0, 120),
+                        'start_seconds' => $pseudoSeconds,
+                        'timestamp_label' => $this->formatSecondsLabel($pseudoSeconds),
+                        'text_ar' => $text,
+                        'text_en' => $text,
+                    ];
+                    $pseudoSeconds += 60;
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Failed to extract text/OCR from lesson attachment', [
+                    'lesson_uuid' => $lesson->uuid,
+                    'attachment_id' => $att->id,
+                    'error' => $e->getMessage(),
+                ]);
+                if ($attachments->count() === 1) {
+                    throw new RuntimeException($e->getMessage() ?: __('messages.ai.analysis_error'), 0, $e);
+                }
+            } finally {
+                if ($tempFile !== null && is_file($tempFile)) {
+                    @unlink($tempFile);
+                }
+            }
+        }
+
+        if (empty($collected)) {
+            return 0;
+        }
+
+        $this->transaction(function () use ($lesson, $teacher, $collected, $replaceExisting): void {
+            if ($replaceExisting) {
+                LessonTranscript::where('lesson_id', $lesson->id)->delete();
+            }
+            foreach ($collected as $idx => $row) {
+                LessonTranscript::create([
+                    'lesson_id' => $lesson->id,
+                    'teacher_id' => $teacher->id,
+                    'speaker' => $row['speaker'],
+                    'start_seconds' => $row['start_seconds'],
+                    'timestamp_label' => $row['timestamp_label'],
+                    'text_ar' => $row['text_ar'],
+                    'text_en' => $row['text_en'],
+                    'display_order' => $idx + 1,
+                ]);
+            }
+        });
+
+        return count($collected);
     }
 
     protected function attachPendingAnalysisTasks(
