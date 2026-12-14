@@ -156,6 +156,8 @@ class CourseLeague extends Model
 
         if ($rows !== []) {
             $now = now()->toDateTimeString();
+            $rankColumn = \Illuminate\Support\Facades\DB::connection()->getQueryGrammar()->wrap('rank');
+
             foreach (array_chunk($rows, 200) as $chunk) {
                 $ids = [];
                 $prevCases = [];
@@ -163,43 +165,37 @@ class CourseLeague extends Model
                 $moveCases = [];
                 $tierCases = [];
                 $badgeCases = [];
-                $bindingsPrev = [];
-                $bindingsRank = [];
                 $bindingsMove = [];
                 $bindingsTier = [];
                 $bindingsBadge = [];
 
                 foreach ($chunk as $r) {
-                    $ids[] = $r['id'];
+                    $idInt = (int) $r['id'];
+                    $ids[] = $idInt;
+
                     if ($r['previous_rank'] === null) {
-                        $prevCases[] = 'WHEN ? THEN NULL';
-                        $bindingsPrev[] = $r['id'];
+                        $prevCases[] = sprintf('WHEN %d THEN NULL', $idInt);
                     } else {
-                        $prevCases[] = 'WHEN ? THEN ?';
-                        $bindingsPrev[] = $r['id'];
-                        $bindingsPrev[] = $r['previous_rank'];
+                        $prevCases[] = sprintf('WHEN %d THEN %d', $idInt, (int) $r['previous_rank']);
                     }
-                    $rankCases[] = 'WHEN ? THEN ?';
-                    $bindingsRank[] = $r['id'];
-                    $bindingsRank[] = $r['rank'];
 
-                    $moveCases[] = 'WHEN ? THEN ?';
-                    $bindingsMove[] = $r['id'];
-                    $bindingsMove[] = $r['movement'];
+                    $rankCases[] = sprintf('WHEN %d THEN %d', $idInt, (int) $r['rank']);
 
-                    $tierCases[] = 'WHEN ? THEN ?';
-                    $bindingsTier[] = $r['id'];
-                    $bindingsTier[] = $r['tier'];
+                    $moveCases[] = sprintf('WHEN %d THEN ?', $idInt);
+                    $bindingsMove[] = (string) $r['movement'];
 
-                    $badgeCases[] = 'WHEN ? THEN ?';
-                    $bindingsBadge[] = $r['id'];
-                    $bindingsBadge[] = $r['badge_title_ar'];
+                    $tierCases[] = sprintf('WHEN %d THEN ?', $idInt);
+                    $bindingsTier[] = (string) $r['tier'];
+
+                    $badgeCases[] = sprintf('WHEN %d THEN ?', $idInt);
+                    $bindingsBadge[] = (string) $r['badge_title_ar'];
                 }
 
                 $placeholders = implode(',', array_fill(0, count($ids), '?'));
                 $sql = sprintf(
-                    'UPDATE league_participants SET previous_rank = CASE id %s END, `rank` = CASE id %s END, movement = CASE id %s END, tier = CASE id %s END, badge_title_ar = CASE id %s END, updated_at = ? WHERE id IN (%s)',
+                    'UPDATE league_participants SET previous_rank = CASE id %s END, %s = CASE id %s END, movement = CASE id %s END, tier = CASE id %s END, badge_title_ar = CASE id %s END, updated_at = ? WHERE id IN (%s)',
                     implode(' ', $prevCases),
+                    $rankColumn,
                     implode(' ', $rankCases),
                     implode(' ', $moveCases),
                     implode(' ', $tierCases),
@@ -208,8 +204,6 @@ class CourseLeague extends Model
                 );
 
                 \Illuminate\Support\Facades\DB::update($sql, array_merge(
-                    $bindingsPrev,
-                    $bindingsRank,
                     $bindingsMove,
                     $bindingsTier,
                     $bindingsBadge,
