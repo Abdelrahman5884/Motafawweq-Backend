@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Support\Ministry\Prep3Term2ArabicCatalog;
+use App\Support\Ministry\Prep3Term2MathCatalog;
 use App\Support\Ministry\Prep3Term2ScienceCatalog;
 
 /**
@@ -101,6 +102,32 @@ final class MinistryCurriculumCatalog
                     'publisherAr' => 'بنك أسئلة الأضواء',
                     'type' => 'summary',
                     'url' => 'https://www.altfwok.com/2026/02/2026-pdf_20.html',
+                ],
+            ],
+            'moe-prep3-t2-math' => [
+                [
+                    'id' => 'ext-p3-t2-math-moasser-2026',
+                    'titleAr' => 'كتاب المعاصر — الرياضيات (الترم الثاني 2026)',
+                    'titleEn' => 'Al-Moasser Book — Mathematics (Term 2)',
+                    'publisherAr' => 'كتاب المعاصر (خارجي)',
+                    'type' => 'external_book',
+                    'url' => 'https://www.altfwok.com/2026/02/2026-pdf_26.html',
+                ],
+                [
+                    'id' => 'ext-p3-t2-math-moasser-alt',
+                    'titleAr' => 'كتاب المعاصر — الجبر والهندسة (الترم الثاني)',
+                    'titleEn' => 'Al-Moasser Algebra & Geometry (Term 2)',
+                    'publisherAr' => 'المعاصر — جبر وهندسة',
+                    'type' => 'external_book',
+                    'url' => 'https://www.zakrooly.com/2023/02/reya3-moser.html',
+                ],
+                [
+                    'id' => 'ext-p3-t2-math-adwaa',
+                    'titleAr' => 'كتاب الأضواء — الرياضيات (الترم الثاني)',
+                    'titleEn' => 'Al-Adwaa Book — Mathematics (Term 2)',
+                    'publisherAr' => 'كتاب الأضواء (خارجي)',
+                    'type' => 'external_book',
+                    'url' => 'https://www.zakrooly.com/2025/02/reya3-ad.html',
                 ],
             ],
             default => [],
@@ -880,34 +907,7 @@ final class MinistryCurriculumCatalog
             // ══════════════════════ المرحلة الإعدادية ══════════════════════
             Prep3Term2ArabicCatalog::curriculum(),
             Prep3Term2ScienceCatalog::curriculum(),
-            [
-                'code' => 'moe-prep3-math',
-                'titleAr' => 'الرياضيات',
-                'titleEn' => 'Mathematics — 3rd Preparatory',
-                'subjectAr' => 'الرياضيات',
-                'subjectEn' => 'Mathematics',
-                'gradeAr' => 'الصف الثالث الإعدادي',
-                'gradeSubtitleAr' => 'الشهادة الإعدادية (الجبر والهندسة)',
-                'gradeSubtitleEn' => '3rd Preparatory (Algebra & Geometry)',
-                'stage' => 'stage-prep',
-                'tracks' => ['عام', 'لغات', 'أزهر'],
-                'examCode' => 'moe-exam-prep3-math',
-                'textbookUrl' => self::OFFICIAL_PORTAL_URL,
-                'units' => [
-                    [
-                        'titleAr' => 'الجبر والإحصاء والاحتمال',
-                        'titleEn' => 'Algebra, Statistics & Probability',
-                        'chaptersCount' => 4,
-                        'topics' => ['العلاقات والدوال والنسبة والتناسب', 'حل معادلتين من الدرجة الأولى والكسور الجبرية'],
-                    ],
-                    [
-                        'titleAr' => 'حساب المثلثات والهندسة التحليلية والدائرة',
-                        'titleEn' => 'Trigonometry, Coordinate Geometry & Circle',
-                        'chaptersCount' => 4,
-                        'topics' => ['النسب المثلثية للزاوية الحادة ومعادلة الخط المستقيم', 'الأوضاع النسبية للدائرة والزوايا المحيطية والمركزية'],
-                    ],
-                ],
-            ],
+            Prep3Term2MathCatalog::curriculum(),
             [
                 'code' => 'moe-prep2-sci',
                 'titleAr' => 'العلوم',
@@ -1902,44 +1902,6 @@ final class MinistryCurriculumCatalog
 
             // ── Preparatory Exams ──
             [
-                'code' => 'moe-exam-prep3-math',
-                'curriculumCode' => 'moe-prep3-math',
-                'titleAr' => 'نموذج استرشادي — الرياضيات',
-                'titleEn' => 'MOE Guided Exam — Mathematics (3rd Preparatory)',
-                'subjectAr' => 'الرياضيات',
-                'subjectEn' => 'Mathematics',
-                'gradeAr' => 'الصف الثالث الإعدادي',
-                'stage' => 'stage-prep',
-                'tracks' => ['عام', 'لغات', 'أزهر'],
-                'durationMinutes' => 20,
-                'passPercentage' => 50,
-                'isBubbleSheet' => true,
-                'questions' => [
-                    [
-                        'id' => 'p3math-q1',
-                        'questionNumber' => 1,
-                        'type' => 'mcq',
-                        'points' => 2,
-                        'difficulty' => 'easy',
-                        'questionAr' => 'قياس الزاوية المحيطية يساوي ....... قياس الزاوية المركزية المشتركة معها في نفس القوس.',
-                        'optionsAr' => ['ضعف', 'نصف', 'مساوٍ لـ', 'ربع'],
-                        'correctIndex' => 1,
-                        'explanationAr' => 'نظرية الدائرة: قياس الزاوية المحيطية يساوي نصف قياس الزاوية المركزية المشتركة معها في القوس.',
-                    ],
-                    [
-                        'id' => 'p3math-q2',
-                        'questionNumber' => 2,
-                        'type' => 'mcq',
-                        'points' => 2,
-                        'difficulty' => 'medium',
-                        'questionAr' => 'قيمة جا 30° + جتا 60° تساوي:',
-                        'optionsAr' => ['0.5', '1', '1.5', '2'],
-                        'correctIndex' => 1,
-                        'explanationAr' => 'جا 30° = 0.5 و جتا 60° = 0.5، ومجموعهما يساوي 1.',
-                    ],
-                ],
-            ],
-            [
                 'code' => 'moe-exam-prep2-sci',
                 'curriculumCode' => 'moe-prep2-sci',
                 'titleAr' => 'نموذج استرشادي — العلوم',
@@ -2132,7 +2094,8 @@ final class MinistryCurriculumCatalog
         return array_merge(
             $baseExams,
             Prep3Term2ArabicCatalog::exams(),
-            Prep3Term2ScienceCatalog::exams()
+            Prep3Term2ScienceCatalog::exams(),
+            Prep3Term2MathCatalog::exams()
         );
     }
 
