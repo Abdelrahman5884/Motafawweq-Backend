@@ -7,13 +7,270 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Support\Testing\Fakes\StorageFake;
+use RuntimeException;
 use Throwable;
 
 class StorageService extends BaseService
 {
+    public const CLOUD_DISKS = ['r2', 'supabase', 's3'];
+
     public function __construct(
         protected string $disk = 'r2'
     ) {}
+
+    /**
+     * Determine whether Cloudflare R2 credentials & endpoint are fully configured.
+     */
+    public static function isR2Configured(): bool
+    {
+        return ! empty(config('filesystems.disks.r2.key'))
+            && ! empty(config('filesystems.disks.r2.secret'))
+            && ! empty(config('filesystems.disks.r2.bucket'))
+            && ! empty(config('filesystems.disks.r2.endpoint'));
+    }
+
+    /**
+     * Determine whether legacy Supabase S3 storage is configured (backwards-compatible bridge).
+     */
+    public static function isSupabaseConfigured(): bool
+    {
+        return ! empty(config('filesystems.disks.supabase.key'))
+            && ! empty(config('filesystems.disks.supabase.secret'))
+            && ! empty(config('filesystems.disks.supabase.endpoint'));
+    }
+
+    /**
+     * Check whether a disk name represents a remote cloud object storage disk.
+     */
+    public static function isCloudDisk(?string $disk): bool
+    {
+        return $disk !== null && in_array($disk, self::CLOUD_DISKS, true);
+    }
+
+    /**
+     * Map a filesystem disk name to its StoredFile storage_provider identifier.
+     */
+    public static function providerForDisk(?string $disk): string
+    {
+        return match ($disk) {
+            'r2' => 'r2',
+            'supabase' => 'supabase',
+            's3' => 's3',
+            default => 'local',
+        };
+    }
+
+    /**
+     * Resolve the active cloud storage disk across the entire platform:
+     * 1. Respects active Storage::fake(...) disks in automated tests (r2 -> supabase -> fallback).
+     * 2. Prefers Cloudflare R2 ('r2') whenever configured.
+     * 3. Falls back to legacy 'supabase' if configured, otherwise $fallback ('local' or 'public').
+     */
+    public static function resolveCloudDisk(string $fallback = 'local', bool $respectTestingGuard = false): string
+    {
+        if (self::isFakeDisk('r2')) {
+            return 'r2';
+        }
+
+        if (self::isFakeDisk('supabase')) {
+            return 'supabase';
+        }
+
+        if (self::isFakeDisk($fallback)) {
+            return $fallback;
+        }
+
+        if ($respectTestingGuard && app()->environment('testing')) {
+            return $fallback;
+        }
+
+        if (self::isR2Configured()) {
+            return 'r2';
+        }
+
+        if (self::isSupabaseConfigured()) {
+            return 'supabase';
+        }
+
+        return $fallback;
+    }
+
+    /**
+     * Detect whether a filesystem disk has been replaced by Storage::fake() during tests.
+     */
+    protected static function isFakeDisk(string $disk): bool
+    {
+        if (! app()->runningUnitTests()) {
+            return false;
+        }
+
+        try {
+            $adapter = Storage::disk($disk);
+            if ($adapter instanceof StorageFake) {
+                return true;
+            }
+
+            if (method_exists($adapter, 'getConfig')) {
+                $cfg = $adapter->getConfig();
+                $root = str_replace('\\', '/', (string) ($cfg['root'] ?? ''));
+
+                return str_contains($root, "framework/testing/disks/{$disk}");
+            }
+        } catch (Throwable) {
+            return false;
+        }
+
+        return false;
+    }
+
+    /**
+     * Resolve a permanent public CDN URL when configured (e.g., CLOUDFLARE_R2_URL),
+     * or fall back to a temporary signed URL for private cloud buckets.
+     */
+    public static function publicOrSignedUrl(string $disk, string $path, int $days = 7): string
+    {
+        $adapter = Storage::disk($disk);
+
+        if ($disk === 'r2' && ! empty(config('filesystems.disks.r2.url'))) {
+            return $adapter->url($path);
+        }
+
+        if (self::isCloudDisk($disk) && method_exists($adapter, 'temporaryUrl')) {
+            return $adapter->temporaryUrl($path, now()->addDays(max(1, $days)));
+        }
+
+        return $adapter->url($path);
+    }
+
+    /**
+     * Stream a local file to the preferred cloud disk (R2) with automatic fallback to a local disk.
+     */
+    public static function storeStreamWithFallback(
+        string $preferredDisk,
+        string $storagePath,
+        string $realPath,
+        string $fallbackDisk = 'local'
+    ): string {
+        if (self::isCloudDisk($preferredDisk)) {
+            try {
+                $stream = fopen($realPath, 'rb');
+                if ($stream !== false) {
+                    try {
+                        $uploaded = Storage::disk($preferredDisk)->put($storagePath, $stream);
+                    } finally {
+                        if (is_resource($stream)) {
+                            fclose($stream);
+                        }
+                    }
+
+                    if ($uploaded) {
+                        return $preferredDisk;
+                    }
+                }
+            } catch (Throwable $e) {
+                Log::warning('[STORAGE-CLOUD-STREAM-FALLBACK] Cloud upload failed; falling back to local disk.', [
+                    'disk' => $preferredDisk,
+                    'fallback_disk' => $fallbackDisk,
+                    'path' => $storagePath,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        $localStream = fopen($realPath, 'rb');
+        if ($localStream !== false) {
+            try {
+                Storage::disk($fallbackDisk)->put($storagePath, $localStream);
+            } finally {
+                if (is_resource($localStream)) {
+                    fclose($localStream);
+                }
+            }
+        } else {
+            Storage::disk($fallbackDisk)->put($storagePath, (string) file_get_contents($realPath));
+        }
+
+        return $fallbackDisk;
+    }
+
+    /**
+     * Store raw bytes on the preferred cloud disk (R2) with automatic fallback to a local disk.
+     */
+    public static function storeBytesWithFallback(
+        string $preferredDisk,
+        string $storagePath,
+        string $rawContent,
+        string $fallbackDisk = 'local'
+    ): string {
+        if (self::isCloudDisk($preferredDisk)) {
+            try {
+                if (Storage::disk($preferredDisk)->put($storagePath, $rawContent)) {
+                    return $preferredDisk;
+                }
+            } catch (Throwable $e) {
+                Log::warning('[STORAGE-CLOUD-BYTES-FALLBACK] Cloud upload failed; falling back to local disk.', [
+                    'disk' => $preferredDisk,
+                    'fallback_disk' => $fallbackDisk,
+                    'path' => $storagePath,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        Storage::disk($fallbackDisk)->put($storagePath, $rawContent);
+
+        return $fallbackDisk;
+    }
+
+    /**
+     * Provide a guaranteed local filesystem path for reading a stored file (including remote R2/S3 objects)
+     * and clean up any temporary downloaded copy automatically.
+     *
+     * @template T
+     *
+     * @param  callable(string): T  $callback
+     * @return T
+     */
+    public static function withLocalReadablePath(string $disk, string $path, callable $callback): mixed
+    {
+        if (! self::isCloudDisk($disk)) {
+            return $callback(Storage::disk($disk)->path($path));
+        }
+
+        $ext = pathinfo($path, PATHINFO_EXTENSION) ?: 'bin';
+        $tempPath = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR).DIRECTORY_SEPARATOR.'mtfq_r2_'.Str::uuid().'.'.$ext;
+
+        try {
+            $readStream = Storage::disk($disk)->readStream($path);
+            if (is_resource($readStream)) {
+                $writeStream = fopen($tempPath, 'wb');
+                if ($writeStream === false) {
+                    fclose($readStream);
+                    throw new RuntimeException('Unable to open temporary file for cloud stream.');
+                }
+
+                try {
+                    stream_copy_to_stream($readStream, $writeStream);
+                } finally {
+                    fclose($readStream);
+                    fclose($writeStream);
+                }
+            } else {
+                $bytes = Storage::disk($disk)->get($path);
+                if ($bytes === null) {
+                    throw new RuntimeException('Unable to read object from cloud storage.');
+                }
+                file_put_contents($tempPath, $bytes);
+            }
+
+            return $callback($tempPath);
+        } finally {
+            if (is_file($tempPath)) {
+                @unlink($tempPath);
+            }
+        }
+    }
 
     /**
      * Upload a file to the configured storage disk with a unique UUID filename.

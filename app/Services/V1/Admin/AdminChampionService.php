@@ -8,6 +8,7 @@ use App\Models\RepublicLeague;
 use App\Models\StoredFile;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\StorageService;
 use App\Services\V1\Student\StudentNotificationService;
 use finfo;
 use Illuminate\Http\UploadedFile;
@@ -388,15 +389,18 @@ class AdminChampionService extends BaseService
         $cleanBinary = $this->sanitizeImageBinary($rawBytes, $detectedMime) ?? $rawBytes;
 
         $relativePath = 'champions/'.Str::uuid().'.'.$extension;
-        $stored = (bool) Storage::disk('public')->put($relativePath, $cleanBinary);
+        $preferredDisk = StorageService::resolveCloudDisk('public', respectTestingGuard: true);
+        $actualDisk = StorageService::storeBytesWithFallback($preferredDisk, $relativePath, $cleanBinary, 'public');
 
-        if (! $stored) {
+        if (! Storage::disk($actualDisk)->exists($relativePath)) {
             throw ValidationException::withMessages([
                 'photo' => [__('messages.general_error')],
             ]);
         }
 
-        $publicUrl = '/storage/'.$relativePath;
+        $publicUrl = StorageService::isCloudDisk($actualDisk)
+            ? StorageService::publicOrSignedUrl($actualDisk, $relativePath, 30)
+            : '/storage/'.$relativePath;
         $storedSize = strlen($cleanBinary);
 
         StoredFile::create([
@@ -405,11 +409,11 @@ class AdminChampionService extends BaseService
             'entity_type' => 'platform_champion_photo',
             'entity_id' => (string) $admin->id,
             'original_filename' => basename($file->getClientOriginalName()),
-            'storage_disk' => 'public',
+            'storage_disk' => $actualDisk,
             'storage_path' => $relativePath,
             'mime_type' => $detectedMime,
             'file_size_bytes' => $storedSize,
-            'storage_provider' => 'local',
+            'storage_provider' => StorageService::providerForDisk($actualDisk),
             'upload_status' => 'completed',
         ]);
 

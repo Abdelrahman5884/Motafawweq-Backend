@@ -15,6 +15,7 @@ use App\Models\User;
 use App\Repositories\Contracts\CourseRepositoryInterface;
 use App\Repositories\Contracts\LessonRepositoryInterface;
 use App\Services\BaseService;
+use App\Services\StorageService;
 use App\Services\V1\Student\StudentNotificationService;
 use finfo;
 use Illuminate\Database\Eloquent\Collection;
@@ -22,7 +23,6 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
-use Illuminate\Support\Testing\Fakes\StorageFake;
 use Illuminate\Validation\ValidationException;
 
 class TeacherStudioService extends BaseService
@@ -337,91 +337,27 @@ class TeacherStudioService extends BaseService
     }
 
     /**
-     * Get target storage disk (supabase with fallback to local).
+     * Get target storage disk (Cloudflare R2 when configured, with automatic fallback to local).
      */
     protected function getStorageDisk(): string
     {
-        if (Storage::disk('supabase') instanceof StorageFake) {
-            return 'supabase';
-        }
-        if (Storage::disk('local') instanceof StorageFake) {
-            return 'local';
-        }
-
-        $hasSupabase = ! empty(config('filesystems.disks.supabase.key'))
-            && ! empty(config('filesystems.disks.supabase.secret'))
-            && ! empty(config('filesystems.disks.supabase.endpoint'));
-
-        return $hasSupabase ? 'supabase' : 'local';
+        return StorageService::resolveCloudDisk('local');
     }
 
     /**
-     * Stream a local temp file to the preferred disk with automatic fallback to local disk
-     * if remote S3/Supabase upload fails or times out.
+     * Stream a local temp file to the preferred cloud disk (R2) with automatic fallback to local disk.
      */
     protected function storeStreamWithFallback(string $preferredDisk, string $storagePath, string $realPath): string
     {
-        if ($preferredDisk === 'supabase') {
-            try {
-                $stream = fopen($realPath, 'rb');
-                if ($stream !== false) {
-                    try {
-                        $uploaded = Storage::disk('supabase')->put($storagePath, $stream);
-                    } finally {
-                        if (is_resource($stream)) {
-                            fclose($stream);
-                        }
-                    }
-
-                    if ($uploaded) {
-                        return 'supabase';
-                    }
-                }
-            } catch (\Throwable $e) {
-                Log::warning('Supabase lesson media upload failed; falling back to local disk', [
-                    'path' => $storagePath,
-                    'error' => $e->getMessage(),
-                ]);
-            }
-        }
-
-        $localStream = fopen($realPath, 'rb');
-        if ($localStream !== false) {
-            try {
-                Storage::disk('local')->put($storagePath, $localStream);
-            } finally {
-                if (is_resource($localStream)) {
-                    fclose($localStream);
-                }
-            }
-        } else {
-            Storage::disk('local')->put($storagePath, file_get_contents($realPath));
-        }
-
-        return 'local';
+        return StorageService::storeStreamWithFallback($preferredDisk, $storagePath, $realPath, 'local');
     }
 
     /**
-     * Store raw file bytes to the preferred disk with automatic fallback to local disk.
+     * Store raw file bytes to the preferred cloud disk (R2) with automatic fallback to local disk.
      */
     protected function storeBytesWithFallback(string $preferredDisk, string $storagePath, string $rawContent): string
     {
-        if ($preferredDisk === 'supabase') {
-            try {
-                if (Storage::disk('supabase')->put($storagePath, $rawContent)) {
-                    return 'supabase';
-                }
-            } catch (\Throwable $e) {
-                Log::warning('Supabase lesson attachment upload failed; falling back to local disk', [
-                    'path' => $storagePath,
-                    'error' => $e->getMessage(),
-                ]);
-            }
-        }
-
-        Storage::disk('local')->put($storagePath, $rawContent);
-
-        return 'local';
+        return StorageService::storeBytesWithFallback($preferredDisk, $storagePath, $rawContent, 'local');
     }
 
     /**
@@ -524,7 +460,7 @@ class TeacherStudioService extends BaseService
                     'storage_disk' => $disk,
                     'mime_type' => $detectedMime,
                     'file_size_bytes' => (int) $file->getSize(),
-                    'storage_provider' => $disk === 'supabase' ? 'supabase' : 'local',
+                    'storage_provider' => StorageService::providerForDisk($disk),
                     'upload_status' => 'completed',
                 ]
             );

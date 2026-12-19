@@ -5,18 +5,18 @@ namespace App\Services\V1\Storage;
 use App\Models\StoredFile;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\StorageService;
 use finfo;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
-use Illuminate\Support\Testing\Fakes\StorageFake;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
  * Shared secure storage helper for Teacher Homework attachments and Student Homework submissions.
- * Uploads to Supabase S3 when configured (with graceful local fallback), validates magic bytes,
+ * Uploads to Cloudflare R2 when configured (with graceful local fallback), validates magic bytes,
  * tracks records in stored_files, and streams files safely from either cloud or local disks.
  */
 class HomeworkAttachmentStorage extends BaseService
@@ -29,23 +29,11 @@ class HomeworkAttachmentStorage extends BaseService
     ];
 
     /**
-     * Resolve the active storage disk: Supabase S3 when configured, with clean test fake support.
+     * Resolve the active storage disk: Cloudflare R2 when configured, with clean test fake & legacy support.
      */
     public function preferredDisk(): string
     {
-        if (Storage::disk('supabase') instanceof StorageFake) {
-            return 'supabase';
-        }
-
-        if (Storage::disk('local') instanceof StorageFake) {
-            return 'local';
-        }
-
-        $hasSupabase = ! empty(config('filesystems.disks.supabase.key'))
-            && ! empty(config('filesystems.disks.supabase.secret'))
-            && ! empty(config('filesystems.disks.supabase.endpoint'));
-
-        return $hasSupabase ? 'supabase' : 'local';
+        return StorageService::resolveCloudDisk('local');
     }
 
     /**
@@ -118,7 +106,7 @@ class HomeworkAttachmentStorage extends BaseService
                 'storage_disk' => $actualDisk,
                 'mime_type' => $detectedMime,
                 'file_size_bytes' => $sizeBytes,
-                'storage_provider' => $actualDisk === 'supabase' ? 'supabase' : 'local',
+                'storage_provider' => StorageService::providerForDisk($actualDisk),
                 'upload_status' => 'completed',
                 'metadata' => [
                     'file_type' => $detectedMime === 'application/pdf' ? 'pdf' : 'image',
@@ -286,48 +274,11 @@ class HomeworkAttachmentStorage extends BaseService
     }
 
     /**
-     * Stream file contents to the preferred disk (Supabase S3) with automatic fallback to local private disk.
+     * Stream file contents to the preferred cloud disk (Cloudflare R2) with automatic fallback to local private disk.
      */
     protected function writeStreamWithFallback(string $preferredDisk, string $storagePath, string $realPath): string
     {
-        if ($preferredDisk === 'supabase') {
-            try {
-                $stream = fopen($realPath, 'rb');
-                if ($stream !== false) {
-                    try {
-                        $uploaded = Storage::disk('supabase')->put($storagePath, $stream);
-                    } finally {
-                        if (is_resource($stream)) {
-                            fclose($stream);
-                        }
-                    }
-
-                    if ($uploaded) {
-                        return 'supabase';
-                    }
-                }
-            } catch (\Throwable $e) {
-                Log::warning('Supabase homework upload failed; falling back to local disk', [
-                    'path' => $storagePath,
-                    'error' => $e->getMessage(),
-                ]);
-            }
-        }
-
-        $localStream = fopen($realPath, 'rb');
-        if ($localStream !== false) {
-            try {
-                Storage::disk('local')->put($storagePath, $localStream);
-            } finally {
-                if (is_resource($localStream)) {
-                    fclose($localStream);
-                }
-            }
-        } else {
-            Storage::disk('local')->put($storagePath, (string) file_get_contents($realPath));
-        }
-
-        return 'local';
+        return StorageService::storeStreamWithFallback($preferredDisk, $storagePath, $realPath, 'local');
     }
 
     protected function sanitizeFilename(string $originalName, string $extension): string

@@ -13,6 +13,7 @@ use App\Models\LessonAttachment;
 use App\Models\StoredFile;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\StorageService;
 use App\Services\V1\Student\StudentAccessService;
 use finfo;
 use Illuminate\Http\UploadedFile;
@@ -28,9 +29,9 @@ class SupabaseStorageService extends BaseService
     public const MAX_FILE_SIZE_BYTES = 52428800; // 50 * 1024 * 1024 (50 MB)
 
     /**
-     * Storage disk name configured in filesystems.php
+     * Optional explicit disk override (null resolves dynamically via StorageService: r2 -> supabase -> r2).
      */
-    protected string $diskName = 'supabase';
+    protected ?string $diskName = null;
 
     /**
      * Allowed entity types and their corresponding directory paths & constraints.
@@ -103,23 +104,27 @@ class SupabaseStorageService extends BaseService
     ];
 
     /**
-     * Get the active filesystem disk.
+     * Get the active filesystem disk (defaults to Cloudflare R2).
      */
-    public function disk()
+    public function disk(?string $overrideDisk = null)
     {
-        return Storage::disk($this->diskName);
+        return Storage::disk($overrideDisk ?: $this->getDiskName());
     }
 
     /**
-     * Get the disk name.
+     * Get the active disk name (prefers Cloudflare R2, with seamless fallback for legacy tests/config).
      */
     public function getDiskName(): string
     {
-        return $this->diskName;
+        if ($this->diskName !== null) {
+            return $this->diskName;
+        }
+
+        return StorageService::resolveCloudDisk('r2');
     }
 
     /**
-     * Set the disk name (useful for testing with 'local' or 'public').
+     * Set the disk name explicitly (useful for testing with 'r2', 'local', or 'public').
      */
     public function setDiskName(string $name): self
     {
@@ -151,29 +156,31 @@ class SupabaseStorageService extends BaseService
         // Organize paths strictly according to platform architecture
         $storagePath = sprintf('%s/%s_%s.%s', $config['folder'], $user->id, $uniqueKey, $extension);
 
-        // Create pending file record in MySQL
+        $activeDiskName = $this->getDiskName();
+
+        // Create pending file record in database
         $storedFile = StoredFile::create([
             'uuid' => (string) Str::uuid(),
             'user_id' => $user->id,
             'entity_type' => $entityType,
             'entity_id' => $entityId,
             'original_filename' => $safeOriginalName,
-            'storage_disk' => $this->diskName,
+            'storage_disk' => $activeDiskName,
             'storage_path' => $storagePath,
             'mime_type' => $mimeType,
             'file_size_bytes' => $fileSizeBytes,
-            'storage_provider' => 'supabase',
+            'storage_provider' => StorageService::providerForDisk($activeDiskName),
             'upload_status' => 'pending',
             'metadata' => $extraMetadata,
         ]);
 
-        $disk = $this->disk();
+        $disk = $this->disk($activeDiskName);
         $presignedUrl = null;
 
-        // If the disk is an S3 adapter, generate S3 PutObject presigned URL
+        // If the disk is an S3-compatible adapter (Cloudflare R2 / S3), generate PutObject presigned URL
         if (method_exists($disk, 'getClient')) {
             $client = $disk->getClient();
-            $bucket = config("filesystems.disks.{$this->diskName}.bucket", 'motafawweq-storage');
+            $bucket = config("filesystems.disks.{$activeDiskName}.bucket", 'motafawweq-storage');
             $cmd = $client->getCommand('PutObject', [
                 'Bucket' => $bucket,
                 'Key' => $storagePath,
@@ -232,9 +239,9 @@ class SupabaseStorageService extends BaseService
             ]);
         }
 
-        $disk = $this->disk();
+        $disk = $this->disk($storedFile->storage_disk ?: null);
 
-        // Verify object existence in Supabase Storage
+        // Verify object existence in Cloud Storage (Cloudflare R2 / S3)
         if (! $disk->exists($storedFile->storage_path)) {
             $storedFile->update(['upload_status' => 'failed']);
             throw ValidationException::withMessages([
@@ -350,8 +357,10 @@ class SupabaseStorageService extends BaseService
         $uniqueKey = Str::uuid()->toString();
         $storagePath = sprintf('%s/%s_%s.%s', $config['folder'], $user->id, $uniqueKey, $extension);
 
-        // Upload to Supabase Storage disk
-        $this->disk()->put($storagePath, file_get_contents($realPath));
+        $activeDiskName = $this->getDiskName();
+
+        // Upload to Cloud Storage disk (Cloudflare R2)
+        $this->disk($activeDiskName)->put($storagePath, file_get_contents($realPath));
 
         $storedFile = StoredFile::create([
             'uuid' => (string) Str::uuid(),
@@ -359,11 +368,11 @@ class SupabaseStorageService extends BaseService
             'entity_type' => $entityType,
             'entity_id' => $entityId,
             'original_filename' => $this->sanitizeFilename($file->getClientOriginalName()),
-            'storage_disk' => $this->diskName,
+            'storage_disk' => $activeDiskName,
             'storage_path' => $storagePath,
             'mime_type' => $detectedMime,
             'file_size_bytes' => $fileSize,
-            'storage_provider' => 'supabase',
+            'storage_provider' => StorageService::providerForDisk($activeDiskName),
             'upload_status' => 'completed',
             'metadata' => $extraMetadata,
         ]);
@@ -384,7 +393,10 @@ class SupabaseStorageService extends BaseService
             $this->authorizeAccess($user, $fileOrPath);
         }
 
-        $disk = $this->disk();
+        $targetDiskName = $fileOrPath instanceof StoredFile
+            ? ($fileOrPath->storage_disk ?: $this->getDiskName())
+            : $this->getDiskName();
+        $disk = $this->disk($targetDiskName);
 
         if (method_exists($disk, 'temporaryUrl')) {
             return $disk->temporaryUrl($path, now()->addMinutes($minutes));
@@ -431,8 +443,9 @@ class SupabaseStorageService extends BaseService
             }
         }
 
-        if ($this->disk()->exists($storedFile->storage_path)) {
-            $this->disk()->delete($storedFile->storage_path);
+        $fileDisk = $this->disk($storedFile->storage_disk ?: null);
+        if ($fileDisk->exists($storedFile->storage_path)) {
+            $fileDisk->delete($storedFile->storage_path);
         }
 
         $storedFile->delete();
@@ -646,10 +659,12 @@ class SupabaseStorageService extends BaseService
      */
     protected function attachFileToEntity(User $user, StoredFile $storedFile): void
     {
+        $fileDiskName = $storedFile->storage_disk ?: $this->getDiskName();
+
         switch ($storedFile->entity_type) {
             case 'user_avatar':
                 $user->update([
-                    'avatar' => $this->getTemporaryDownloadUrl($user, $storedFile, 60 * 24 * 7), // 7 days or public signed URL
+                    'avatar' => StorageService::publicOrSignedUrl($fileDiskName, $storedFile->storage_path, 7),
                 ]);
                 break;
 
@@ -659,8 +674,13 @@ class SupabaseStorageService extends BaseService
                     if ($lesson) {
                         // Delete previous media if exists
                         if ($lesson->media_path && $lesson->media_path !== $storedFile->storage_path) {
-                            if ($this->disk()->exists($lesson->media_path)) {
-                                $this->disk()->delete($lesson->media_path);
+                            $oldDisk = $lesson->media_disk ?: $fileDiskName;
+                            try {
+                                if (Storage::disk($oldDisk)->exists($lesson->media_path)) {
+                                    Storage::disk($oldDisk)->delete($lesson->media_path);
+                                }
+                            } catch (\Throwable) {
+                                // Best-effort cleanup
                             }
                         }
 
@@ -669,7 +689,7 @@ class SupabaseStorageService extends BaseService
                         $durationSecs = isset($meta['duration']) ? max(0, (int) $meta['duration']) : 0;
 
                         $lessonUpdates = [
-                            'media_disk' => $this->diskName,
+                            'media_disk' => $fileDiskName,
                             'media_path' => $storedFile->storage_path,
                             'media_original_name' => $storedFile->original_filename,
                             'media_mime_type' => $storedFile->mime_type,
@@ -708,7 +728,7 @@ class SupabaseStorageService extends BaseService
                             'title' => $meta['title'] ?? pathinfo($storedFile->original_filename, PATHINFO_FILENAME),
                             'caption' => $meta['caption'] ?? null,
                             'original_file_name' => $storedFile->original_filename,
-                            'storage_disk' => $this->diskName,
+                            'storage_disk' => $fileDiskName,
                             'storage_path' => $storedFile->storage_path,
                             'mime_type' => $storedFile->mime_type,
                             'file_size_bytes' => $storedFile->file_size_bytes,
@@ -725,7 +745,7 @@ class SupabaseStorageService extends BaseService
                     $course = Course::where('uuid', $storedFile->entity_id)->first();
                     if ($course) {
                         $course->update([
-                            'cover_url' => $this->getTemporaryDownloadUrl($user, $storedFile, 60 * 24 * 30),
+                            'cover_url' => StorageService::publicOrSignedUrl($fileDiskName, $storedFile->storage_path, 30),
                         ]);
                     }
                 }
@@ -736,7 +756,7 @@ class SupabaseStorageService extends BaseService
                     $homework = Homework::where('uuid', $storedFile->entity_id)->first();
                     if ($homework) {
                         if ($homework->attachment_path && $homework->attachment_path !== $storedFile->storage_path) {
-                            $oldDisk = $homework->attachment_disk ?: $this->diskName;
+                            $oldDisk = $homework->attachment_disk ?: $fileDiskName;
                             try {
                                 if (Storage::disk($oldDisk)->exists($homework->attachment_path)) {
                                     Storage::disk($oldDisk)->delete($homework->attachment_path);
@@ -751,7 +771,7 @@ class SupabaseStorageService extends BaseService
                             'file_type' => $storedFile->mime_type === 'application/pdf' ? 'pdf' : 'image',
                             'attachment_name' => $storedFile->original_filename,
                             'attachment_path' => $storedFile->storage_path,
-                            'attachment_disk' => $this->diskName,
+                            'attachment_disk' => $fileDiskName,
                             'attachment_mime_type' => $storedFile->mime_type,
                             'attachment_size_bytes' => $storedFile->file_size_bytes,
                         ]);
@@ -770,7 +790,7 @@ class SupabaseStorageService extends BaseService
                         $submission->update([
                             'attachment_name' => $storedFile->original_filename,
                             'attachment_path' => $storedFile->storage_path,
-                            'attachment_disk' => $this->diskName,
+                            'attachment_disk' => $fileDiskName,
                             'attachment_mime_type' => $storedFile->mime_type,
                             'attachment_size_bytes' => $storedFile->file_size_bytes,
                             'submission_type' => $storedFile->mime_type === 'application/pdf' ? 'pdf' : 'image',

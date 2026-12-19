@@ -8,6 +8,7 @@ use App\Models\StudentProfile;
 use App\Models\User;
 use App\Repositories\Contracts\UserRepositoryInterface;
 use App\Services\BaseService;
+use App\Services\StorageService;
 use finfo;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -217,11 +218,10 @@ class StudentProfileService extends BaseService
             $extension = $allowedMimes[$detectedMime];
             $binary = file_get_contents($file->getRealPath());
 
-            $disk = (! app()->environment('testing') && config('filesystems.disks.supabase.key'))
-                ? 'supabase'
-                : 'public';
+            $disk = StorageService::resolveCloudDisk('public', respectTestingGuard: true);
+            $isCloud = StorageService::isCloudDisk($disk);
 
-            $filename = ($disk === 'supabase')
+            $filename = $isCloud
                 ? 'users/profiles/'.$student->id.'_'.Str::uuid().'.'.$extension
                 : 'avatars/students/'.Str::uuid().'.'.$extension;
 
@@ -233,7 +233,7 @@ class StudentProfileService extends BaseService
             }
 
             // Fallback gracefully to local public disk if remote storage fails
-            if (! $stored && $disk === 'supabase') {
+            if (! $stored && $isCloud) {
                 $disk = 'public';
                 $filename = 'avatars/students/'.Str::uuid().'.'.$extension;
                 $stored = (bool) Storage::disk('public')->put($filename, $binary);
@@ -247,9 +247,7 @@ class StudentProfileService extends BaseService
 
             $this->cleanupExistingAvatarFiles($student);
 
-            $publicUrl = ($disk === 'supabase' && method_exists(Storage::disk($disk), 'temporaryUrl'))
-                ? Storage::disk($disk)->temporaryUrl($filename, now()->addDays(7))
-                : Storage::disk($disk)->url($filename);
+            $publicUrl = StorageService::publicOrSignedUrl($disk, $filename, 7);
 
             $student->update(['avatar' => $publicUrl]);
 
@@ -263,7 +261,7 @@ class StudentProfileService extends BaseService
                 'storage_path' => $filename,
                 'mime_type' => $detectedMime,
                 'file_size_bytes' => (int) $file->getSize(),
-                'storage_provider' => $disk === 'supabase' ? 'supabase' : 'local',
+                'storage_provider' => StorageService::providerForDisk($disk),
                 'upload_status' => 'completed',
             ]);
 

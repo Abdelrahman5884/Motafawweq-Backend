@@ -5,6 +5,8 @@ namespace App\Services\V1;
 use App\Models\CenterSubscription;
 use App\Models\StudentSubscription;
 use App\Models\TeacherSubscription;
+use App\Services\StorageService;
+use Illuminate\Http\Testing\File;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\URL;
@@ -45,7 +47,7 @@ class SubscriptionReceiptService
         if (! $detectedMime || ! array_key_exists($detectedMime, self::ALLOWED_MIMES)) {
             $fallbackMime = strtolower((string) ($file->getMimeType() ?: ''));
             $isSyntheticFakeFile = app()->runningUnitTests()
-                && $file instanceof \Illuminate\Http\Testing\File
+                && $file instanceof File
                 && in_array($detectedMime, [null, 'application/octet-stream', 'application/x-empty', 'inode/x-empty'], true);
 
             if ($isSyntheticFakeFile && array_key_exists($fallbackMime, self::ALLOWED_MIMES)) {
@@ -62,11 +64,20 @@ class SubscriptionReceiptService
 
         $filename = Str::uuid().'.'.$ext;
         $directory = "subscription-receipts/{$safeRole}/{$userId}";
-        $storedPath = $file->storeAs($directory, $filename, self::DISK);
+        $storagePath = "{$directory}/{$filename}";
+
+        $preferredDisk = StorageService::resolveCloudDisk(self::DISK);
+        $actualDisk = $realPath && is_file($realPath)
+            ? StorageService::storeStreamWithFallback($preferredDisk, $storagePath, $realPath, self::DISK)
+            : self::DISK;
+
+        if ($actualDisk === self::DISK && ! Storage::disk(self::DISK)->exists($storagePath)) {
+            $storagePath = (string) $file->storeAs($directory, $filename, self::DISK);
+        }
 
         return [
-            'path' => (string) $storedPath,
-            'disk' => self::DISK,
+            'path' => $storagePath,
+            'disk' => $actualDisk,
             'original_name' => mb_substr(trim((string) $file->getClientOriginalName()), 0, 240) ?: $filename,
             'mime_type' => $detectedMime,
         ];

@@ -46,10 +46,10 @@ class StoredFile extends Model
                 $model->uuid = (string) Str::uuid();
             }
             if (empty($model->storage_provider)) {
-                $model->storage_provider = 'supabase';
+                $model->storage_provider = 'r2';
             }
             if (empty($model->storage_disk)) {
-                $model->storage_disk = 'supabase';
+                $model->storage_disk = 'r2';
             }
         });
     }

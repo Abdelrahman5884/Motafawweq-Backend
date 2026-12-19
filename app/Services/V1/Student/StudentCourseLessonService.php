@@ -23,6 +23,7 @@ use App\Models\StudentXpLedger;
 use App\Models\TeacherPayoutAccount;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\StorageService;
 use App\Services\V1\Teacher\TeacherCourseService;
 use App\Support\MinistryCurriculumCatalog;
 use Carbon\Carbon;
@@ -1068,7 +1069,16 @@ class StudentCourseLessonService extends BaseService
         $sizeLabel = $sizeKb >= 1024 ? round($sizeKb / 1024, 1).' MB' : "{$sizeKb} KB";
 
         $storageName = Str::uuid()->toString().".{$safeExt}";
-        $storagePath = $file->storeAs("lessons/{$lesson->uuid}/student-attachments", $storageName, 'local');
+        $storagePath = "lessons/{$lesson->uuid}/student-attachments/{$storageName}";
+        $preferredDisk = StorageService::resolveCloudDisk('local');
+        $realPath = $file->getRealPath();
+        $actualDisk = $realPath && is_file($realPath)
+            ? StorageService::storeStreamWithFallback($preferredDisk, $storagePath, $realPath, 'local')
+            : 'local';
+
+        if ($actualDisk === 'local' && ! Storage::disk('local')->exists($storagePath)) {
+            $storagePath = (string) $file->storeAs("lessons/{$lesson->uuid}/student-attachments", $storageName, 'local');
+        }
 
         $nextOrder = (int) LessonAttachment::where('lesson_id', $lesson->id)
             ->where('type', $attachmentType->value)
@@ -1083,7 +1093,7 @@ class StudentCourseLessonService extends BaseService
             'title' => $displayTitle,
             'caption' => $cleanCaption !== '' ? $cleanCaption : null,
             'original_file_name' => mb_substr($originalName, 0, 255),
-            'storage_disk' => 'local',
+            'storage_disk' => $actualDisk,
             'storage_path' => $storagePath,
             'mime_type' => $mime,
             'file_size_bytes' => $sizeBytes,

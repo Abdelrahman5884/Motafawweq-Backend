@@ -382,6 +382,23 @@ class StudentConvertedLectureController extends BaseApiController
             return response()->file(Storage::disk($disk)->path($path), $headers);
         }
 
+        if (method_exists(Storage::disk($disk), 'temporaryUrl')) {
+            return redirect()->away(Storage::disk($disk)->temporaryUrl($path, now()->addMinutes(60)));
+        }
+
+        $stream = Storage::disk($disk)->readStream($path);
+        if (is_resource($stream)) {
+            return response()->stream(function () use ($stream) {
+                try {
+                    fpassthru($stream);
+                } finally {
+                    if (is_resource($stream)) {
+                        fclose($stream);
+                    }
+                }
+            }, 200, array_merge($headers, ['Accept-Ranges' => 'bytes']));
+        }
+
         return response(
             Storage::disk($disk)->get($path),
             200,

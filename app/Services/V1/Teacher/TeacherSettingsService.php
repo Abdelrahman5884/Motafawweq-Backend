@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Notifications\Auth\VerifyEmailOtpNotification;
 use App\Repositories\Contracts\TeacherProfileRepositoryInterface;
 use App\Services\BaseService;
+use App\Services\StorageService;
 use App\Services\V1\Auth\OtpService;
 use finfo;
 use Illuminate\Http\UploadedFile;
@@ -210,7 +211,8 @@ class TeacherSettingsService extends BaseService
             $extension = $allowedMimes[$detectedMime];
             $binary = file_get_contents($file->getRealPath());
             $disk = $this->getAvatarDisk();
-            $filename = ($disk === 'supabase')
+            $isCloud = StorageService::isCloudDisk($disk);
+            $filename = $isCloud
                 ? 'users/profiles/'.$teacher->id.'_'.Str::uuid().'.'.$extension
                 : 'avatars/teachers/'.Str::uuid().'.'.$extension;
 
@@ -222,7 +224,7 @@ class TeacherSettingsService extends BaseService
             }
 
             // Graceful fallback to local public disk if remote storage fails
-            if (! $stored && $disk === 'supabase') {
+            if (! $stored && $isCloud) {
                 $disk = 'public';
                 $filename = 'avatars/teachers/'.Str::uuid().'.'.$extension;
                 $stored = (bool) Storage::disk('public')->put($filename, $binary);
@@ -236,9 +238,7 @@ class TeacherSettingsService extends BaseService
 
             $this->cleanupExistingAvatarFiles($teacher);
 
-            $publicUrl = ($disk === 'supabase' && method_exists(Storage::disk($disk), 'temporaryUrl'))
-                ? Storage::disk($disk)->temporaryUrl($filename, now()->addDays(7))
-                : Storage::disk($disk)->url($filename);
+            $publicUrl = StorageService::publicOrSignedUrl($disk, $filename, 7);
 
             $teacher->update(['avatar' => $publicUrl]);
 
@@ -252,7 +252,7 @@ class TeacherSettingsService extends BaseService
                 'storage_path' => $filename,
                 'mime_type' => $detectedMime,
                 'file_size_bytes' => (int) $file->getSize(),
-                'storage_provider' => $disk === 'supabase' ? 'supabase' : 'local',
+                'storage_provider' => StorageService::providerForDisk($disk),
                 'upload_status' => 'completed',
             ]);
 
@@ -327,12 +327,31 @@ class TeacherSettingsService extends BaseService
                 ]);
             }
 
-            $filename = 'avatars/teachers/'.Str::uuid().'.'.$allowedMimes[$detectedMime];
-            Storage::disk('public')->put($filename, $binary);
+            $disk = $this->getAvatarDisk();
+            $isCloud = StorageService::isCloudDisk($disk);
+            $filename = $isCloud
+                ? 'users/profiles/'.$teacher->id.'_'.Str::uuid().'.'.$allowedMimes[$detectedMime]
+                : 'avatars/teachers/'.Str::uuid().'.'.$allowedMimes[$detectedMime];
 
-            $this->deleteOldLocalAvatar($teacher->avatar);
+            $actualDisk = StorageService::storeBytesWithFallback($disk, $filename, $binary, 'public');
 
-            return Storage::disk('public')->url($filename);
+            $this->cleanupExistingAvatarFiles($teacher);
+
+            StoredFile::create([
+                'uuid' => (string) Str::uuid(),
+                'user_id' => $teacher->id,
+                'entity_type' => 'user_avatar',
+                'entity_id' => (string) $teacher->id,
+                'original_filename' => basename($filename),
+                'storage_disk' => $actualDisk,
+                'storage_path' => $filename,
+                'mime_type' => $detectedMime,
+                'file_size_bytes' => strlen($binary),
+                'storage_provider' => StorageService::providerForDisk($actualDisk),
+                'upload_status' => 'completed',
+            ]);
+
+            return StorageService::publicOrSignedUrl($actualDisk, $filename, 7);
         }
 
         if (! preg_match('/^(https?:\/\/[^\s"\'<>]+|\/storage\/[a-zA-Z0-9_\/.\-]+)$/', $avatarValue)) {
@@ -353,11 +372,7 @@ class TeacherSettingsService extends BaseService
 
     protected function getAvatarDisk(): string
     {
-        if (app()->environment('testing')) {
-            return 'public';
-        }
-
-        return config('filesystems.disks.supabase.key') ? 'supabase' : 'public';
+        return StorageService::resolveCloudDisk('public', respectTestingGuard: true);
     }
 
     protected function cleanupExistingAvatarFiles(User $teacher): void

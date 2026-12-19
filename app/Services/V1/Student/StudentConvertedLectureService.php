@@ -9,6 +9,7 @@ use App\Models\StudentAiCourse;
 use App\Models\StudentConvertedLecture;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\StorageService;
 use App\Services\V1\AI\AiMicroserviceClient;
 use App\Services\V1\AI\LessonAiPipelineService;
 use App\Services\V1\AI\LessonSpeechToTextService;
@@ -380,12 +381,15 @@ class StudentConvertedLectureService extends BaseService
 
             // First audio/video becomes the playable primary media stream
             if (($kind === 'audio' || $kind === 'video') && $primaryMediaFile === null) {
-                $storedMediaDisk = 'local';
-                $storedMediaPath = $upload->storeAs(
-                    'student-converted-lectures/'.$student->id,
-                    (string) Str::uuid().'.'.$safeExt,
-                    $storedMediaDisk
-                );
+                $targetMediaPath = 'student-converted-lectures/'.$student->id.'/'.(string) Str::uuid().'.'.$safeExt;
+                $preferredDisk = StorageService::resolveCloudDisk('local');
+                $realUploadPath = $upload->getRealPath();
+                $storedMediaDisk = ($realUploadPath && is_file($realUploadPath))
+                    ? StorageService::storeStreamWithFallback($preferredDisk, $targetMediaPath, $realUploadPath, 'local')
+                    : 'local';
+                $storedMediaPath = ($storedMediaDisk === 'local' && ! Storage::disk('local')->exists($targetMediaPath))
+                    ? (string) $upload->storeAs('student-converted-lectures/'.$student->id, basename($targetMediaPath), 'local')
+                    : $targetMediaPath;
                 $storedMediaMime = mb_substr($mime ?: ($kind === 'video' ? 'video/mp4' : 'audio/webm'), 0, 120);
                 $primaryMediaFile = $upload;
                 $primaryMediaName = $safeName;
@@ -397,24 +401,31 @@ class StudentConvertedLectureService extends BaseService
 
             // Store all Images, Documents, and secondary media as persistent Lecture Attachments
             $attId = (string) Str::uuid();
-            $attDisk = 'local';
-            $attPath = $upload->storeAs(
-                'student-converted-lectures/'.$student->id.'/attachments',
-                $attId.'.'.$safeExt,
-                $attDisk
-            );
+            $targetAttPath = 'student-converted-lectures/'.$student->id.'/attachments/'.$attId.'.'.$safeExt;
+            $preferredAttDisk = StorageService::resolveCloudDisk('local');
+            $realAttPath = $upload->getRealPath();
+            $attDisk = ($realAttPath && is_file($realAttPath))
+                ? StorageService::storeStreamWithFallback($preferredAttDisk, $targetAttPath, $realAttPath, 'local')
+                : 'local';
+            $attPath = ($attDisk === 'local' && ! Storage::disk('local')->exists($targetAttPath))
+                ? (string) $upload->storeAs('student-converted-lectures/'.$student->id.'/attachments', $attId.'.'.$safeExt, 'local')
+                : $targetAttPath;
 
             $extractedText = '';
             if ($isSingleStandaloneDocument) {
                 $singleDocumentOnlyFile = $upload;
                 $singleDocumentOnlyName = $safeName;
             } elseif ($kind === 'image' || $kind === 'document') {
-                $extracted = $this->extractAttachmentSegments(
-                    Storage::disk($attDisk)->path($attPath),
-                    $safeName,
-                    $kind,
-                    count($supplementalSegments)
-                );
+                $localExtractPath = ($realAttPath && is_file($realAttPath))
+                    ? $realAttPath
+                    : null;
+                $extracted = $localExtractPath !== null
+                    ? $this->extractAttachmentSegments($localExtractPath, $safeName, $kind, count($supplementalSegments))
+                    : StorageService::withLocalReadablePath(
+                        $attDisk,
+                        $attPath,
+                        fn (string $tmpPath) => $this->extractAttachmentSegments($tmpPath, $safeName, $kind, count($supplementalSegments))
+                    );
                 $extractedText = $extracted['text'];
                 foreach ($extracted['segments'] as $seg) {
                     $supplementalSegments[] = $seg;
@@ -547,20 +558,34 @@ class StudentConvertedLectureService extends BaseService
 
         // Case 1: Primary Audio/Video uploaded (+ optional Images/PDFs) -> Hybrid STT then merge & chain LLM Analysis
         if ($primaryMediaFile !== null) {
-            $dispatchPath = ($storedMediaDisk && $storedMediaPath && Storage::disk($storedMediaDisk)->exists($storedMediaPath))
-                ? Storage::disk($storedMediaDisk)->path($storedMediaPath)
-                : $primaryMediaFile->getRealPath();
-
-            $this->dispatchFileSttJob(
-                $student,
-                $lecture,
-                $dispatchPath,
-                $primaryMediaName ?: 'lecture.webm',
-                $sttLang,
-                $analysisTasks,
-                $supplementalSegments,
-                $explanationLanguage
-            );
+            $directLocalPath = $primaryMediaFile->getRealPath();
+            if ($directLocalPath && is_file($directLocalPath)) {
+                $this->dispatchFileSttJob(
+                    $student,
+                    $lecture,
+                    $directLocalPath,
+                    $primaryMediaName ?: 'lecture.webm',
+                    $sttLang,
+                    $analysisTasks,
+                    $supplementalSegments,
+                    $explanationLanguage
+                );
+            } elseif ($storedMediaDisk && $storedMediaPath && Storage::disk($storedMediaDisk)->exists($storedMediaPath)) {
+                StorageService::withLocalReadablePath(
+                    $storedMediaDisk,
+                    $storedMediaPath,
+                    fn (string $localPath) => $this->dispatchFileSttJob(
+                        $student,
+                        $lecture,
+                        $localPath,
+                        $primaryMediaName ?: 'lecture.webm',
+                        $sttLang,
+                        $analysisTasks,
+                        $supplementalSegments,
+                        $explanationLanguage
+                    )
+                );
+            }
         }
         // Case 2: YouTube / external video URL (+ optional Images/PDFs) -> URL STT then merge & chain LLM Analysis
         elseif ($sourceUrl !== null) {
@@ -572,9 +597,10 @@ class StudentConvertedLectureService extends BaseService
             if (empty($docTasks)) {
                 $docTasks = ['explanation', 'summary', 'chapters'];
             }
-            $docPath = ! empty($storedAttachments[0]['path']) && Storage::disk('local')->exists($storedAttachments[0]['path'])
-                ? Storage::disk('local')->path($storedAttachments[0]['path'])
-                : $singleDocumentOnlyFile->getRealPath();
+            $docPath = $singleDocumentOnlyFile->getRealPath();
+            if ((! $docPath || ! is_file($docPath)) && ! empty($storedAttachments[0]['path']) && ($storedAttachments[0]['disk'] ?? 'local') === 'local' && Storage::disk('local')->exists($storedAttachments[0]['path'])) {
+                $docPath = Storage::disk('local')->path($storedAttachments[0]['path']);
+            }
 
             try {
                 $remote = $this->aiClient->startDocumentAnalysisJob(
@@ -652,15 +678,19 @@ class StudentConvertedLectureService extends BaseService
         elseif ($lessonFallbackMediaPath !== null && $linkedLesson) {
             $lDisk = $linkedLesson->media_disk ?: 'local';
             if (Storage::disk($lDisk)->exists($lessonFallbackMediaPath)) {
-                $this->dispatchFileSttJob(
-                    $student,
-                    $lecture,
-                    Storage::disk($lDisk)->path($lessonFallbackMediaPath),
-                    $linkedLesson->media_original_name ?: 'lesson.mp4',
-                    $sttLang,
-                    $analysisTasks,
-                    $supplementalSegments,
-                    $explanationLanguage
+                StorageService::withLocalReadablePath(
+                    $lDisk,
+                    $lessonFallbackMediaPath,
+                    fn (string $localPath) => $this->dispatchFileSttJob(
+                        $student,
+                        $lecture,
+                        $localPath,
+                        $linkedLesson->media_original_name ?: 'lesson.mp4',
+                        $sttLang,
+                        $analysisTasks,
+                        $supplementalSegments,
+                        $explanationLanguage
+                    )
                 );
             }
         }
@@ -723,40 +753,51 @@ class StudentConvertedLectureService extends BaseService
 
             // If lecture had no primary audio/video yet and user adds one now, make it playable!
             if (($kind === 'audio' || $kind === 'video') && empty($lecture->media_path) && $promotedMediaPath === null) {
-                $mediaPath = $upload->storeAs(
-                    'student-converted-lectures/'.$student->id,
-                    (string) Str::uuid().'.'.$safeExt,
-                    'local'
-                );
-                $updates['media_disk'] = 'local';
+                $targetMediaPath = 'student-converted-lectures/'.$student->id.'/'.(string) Str::uuid().'.'.$safeExt;
+                $preferredDisk = StorageService::resolveCloudDisk('local');
+                $realMediaPath = $upload->getRealPath();
+                $mediaDisk = ($realMediaPath && is_file($realMediaPath))
+                    ? StorageService::storeStreamWithFallback($preferredDisk, $targetMediaPath, $realMediaPath, 'local')
+                    : 'local';
+                $mediaPath = ($mediaDisk === 'local' && ! Storage::disk('local')->exists($targetMediaPath))
+                    ? (string) $upload->storeAs('student-converted-lectures/'.$student->id, basename($targetMediaPath), 'local')
+                    : $targetMediaPath;
+                $updates['media_disk'] = $mediaDisk;
                 $updates['media_path'] = $mediaPath;
                 $updates['media_mime_type'] = mb_substr($mime ?: ($kind === 'video' ? 'video/mp4' : 'audio/webm'), 0, 120);
                 if (empty($lecture->file_name)) {
                     $updates['file_name'] = $safeName;
                     $updates['file_size'] = $sizeLabel;
                 }
-                $promotedMediaPath = Storage::disk('local')->path($mediaPath);
+                $promotedMediaPath = ($realMediaPath && is_file($realMediaPath))
+                    ? $realMediaPath
+                    : ($mediaDisk === 'local' ? Storage::disk('local')->path($mediaPath) : null);
                 $promotedMediaName = $safeName;
 
                 continue;
             }
 
             $attId = (string) Str::uuid();
-            $attDisk = 'local';
-            $attPath = $upload->storeAs(
-                'student-converted-lectures/'.$student->id.'/attachments',
-                $attId.'.'.$safeExt,
-                $attDisk
-            );
+            $targetAttPath = 'student-converted-lectures/'.$student->id.'/attachments/'.$attId.'.'.$safeExt;
+            $preferredAttDisk = StorageService::resolveCloudDisk('local');
+            $realAttPath = $upload->getRealPath();
+            $attDisk = ($realAttPath && is_file($realAttPath))
+                ? StorageService::storeStreamWithFallback($preferredAttDisk, $targetAttPath, $realAttPath, 'local')
+                : 'local';
+            $attPath = ($attDisk === 'local' && ! Storage::disk('local')->exists($targetAttPath))
+                ? (string) $upload->storeAs('student-converted-lectures/'.$student->id.'/attachments', $attId.'.'.$safeExt, 'local')
+                : $targetAttPath;
 
             $extractedText = '';
             if ($kind === 'image' || $kind === 'document') {
-                $extracted = $this->extractAttachmentSegments(
-                    Storage::disk($attDisk)->path($attPath),
-                    $safeName,
-                    $kind,
-                    count(is_array($lecture->transcript) ? $lecture->transcript : []) + count($newSegments)
-                );
+                $baseSegCount = count(is_array($lecture->transcript) ? $lecture->transcript : []) + count($newSegments);
+                $extracted = ($realAttPath && is_file($realAttPath))
+                    ? $this->extractAttachmentSegments($realAttPath, $safeName, $kind, $baseSegCount)
+                    : StorageService::withLocalReadablePath(
+                        $attDisk,
+                        $attPath,
+                        fn (string $tmpPath) => $this->extractAttachmentSegments($tmpPath, $safeName, $kind, $baseSegCount)
+                    );
                 $extractedText = $extracted['text'];
                 foreach ($extracted['segments'] as $seg) {
                     $newSegments[] = $seg;
@@ -1023,13 +1064,18 @@ class StudentConvertedLectureService extends BaseService
             $tasks = ! empty($analysisTasks) ? $analysisTasks : ['concept_graph', 'chapters', 'summary'];
             $this->dispatchLectureAnalysisJob($student, $lecture, $tasks, (int) config('ai.llm.default_quiz_count', 5));
         } elseif ($lecture->media_path && Storage::disk($lecture->media_disk ?: 'local')->exists($lecture->media_path)) {
-            $this->dispatchFileSttJob(
-                $student,
-                $lecture,
-                Storage::disk($lecture->media_disk ?: 'local')->path($lecture->media_path),
-                $lecture->file_name ?: 'lecture.webm',
-                $lecture->latestSttJob?->requested_language,
-                $analysisTasks
+            $retryDisk = $lecture->media_disk ?: 'local';
+            StorageService::withLocalReadablePath(
+                $retryDisk,
+                $lecture->media_path,
+                fn (string $localPath) => $this->dispatchFileSttJob(
+                    $student,
+                    $lecture,
+                    $localPath,
+                    $lecture->file_name ?: 'lecture.webm',
+                    $lecture->latestSttJob?->requested_language,
+                    $analysisTasks
+                )
             );
         } elseif ($lecture->source_url) {
             $this->dispatchUrlSttJob(

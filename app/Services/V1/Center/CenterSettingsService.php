@@ -20,6 +20,7 @@ use App\Models\StoredFile;
 use App\Models\StudyGroup;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\StorageService;
 use finfo;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\UploadedFile;
@@ -185,7 +186,8 @@ class CenterSettingsService extends BaseService
             $extension = $allowedMimes[$detectedMime];
             $binary = file_get_contents($file->getRealPath());
             $disk = $this->getAvatarDisk();
-            $filename = ($disk === 'supabase')
+            $isCloud = StorageService::isCloudDisk($disk);
+            $filename = $isCloud
                 ? 'users/profiles/'.$center->id.'_'.Str::uuid().'.'.$extension
                 : 'avatars/centers/'.Str::uuid().'.'.$extension;
 
@@ -196,7 +198,7 @@ class CenterSettingsService extends BaseService
                 $stored = false;
             }
 
-            if (! $stored && $disk === 'supabase') {
+            if (! $stored && $isCloud) {
                 $disk = 'public';
                 $filename = 'avatars/centers/'.Str::uuid().'.'.$extension;
                 $stored = (bool) Storage::disk('public')->put($filename, $binary);
@@ -210,9 +212,7 @@ class CenterSettingsService extends BaseService
 
             $this->cleanupExistingAvatarFiles($center);
 
-            $publicUrl = ($disk === 'supabase' && method_exists(Storage::disk($disk), 'temporaryUrl'))
-                ? Storage::disk($disk)->temporaryUrl($filename, now()->addDays(7))
-                : Storage::disk($disk)->url($filename);
+            $publicUrl = StorageService::publicOrSignedUrl($disk, $filename, 7);
 
             $center->update(['avatar' => $publicUrl]);
             $profile->update(['logo_url' => $publicUrl]);
@@ -227,7 +227,7 @@ class CenterSettingsService extends BaseService
                 'storage_path' => $filename,
                 'mime_type' => $detectedMime,
                 'file_size_bytes' => (int) $file->getSize(),
-                'storage_provider' => $disk === 'supabase' ? 'supabase' : 'local',
+                'storage_provider' => StorageService::providerForDisk($disk),
                 'upload_status' => 'completed',
             ]);
 
@@ -704,11 +704,7 @@ class CenterSettingsService extends BaseService
 
     protected function getAvatarDisk(): string
     {
-        if (app()->environment('testing')) {
-            return 'public';
-        }
-
-        return config('filesystems.disks.supabase.key') ? 'supabase' : 'public';
+        return StorageService::resolveCloudDisk('public', respectTestingGuard: true);
     }
 
     protected function cleanupExistingAvatarFiles(User $center): void
