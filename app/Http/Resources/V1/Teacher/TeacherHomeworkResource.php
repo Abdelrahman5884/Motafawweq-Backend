@@ -45,6 +45,9 @@ class TeacherHomeworkResource extends BaseJsonResource
 
         $sizeBytes = $this->attachment_size_bytes ? (int) $this->attachment_size_bytes : null;
 
+        $studyGroup = $this->relationLoaded('studyGroup') ? $this->studyGroup : null;
+        $teacher = $this->relationLoaded('teacher') ? $this->teacher : null;
+
         return [
             'id' => $this->uuid,
             'uuid' => $this->uuid,
@@ -53,7 +56,14 @@ class TeacherHomeworkResource extends BaseJsonResource
             'courseTitleAr' => $this->course_title_ar ?: ($this->whenLoaded('course', fn () => $this->course?->title_ar) ?? 'المقرر الدراسي'),
             'lessonId' => $this->whenLoaded('lesson', fn () => $this->lesson?->uuid),
             'lessonAr' => $this->lesson_title_ar ?: ($this->whenLoaded('lesson', fn () => $this->lesson?->title_ar) ?? ''),
-            'targetLocationId' => $this->target_location_id,
+            'studyGroupId' => $studyGroup?->uuid,
+            'studyGroupNameAr' => $studyGroup?->name_ar,
+            'centerId' => $this->center_id ? (int) $this->center_id : null,
+            'centerName' => $studyGroup?->center_name,
+            'isCenterHomework' => $this->center_id !== null,
+            'teacherId' => (int) $this->teacher_id,
+            'teacherNameAr' => $teacher?->name,
+            'targetLocationId' => $studyGroup?->uuid ?? $this->target_location_id,
             'targetLocationAr' => $this->target_location_ar,
             'type' => $type,
             'fileType' => $this->file_type,

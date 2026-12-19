@@ -630,9 +630,10 @@ class StudentNotificationService extends BaseService
             $entitlements = $this->accessService->getEntitlements($student);
             $teacherIds = $entitlements['teacher_ids'];
             $courseIds = $entitlements['course_ids'];
+            $groupIds = $entitlements['group_ids'];
 
             // N10: Exams closing today/tomorrow that student has NOT submitted yet
-            if (! empty($teacherIds) || ! empty($courseIds)) {
+            if (! empty($teacherIds) || ! empty($courseIds) || ! empty($groupIds)) {
                 $submittedExamIds = ExamSubmission::query()
                     ->where('student_id', $student->id)
                     ->whereNotNull('submitted_at')
@@ -645,12 +646,19 @@ class StudentNotificationService extends BaseService
                     ->whereDate('due_date', '>=', $today)
                     ->whereDate('due_date', '<=', $tomorrow)
                     ->when(! empty($submittedExamIds), fn ($q) => $q->whereNotIn('id', $submittedExamIds))
-                    ->where(function ($q) use ($teacherIds, $courseIds) {
+                    ->where(function ($q) use ($teacherIds, $courseIds, $groupIds) {
+                        if (! empty($groupIds)) {
+                            $q->whereIn('study_group_id', $groupIds);
+                        }
                         if (! empty($courseIds)) {
-                            $q->whereIn('course_id', $courseIds);
+                            $q->orWhere(function ($sub) use ($courseIds) {
+                                $sub->whereNull('study_group_id')->whereIn('course_id', $courseIds);
+                            });
                         }
                         if (! empty($teacherIds)) {
-                            $q->orWhereIn('teacher_id', $teacherIds);
+                            $q->orWhere(function ($sub) use ($teacherIds) {
+                                $sub->whereNull('study_group_id')->whereIn('teacher_id', $teacherIds);
+                            });
                         }
                     })
                     ->limit(5)
@@ -681,12 +689,19 @@ class StudentNotificationService extends BaseService
                     ->whereDate('due_date', '>=', $today)
                     ->whereDate('due_date', '<=', $tomorrow)
                     ->when(! empty($submittedHwIds), fn ($q) => $q->whereNotIn('id', $submittedHwIds))
-                    ->where(function ($q) use ($teacherIds, $courseIds) {
+                    ->where(function ($q) use ($teacherIds, $courseIds, $groupIds) {
+                        if (! empty($groupIds)) {
+                            $q->whereIn('study_group_id', $groupIds);
+                        }
                         if (! empty($courseIds)) {
-                            $q->whereIn('course_id', $courseIds);
+                            $q->orWhere(function ($sub) use ($courseIds) {
+                                $sub->whereNull('study_group_id')->whereIn('course_id', $courseIds);
+                            });
                         }
                         if (! empty($teacherIds)) {
-                            $q->orWhereIn('teacher_id', $teacherIds);
+                            $q->orWhere(function ($sub) use ($teacherIds) {
+                                $sub->whereNull('study_group_id')->whereIn('teacher_id', $teacherIds);
+                            });
                         }
                     })
                     ->limit(5)

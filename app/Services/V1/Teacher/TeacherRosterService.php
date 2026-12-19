@@ -52,7 +52,7 @@ class TeacherRosterService extends BaseService
      */
     public function getRoster(User $teacher, string $groupUuid, ?string $search = null, ?string $attendanceDate = null): array
     {
-        $group = $this->groupRepository->findByUuidForTeacher($groupUuid, $teacher);
+        $group = $this->groupRepository->findAccessibleByUuidForTeacher($groupUuid, $teacher);
 
         $enrolled = $this->enrollmentRepository->getEnrolledForGroup($group->id, $search);
         $pending = $this->enrollmentRepository->getPendingForGroup($group->id, $search);

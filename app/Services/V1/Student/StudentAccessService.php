@@ -194,7 +194,45 @@ class StudentAccessService extends BaseService
 
     public function canAccessHomework(User $student, Homework $homework): bool
     {
+        if (! $student->isStudent() || ! $student->isActive()) {
+            return false;
+        }
+
+        // Group-targeted homeworks (including Center cohort homeworks) are strictly scoped to enrolled members of that exact group.
+        if ($homework->study_group_id !== null) {
+            $entitlements = $this->getEntitlements($student);
+
+            return in_array((int) $homework->study_group_id, $entitlements['group_ids'], true);
+        }
+
         return $this->canAccessTeacherContent($student, (int) $homework->teacher_id, $homework->course_id ? (int) $homework->course_id : null);
+    }
+
+    /**
+     * Strictly assert that the student can access the given homework (handling group-scoped & course/teacher homeworks).
+     *
+     * @throws AuthorizationException
+     */
+    public function assertCanAccessHomework(User $student, Homework $homework): void
+    {
+        if (! $this->canAccessHomework($student, $homework)) {
+            $this->logSecurityEvent(
+                'student.idor_attempt_blocked',
+                [
+                    'attempted_by_user_id' => $student->id,
+                    'resource_owner_id' => (int) $homework->teacher_id,
+                    'course_id' => $homework->course_id ? (int) $homework->course_id : null,
+                    'study_group_id' => $homework->study_group_id ? (int) $homework->study_group_id : null,
+                    'center_id' => $homework->center_id ? (int) $homework->center_id : null,
+                    'resource_type' => Homework::class,
+                    'resource_uuid' => $homework->uuid ?? $homework->getKey(),
+                ],
+                'warning',
+                $homework
+            );
+
+            throw new AuthorizationException(__('messages.forbidden_resource_owner'));
+        }
     }
 
     public function canAccessLeague(User $student, CourseLeague $league): bool

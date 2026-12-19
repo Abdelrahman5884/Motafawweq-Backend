@@ -19,11 +19,32 @@ class StudyGroupRepository extends BaseRepository implements StudyGroupRepositor
     public function getForTeacher(int $teacherId, array $filters = []): Collection
     {
         $query = $this->model->forTeacher($teacherId)
-            ->whereNull('center_id')
-            ->with(['scheduleSlots', 'course:id,uuid,title_ar,title_en,subject_ar,grade_ar'])
+            ->where(function ($scope) use ($teacherId) {
+                $scope->whereNull('center_id')
+                    ->orWhere(function ($centerScope) use ($teacherId) {
+                        $centerScope->whereNotNull('center_id')
+                            ->where('status', 'active')
+                            ->where(function ($ctScope) use ($teacherId) {
+                                $ctScope->whereNull('center_teacher_id')
+                                    ->orWhereHas('centerTeacher', function ($ct) use ($teacherId) {
+                                        $ct->where('teacher_user_id', $teacherId)
+                                            ->where('status', 'active');
+                                    });
+                            });
+                    });
+            })
+            ->with([
+                'scheduleSlots',
+                'course:id,uuid,title_ar,title_en,subject_ar,grade_ar',
+                'center:id,name',
+                'centerBranch:id,uuid,name_ar',
+                'centerRoom:id,uuid,name_ar',
+            ])
             ->withCount([
                 'enrolledEnrollments as enrolled_count',
                 'pendingEnrollments as pending_count',
+                'exams as exams_count',
+                'homeworks as homeworks_count',
             ]);
 
         $search = trim((string) ($filters['search'] ?? $filters['q'] ?? ''));
@@ -68,6 +89,47 @@ class StudyGroupRepository extends BaseRepository implements StudyGroupRepositor
 
         if ($group->center_id !== null && ! $teacher->isAdmin()) {
             throw new AuthorizationException(__('messages.forbidden_resource_owner'));
+        }
+
+        return $group;
+    }
+
+    public function findAccessibleByUuidForTeacher(string $uuid, User $teacher): StudyGroup
+    {
+        /** @var StudyGroup|null $group */
+        $group = $this->model->where('uuid', $uuid)
+            ->with([
+                'scheduleSlots',
+                'course',
+                'center:id,name',
+                'centerBranch:id,uuid,name_ar',
+                'centerRoom:id,uuid,name_ar',
+                'centerTeacher:id,teacher_user_id,status',
+            ])
+            ->withCount([
+                'enrolledEnrollments as enrolled_count',
+                'pendingEnrollments as pending_count',
+                'exams as exams_count',
+                'homeworks as homeworks_count',
+            ])
+            ->first();
+
+        if (! $group) {
+            throw (new ModelNotFoundException)->setModel(StudyGroup::class, [$uuid]);
+        }
+
+        $group->assertOwnedBy($teacher);
+
+        if ($group->center_id !== null && ! $teacher->isAdmin()) {
+            if ($group->status !== 'active') {
+                throw new AuthorizationException(__('messages.forbidden_resource_owner'));
+            }
+            if ($group->center_teacher_id !== null) {
+                $ct = $group->centerTeacher;
+                if (! $ct || (int) $ct->teacher_user_id !== (int) $teacher->id || $ct->status !== 'active') {
+                    throw new AuthorizationException(__('messages.forbidden_resource_owner'));
+                }
+            }
         }
 
         return $group;

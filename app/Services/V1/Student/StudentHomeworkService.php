@@ -36,20 +36,30 @@ class StudentHomeworkService extends BaseService
     {
         $entitlements = $this->accessService->getEntitlements($student);
 
-        if (empty($entitlements['teacher_ids']) && empty($entitlements['course_ids'])) {
+        if (empty($entitlements['teacher_ids']) && empty($entitlements['course_ids']) && empty($entitlements['group_ids'])) {
             return [];
         }
 
         $homeworks = Homework::query()
             ->where(function ($q) use ($entitlements) {
-                if (! empty($entitlements['teacher_ids'])) {
-                    $q->whereIn('teacher_id', $entitlements['teacher_ids']);
+                if (! empty($entitlements['group_ids'])) {
+                    $q->whereIn('study_group_id', $entitlements['group_ids']);
                 }
-                if (! empty($entitlements['course_ids'])) {
-                    $q->orWhereIn('course_id', $entitlements['course_ids']);
+                if (! empty($entitlements['teacher_ids']) || ! empty($entitlements['course_ids'])) {
+                    $q->orWhere(function ($nonGroup) use ($entitlements) {
+                        $nonGroup->whereNull('study_group_id')
+                            ->where(function ($sub) use ($entitlements) {
+                                if (! empty($entitlements['teacher_ids'])) {
+                                    $sub->whereIn('teacher_id', $entitlements['teacher_ids']);
+                                }
+                                if (! empty($entitlements['course_ids'])) {
+                                    $sub->orWhereIn('course_id', $entitlements['course_ids']);
+                                }
+                            });
+                    });
                 }
             })
-            ->with(['teacher:id,name'])
+            ->with(['teacher:id,name', 'studyGroup:id,uuid,name_ar,center_id,center_name'])
             ->latest()
             ->get();
 
@@ -177,12 +187,7 @@ class StudentHomeworkService extends BaseService
             throw (new ModelNotFoundException)->setModel(Homework::class, [$homeworkUuid]);
         }
 
-        $this->accessService->assertCanAccess(
-            $student,
-            $homework,
-            (int) $homework->teacher_id,
-            $homework->course_id ? (int) $homework->course_id : null
-        );
+        $this->accessService->assertCanAccessHomework($student, $homework);
 
         return $homework;
     }
@@ -198,13 +203,18 @@ class StudentHomeworkService extends BaseService
         $removeAttachment = ! empty($data['remove_attachment']);
 
         // Derive student's center/location strictly from their verified enrollment on the server
-        $enrollment = GroupEnrollment::where('student_id', $student->id)
+        $enrollmentQuery = GroupEnrollment::where('student_id', $student->id)
             ->where('status', EnrollmentStatus::ENROLLED)
-            ->whereHas('group', fn ($q) => $q->where('teacher_id', $homework->teacher_id))
-            ->with('group')
-            ->first();
+            ->with('group');
+        if ($homework->study_group_id !== null) {
+            $enrollmentQuery->where('study_group_id', $homework->study_group_id);
+        } else {
+            $enrollmentQuery->whereHas('group', fn ($q) => $q->where('teacher_id', $homework->teacher_id));
+        }
+        $enrollment = $enrollmentQuery->first();
 
-        $locationAr = $enrollment?->group?->center_name ?: 'أكاديمية المتفوق الإلكترونية (أونلاين)';
+        $locationAr = $enrollment?->group?->center_name
+            ?: ($enrollment?->group?->name_ar ?: 'أكاديمية المتفوق الإلكترونية (أونلاين)');
         $wasResubmission = false;
 
         $savedSubmission = $this->transaction(function () use ($student, $homework, $data, $file, $solutionText, $removeAttachment, $locationAr, &$wasResubmission) {

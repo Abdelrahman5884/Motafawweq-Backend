@@ -31,7 +31,7 @@ class TeacherHomeworkController extends BaseApiController
     {
         $homeworks = $this->homeworkService->listHomeworks(
             $this->authenticatedUser(),
-            $request->only(['search', 'q', 'course_id', 'target_location_id', 'location', 'type'])
+            $request->only(['search', 'q', 'course_id', 'study_group_id', 'group_id', 'target_location_id', 'location', 'type'])
         );
 
         return $this->successResponse(

@@ -18,7 +18,12 @@ class HomeworkRepository extends BaseRepository implements HomeworkRepositoryInt
     public function getForTeacher(int $teacherId, array $filters = []): Collection
     {
         $query = $this->model->forTeacher($teacherId)
-            ->with(['course', 'lesson']);
+            ->with([
+                'course',
+                'lesson',
+                'studyGroup:id,uuid,name_ar,name_en,center_id,center_name,subject_ar,grade_ar',
+                'teacher:id,name',
+            ]);
 
         $search = trim((string) ($filters['search'] ?? $filters['q'] ?? ''));
         if ($search !== '') {
@@ -33,6 +38,18 @@ class HomeworkRepository extends BaseRepository implements HomeworkRepositoryInt
         $location = strtolower(trim((string) ($filters['target_location_id'] ?? $filters['location'] ?? '')));
         if ($location !== '' && $location !== 'all') {
             $query->where('target_location_id', $location);
+        }
+
+        $studyGroupFilter = trim((string) ($filters['study_group_id'] ?? $filters['group_id'] ?? ''));
+        if ($studyGroupFilter !== '' && $studyGroupFilter !== 'all') {
+            $query->where(function ($q) use ($studyGroupFilter) {
+                if (is_numeric($studyGroupFilter)) {
+                    $q->where('study_group_id', (int) $studyGroupFilter);
+                } else {
+                    $q->where('target_location_id', $studyGroupFilter)
+                        ->orWhereHas('studyGroup', fn ($sg) => $sg->where('uuid', $studyGroupFilter));
+                }
+            });
         }
 
         $courseId = $filters['course_id'] ?? null;
@@ -55,7 +72,12 @@ class HomeworkRepository extends BaseRepository implements HomeworkRepositoryInt
     {
         /** @var Homework|null $homework */
         $homework = $this->model->where('uuid', $uuid)
-            ->with(['course', 'lesson'])
+            ->with([
+                'course',
+                'lesson',
+                'studyGroup:id,uuid,name_ar,name_en,center_id,center_name,subject_ar,grade_ar',
+                'teacher:id,name',
+            ])
             ->first();
 
         if (! $homework) {

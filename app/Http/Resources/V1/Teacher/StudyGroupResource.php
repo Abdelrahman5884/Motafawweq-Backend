@@ -16,9 +16,16 @@ class StudyGroupResource extends BaseJsonResource
     {
         $slots = $this->relationLoaded('scheduleSlots') ? $this->scheduleSlots : collect();
         $scheduleEn = $this->resolveEnglishSchedule($this->schedule_en, $this->schedule_ar, $slots);
+        $isCenterGroup = $this->center_id !== null;
+        $resolvedCenterName = $this->center_name
+            ?: ($this->relationLoaded('center') ? $this->center?->name : null);
+        $resolvedHallName = ($this->relationLoaded('centerRoom') ? $this->centerRoom?->name_ar : null)
+            ?: $this->hall_name;
+        $resolvedBranchName = $this->relationLoaded('centerBranch') ? $this->centerBranch?->name_ar : null;
 
         return [
             'id' => $this->uuid,
+            'uuid' => $this->uuid,
             'courseId' => $this->course?->uuid,
             'courseTitleAr' => $this->course?->title_ar,
             'courseTitleEn' => $this->course?->title_en ?? $this->course?->title_ar,
@@ -28,8 +35,10 @@ class StudyGroupResource extends BaseJsonResource
             'subjectEn' => $this->subject_en ?? $this->subject_ar,
             'gradeAr' => $this->grade_ar,
             'gradeEn' => $this->grade_en ?? $this->grade_ar,
-            'centerName' => $this->center_name,
-            'hallName' => $this->hall_name,
+            'centerId' => $isCenterGroup ? (int) $this->center_id : null,
+            'centerName' => $resolvedCenterName,
+            'branchNameAr' => $resolvedBranchName,
+            'hallName' => $resolvedHallName,
             'scheduleAr' => $this->schedule_ar,
             'scheduleEn' => $scheduleEn,
             'priceEgp' => (float) $this->price_egp,
@@ -38,6 +47,10 @@ class StudyGroupResource extends BaseJsonResource
             'qrCodeData' => 'MOTAFAWWEQ:JOIN:'.$this->join_code,
             'enrolledCount' => (int) ($this->enrolled_count ?? 0),
             'pendingCount' => (int) ($this->pending_count ?? 0),
+            'examsCount' => (int) ($this->exams_count ?? 0),
+            'homeworksCount' => (int) ($this->homeworks_count ?? 0),
+            'isCenterGroup' => $isCenterGroup,
+            'readOnly' => $isCenterGroup,
             'status' => $this->status,
             'scheduleSlots' => GroupScheduleSlotResource::collection($slots)->resolve($request),
             'createdAt' => $this->formatDate($this->created_at),

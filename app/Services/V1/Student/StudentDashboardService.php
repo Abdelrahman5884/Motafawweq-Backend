@@ -280,18 +280,29 @@ class StudentDashboardService extends BaseService
             }
         }
 
-        // 6. Upcoming Active Exams (matching both teacher_ids & course_ids, sorted soonest due_date first)
-        $hasAccessScope = ! empty($teacherIds) || ! empty($courseIds);
+        // 6. Upcoming Active Exams (matching group_ids, teacher_ids & course_ids, sorted soonest due_date first)
+        $groupIds = $entitlements['group_ids'] ?? [];
+        $hasAccessScope = ! empty($teacherIds) || ! empty($courseIds) || ! empty($groupIds);
 
         $upcomingExams = $hasAccessScope
             ? Exam::query()
                 ->where('status', ExamStatus::ACTIVE)
-                ->where(function ($q) use ($teacherIds, $courseIds) {
-                    if (! empty($teacherIds)) {
-                        $q->whereIn('teacher_id', $teacherIds);
+                ->where(function ($q) use ($teacherIds, $courseIds, $groupIds) {
+                    if (! empty($groupIds)) {
+                        $q->whereIn('study_group_id', $groupIds);
                     }
-                    if (! empty($courseIds)) {
-                        $q->orWhereIn('course_id', $courseIds);
+                    if (! empty($teacherIds) || ! empty($courseIds)) {
+                        $q->orWhere(function ($nonGroup) use ($teacherIds, $courseIds) {
+                            $nonGroup->whereNull('study_group_id')
+                                ->where(function ($sub) use ($teacherIds, $courseIds) {
+                                    if (! empty($teacherIds)) {
+                                        $sub->whereIn('teacher_id', $teacherIds);
+                                    }
+                                    if (! empty($courseIds)) {
+                                        $sub->orWhereIn('course_id', $courseIds);
+                                    }
+                                });
+                        });
                     }
                 })
                 ->whereDoesntHave('submissions', fn ($q) => $q->where('student_id', $student->id)
@@ -316,15 +327,25 @@ class StudentDashboardService extends BaseService
                 ])->values()->all()
             : [];
 
-        // 7. Upcoming Pending Homeworks (matching both teacher_ids & course_ids, sorted soonest due_date first)
+        // 7. Upcoming Pending Homeworks (matching group_ids, teacher_ids & course_ids, sorted soonest due_date first)
         $upcomingHomeworks = $hasAccessScope
             ? Homework::query()
-                ->where(function ($q) use ($teacherIds, $courseIds) {
-                    if (! empty($teacherIds)) {
-                        $q->whereIn('teacher_id', $teacherIds);
+                ->where(function ($q) use ($teacherIds, $courseIds, $groupIds) {
+                    if (! empty($groupIds)) {
+                        $q->whereIn('study_group_id', $groupIds);
                     }
-                    if (! empty($courseIds)) {
-                        $q->orWhereIn('course_id', $courseIds);
+                    if (! empty($teacherIds) || ! empty($courseIds)) {
+                        $q->orWhere(function ($nonGroup) use ($teacherIds, $courseIds) {
+                            $nonGroup->whereNull('study_group_id')
+                                ->where(function ($sub) use ($teacherIds, $courseIds) {
+                                    if (! empty($teacherIds)) {
+                                        $sub->whereIn('teacher_id', $teacherIds);
+                                    }
+                                    if (! empty($courseIds)) {
+                                        $sub->orWhereIn('course_id', $courseIds);
+                                    }
+                                });
+                        });
                     }
                 })
                 ->whereDoesntHave('submissions', fn ($q) => $q->where('student_id', $student->id))
@@ -729,8 +750,26 @@ class StudentDashboardService extends BaseService
         }
 
         $entitlements = $this->accessService->getEntitlements($student);
-        if (! empty($entitlements['teacher_ids'])) {
-            $pendingHwCount = Homework::whereIn('teacher_id', $entitlements['teacher_ids'])
+        if (! empty($entitlements['teacher_ids']) || ! empty($entitlements['group_ids']) || ! empty($entitlements['course_ids'])) {
+            $pendingHwCount = Homework::query()
+                ->where(function ($q) use ($entitlements) {
+                    if (! empty($entitlements['group_ids'])) {
+                        $q->whereIn('study_group_id', $entitlements['group_ids']);
+                    }
+                    if (! empty($entitlements['teacher_ids']) || ! empty($entitlements['course_ids'])) {
+                        $q->orWhere(function ($nonGroup) use ($entitlements) {
+                            $nonGroup->whereNull('study_group_id')
+                                ->where(function ($sub) use ($entitlements) {
+                                    if (! empty($entitlements['teacher_ids'])) {
+                                        $sub->whereIn('teacher_id', $entitlements['teacher_ids']);
+                                    }
+                                    if (! empty($entitlements['course_ids'])) {
+                                        $sub->orWhereIn('course_id', $entitlements['course_ids']);
+                                    }
+                                });
+                        });
+                    }
+                })
                 ->whereDoesntHave('submissions', fn ($q) => $q->where('student_id', $student->id))
                 ->count();
             if ($pendingHwCount > 0) {

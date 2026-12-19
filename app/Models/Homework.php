@@ -5,6 +5,8 @@ namespace App\Models;
 use App\Enums\HomeworkSubmissionStatus;
 use App\Enums\HomeworkType;
 use App\Traits\BelongsToTeacher;
+use Illuminate\Auth\Access\AuthorizationException;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -25,6 +27,8 @@ class Homework extends Model
         'course_title_ar',
         'lesson_id',
         'lesson_title_ar',
+        'study_group_id',
+        'center_id',
         'title_ar',
         'target_location_id',
         'target_location_ar',
@@ -78,6 +82,56 @@ class Homework extends Model
     public function lesson(): BelongsTo
     {
         return $this->belongsTo(Lesson::class, 'lesson_id');
+    }
+
+    public function studyGroup(): BelongsTo
+    {
+        return $this->belongsTo(StudyGroup::class, 'study_group_id');
+    }
+
+    public function center(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'center_id');
+    }
+
+    public function scopeForCenter(Builder $query, int $centerId): Builder
+    {
+        return $query->where('center_id', $centerId);
+    }
+
+    public function isOwnedByCenter(int|User $center): bool
+    {
+        $centerId = $center instanceof User ? $center->id : $center;
+
+        return $this->center_id !== null && (int) $this->center_id === (int) $centerId;
+    }
+
+    /**
+     * Strictly assert center ownership or throw AuthorizationException with IDOR audit logging.
+     *
+     * @throws AuthorizationException
+     */
+    public function assertOwnedByCenter(User $user): void
+    {
+        if ($user->isAdmin()) {
+            return;
+        }
+
+        if (! $user->isCenter() || ! $this->isOwnedByCenter($user)) {
+            $this->logSecurityEvent(
+                'center.idor_attempt_blocked',
+                [
+                    'attempted_by_user_id' => $user->id,
+                    'resource_owner_id' => $this->center_id ?? $this->teacher_id,
+                    'resource_type' => static::class,
+                    'resource_uuid' => $this->uuid,
+                ],
+                'warning',
+                $this
+            );
+
+            throw new AuthorizationException(__('messages.center.forbidden_resource_owner'));
+        }
     }
 
     public function submissions(): HasMany

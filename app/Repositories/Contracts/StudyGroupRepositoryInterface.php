@@ -12,6 +12,8 @@ interface StudyGroupRepositoryInterface extends BaseRepositoryInterface
 
     public function findByUuidForTeacher(string $uuid, User $teacher): StudyGroup;
 
+    public function findAccessibleByUuidForTeacher(string $uuid, User $teacher): StudyGroup;
+
     public function findByJoinCode(string $code): ?StudyGroup;
 
     public function countActiveForTeacher(int $teacherId): int;

@@ -83,6 +83,7 @@ class TeacherStudyGroupService extends BaseService
             ->withCount([
                 'enrolledEnrollments as enrolled_count',
                 'exams as exams_count',
+                'homeworks as homeworks_count',
             ])
             ->orderByDesc('created_at')
             ->get();
@@ -106,6 +107,7 @@ class TeacherStudyGroupService extends BaseService
                 'maxStudents' => (int) $g->max_students,
                 'enrolledCount' => (int) ($g->enrolled_count ?? 0),
                 'examsCount' => (int) ($g->exams_count ?? 0),
+                'homeworksCount' => (int) ($g->homeworks_count ?? 0),
                 'joinCode' => $g->join_code,
                 'status' => $g->status,
                 'isCenterGroup' => true,
@@ -127,7 +129,7 @@ class TeacherStudyGroupService extends BaseService
      */
     public function getGroup(User $teacher, string $uuid): StudyGroup
     {
-        return $this->groupRepository->findByUuidForTeacher($uuid, $teacher);
+        return $this->groupRepository->findAccessibleByUuidForTeacher($uuid, $teacher);
     }
 
     /**
@@ -764,7 +766,7 @@ class TeacherStudyGroupService extends BaseService
      */
     public function listAnnouncements(User $teacher, string $groupUuid, int $limit = 15): Collection
     {
-        $group = $this->groupRepository->findByUuidForTeacher($groupUuid, $teacher);
+        $group = $this->groupRepository->findAccessibleByUuidForTeacher($groupUuid, $teacher);
 
         return GroupAnnouncement::where('study_group_id', $group->id)
             ->where('teacher_id', $teacher->id)
@@ -778,7 +780,7 @@ class TeacherStudyGroupService extends BaseService
      */
     public function sendAnnouncement(User $teacher, string $groupUuid, array $data): GroupAnnouncement
     {
-        $group = $this->groupRepository->findByUuidForTeacher($groupUuid, $teacher);
+        $group = $this->groupRepository->findAccessibleByUuidForTeacher($groupUuid, $teacher);
 
         $type = strtolower(trim((string) ($data['type'] ?? 'announcement')));
         if (! in_array($type, GroupAnnouncement::TYPES, true)) {

@@ -22,6 +22,7 @@ class StoreHomeworkRequest extends BaseApiRequest
         $courseTitleAr = $this->input('course_title_ar') ?? $this->input('courseTitleAr');
         $lessonId = $this->input('lesson_id') ?? $this->input('lessonId');
         $lessonTitleAr = $this->input('lesson_title_ar') ?? $this->input('lessonTitleAr');
+        $studyGroupId = $this->input('study_group_id') ?? $this->input('studyGroupId');
         $targetLocationId = $this->input('target_location_id') ?? $this->input('targetLocationId') ?? 'all';
         $targetLocationAr = $this->input('target_location_ar') ?? $this->input('targetLocationAr');
         $type = $this->input('type') ?? ($this->hasFile('file') || $this->hasFile('attachment') ? 'file' : 'text');
@@ -46,6 +47,9 @@ class StoreHomeworkRequest extends BaseApiRequest
         }
         if ($lessonTitleAr !== null) {
             $merged['lesson_title_ar'] = trim(strip_tags((string) $lessonTitleAr));
+        }
+        if ($studyGroupId !== null && $studyGroupId !== '') {
+            $merged['study_group_id'] = trim((string) $studyGroupId);
         }
         if ($targetLocationId !== null) {
             $merged['target_location_id'] = trim((string) $targetLocationId);
@@ -85,7 +89,8 @@ class StoreHomeworkRequest extends BaseApiRequest
             'course_title_ar' => ['nullable', 'string', 'max:200'],
             'lesson_id' => ['nullable'],
             'lesson_title_ar' => ['nullable', 'string', 'max:200'],
-            'target_location_id' => ['nullable', 'string', 'max:50'],
+            'study_group_id' => ['nullable', 'string', 'max:64'],
+            'target_location_id' => ['nullable', 'string', 'max:64'],
             'target_location_ar' => ['nullable', 'string', 'max:150'],
             'type' => ['nullable', 'string', Rule::in(HomeworkType::values())],
             'text_content' => ['nullable', 'string'],

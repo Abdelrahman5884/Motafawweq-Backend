@@ -40,8 +40,8 @@ class TeacherAttendanceService extends BaseService
         ?string $notes = null,
         ?string $date = null
     ): array {
-        // Enforce ownership BEFORE opening transaction
-        $group = $this->groupRepository->findByUuidForTeacher($groupUuid, $teacher);
+        // Enforce ownership/access BEFORE opening transaction (supports personal & active center-assigned groups)
+        $group = $this->groupRepository->findAccessibleByUuidForTeacher($groupUuid, $teacher);
 
         $enrollment = $this->resolveEnrollmentByCode($group, $codeOrToken);
         if (! $enrollment) {
@@ -115,8 +115,8 @@ class TeacherAttendanceService extends BaseService
         ?string $date = null,
         ?string $notes = null
     ): GroupAttendanceRecord {
-        // Enforce ownership BEFORE opening transaction
-        $group = $this->groupRepository->findByUuidForTeacher($groupUuid, $teacher);
+        // Enforce ownership/access BEFORE opening transaction (supports personal & active center-assigned groups)
+        $group = $this->groupRepository->findAccessibleByUuidForTeacher($groupUuid, $teacher);
 
         /** @var GroupEnrollment|null $enrollment */
         $enrollment = GroupEnrollment::where('study_group_id', $group->id)
@@ -236,7 +236,7 @@ class TeacherAttendanceService extends BaseService
      */
     public function listSessions(User $teacher, string $groupUuid): Collection
     {
-        $group = $this->groupRepository->findByUuidForTeacher($groupUuid, $teacher);
+        $group = $this->groupRepository->findAccessibleByUuidForTeacher($groupUuid, $teacher);
 
         return GroupAttendanceSession::where('study_group_id', $group->id)
             ->withCount('records')
@@ -252,7 +252,7 @@ class TeacherAttendanceService extends BaseService
      */
     public function getSessionDetails(User $teacher, string $groupUuid, string $sessionUuid): array
     {
-        $group = $this->groupRepository->findByUuidForTeacher($groupUuid, $teacher);
+        $group = $this->groupRepository->findAccessibleByUuidForTeacher($groupUuid, $teacher);
 
         /** @var GroupAttendanceSession|null $session */
         $session = GroupAttendanceSession::where('study_group_id', $group->id)

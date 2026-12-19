@@ -22,6 +22,7 @@ use App\Http\Controllers\Api\V1\Center\CenterDashboardController;
 use App\Http\Controllers\Api\V1\Center\CenterExamController;
 use App\Http\Controllers\Api\V1\Center\CenterFinancialController;
 use App\Http\Controllers\Api\V1\Center\CenterGroupController;
+use App\Http\Controllers\Api\V1\Center\CenterHomeworkController;
 use App\Http\Controllers\Api\V1\Center\CenterNotificationController;
 use App\Http\Controllers\Api\V1\Center\CenterRoomController;
 use App\Http\Controllers\Api\V1\Center\CenterSettingsController;
@@ -1337,6 +1338,9 @@ Route::prefix('v1')->group(function () {
                     Route::get('/{uuid}/exam-results', [CenterExamController::class, 'groupExamResults'])
                         ->whereUuid('uuid')
                         ->middleware('throttle:center-read');
+                    Route::get('/{uuid}/homeworks', [CenterHomeworkController::class, 'groupHomeworks'])
+                        ->whereUuid('uuid')
+                        ->middleware('throttle:center-read');
                     Route::post('/{uuid}/students', [CenterGroupController::class, 'enrollStudent'])
                         ->whereUuid('uuid')
                         ->middleware(['throttle:center-write', 'center.quota:users']);
@@ -1390,6 +1394,30 @@ Route::prefix('v1')->group(function () {
                         ->whereUuid(['uuid', 'submissionUuid'])
                         ->middleware('throttle:center-read');
                     Route::patch('/{uuid}/submissions/{submissionUuid}/grade-essay', [CenterExamController::class, 'gradeEssay'])
+                        ->whereUuid(['uuid', 'submissionUuid'])
+                        ->middleware('throttle:center-write');
+                });
+
+                // Center Homeworks & Assistant Grading Desk (Synced automatically from affiliated Teachers' Center-Group Homeworks)
+                Route::prefix('homeworks')->group(function () {
+                    Route::get('/', [CenterHomeworkController::class, 'index'])
+                        ->middleware('throttle:center-read');
+                    Route::get('/submissions/{submissionUuid}/attachment', [CenterHomeworkController::class, 'downloadSubmissionAttachment'])
+                        ->whereUuid('submissionUuid')
+                        ->middleware('throttle:center-read');
+                    Route::get('/{uuid}', [CenterHomeworkController::class, 'show'])
+                        ->whereUuid('uuid')
+                        ->middleware('throttle:center-read');
+                    Route::get('/{uuid}/attachment', [CenterHomeworkController::class, 'downloadAttachment'])
+                        ->whereUuid('uuid')
+                        ->middleware('throttle:center-read');
+                    Route::get('/{uuid}/submissions', [CenterHomeworkController::class, 'submissions'])
+                        ->whereUuid('uuid')
+                        ->middleware('throttle:center-read');
+                    Route::get('/{uuid}/submissions/{submissionUuid}', [CenterHomeworkController::class, 'showSubmission'])
+                        ->whereUuid(['uuid', 'submissionUuid'])
+                        ->middleware('throttle:center-read');
+                    Route::patch('/{uuid}/submissions/{submissionUuid}/grade', [CenterHomeworkController::class, 'gradeSubmission'])
                         ->whereUuid(['uuid', 'submissionUuid'])
                         ->middleware('throttle:center-write');
                 });
