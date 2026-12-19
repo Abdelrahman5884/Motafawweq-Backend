@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Support\Ministry\Prep3Term2ArabicCatalog;
 use App\Support\Ministry\Prep3Term2MathCatalog;
 use App\Support\Ministry\Prep3Term2ScienceCatalog;
+use App\Support\Ministry\Prep3Term2SocialCatalog;
 
 /**
  * Canonical Egyptian Ministry of Education (وزارة التربية والتعليم والتعليم الفني)
@@ -128,6 +129,32 @@ final class MinistryCurriculumCatalog
                     'publisherAr' => 'كتاب الأضواء (خارجي)',
                     'type' => 'external_book',
                     'url' => 'https://www.zakrooly.com/2025/02/reya3-ad.html',
+                ],
+            ],
+            'moe-prep3-t2-soc' => [
+                [
+                    'id' => 'ext-p3-t2-soc-emtehan',
+                    'titleAr' => 'كتاب الامتحان — الدراسات الاجتماعية (الترم الثاني)',
+                    'titleEn' => 'Al-Emtehan Book — Social Studies (Term 2)',
+                    'publisherAr' => 'كتاب الامتحان (خارجي)',
+                    'type' => 'external_book',
+                    'url' => 'https://www.zakrooly.com/2023/02/dr3-emthan.html',
+                ],
+                [
+                    'id' => 'ext-p3-t2-soc-adwaa',
+                    'titleAr' => 'كتاب الأضواء — الدراسات الاجتماعية (الترم الثاني)',
+                    'titleEn' => 'Al-Adwaa Book — Social Studies (Term 2)',
+                    'publisherAr' => 'كتاب الأضواء (خارجي)',
+                    'type' => 'external_book',
+                    'url' => 'https://www.zakrooly.com/2024/02/dr3-adwaa.html',
+                ],
+                [
+                    'id' => 'ext-p3-t2-soc-emtehan-bank',
+                    'titleAr' => 'كتاب الامتحانات والإجابات — الدراسات (الترم الثاني)',
+                    'titleEn' => 'Al-Emtehan Exams & Answers — Social Studies (Term 2)',
+                    'publisherAr' => 'ملحق الامتحان والمراجعة',
+                    'type' => 'summary',
+                    'url' => 'https://www.altfwok.com/2024/02/2024-pdf_767.html',
                 ],
             ],
             default => [],
@@ -908,6 +935,7 @@ final class MinistryCurriculumCatalog
             Prep3Term2ArabicCatalog::curriculum(),
             Prep3Term2ScienceCatalog::curriculum(),
             Prep3Term2MathCatalog::curriculum(),
+            Prep3Term2SocialCatalog::curriculum(),
             [
                 'code' => 'moe-prep2-sci',
                 'titleAr' => 'العلوم',
@@ -2095,7 +2123,8 @@ final class MinistryCurriculumCatalog
             $baseExams,
             Prep3Term2ArabicCatalog::exams(),
             Prep3Term2ScienceCatalog::exams(),
-            Prep3Term2MathCatalog::exams()
+            Prep3Term2MathCatalog::exams(),
+            Prep3Term2SocialCatalog::exams()
         );
     }
 
