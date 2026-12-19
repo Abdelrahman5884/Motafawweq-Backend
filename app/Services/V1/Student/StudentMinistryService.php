@@ -59,6 +59,12 @@ class StudentMinistryService extends BaseService
                     foreach (($unit['topics'] ?? []) as $topic) {
                         $unitFields[] = is_string($topic) ? $topic : '';
                     }
+                    foreach (($unit['lessons'] ?? []) as $les) {
+                        if (is_array($les)) {
+                            $unitFields[] = $les['titleAr'] ?? '';
+                            $unitFields[] = $les['branchAr'] ?? '';
+                        }
+                    }
                 }
 
                 return MinistryCurriculumCatalog::matchesSearchQuery($cleanSearch, array_merge([
@@ -88,6 +94,16 @@ class StudentMinistryService extends BaseService
 
         $codes = array_column($curricula, 'code');
         $examCodes = array_values(array_filter(array_column($curricula, 'examCode')));
+        foreach ($curricula as $curr) {
+            foreach (($curr['units'] ?? []) as $unit) {
+                foreach (($unit['lessons'] ?? []) as $les) {
+                    if (is_array($les) && ! empty($les['examCode'])) {
+                        $examCodes[] = (string) $les['examCode'];
+                    }
+                }
+            }
+        }
+        $examCodes = array_values(array_unique($examCodes));
 
         // Bulk-load unit completion progress (zero N+1)
         $completedUnitsByCode = [];
@@ -151,17 +167,43 @@ class StudentMinistryService extends BaseService
             $lessonsCount = 0;
             $videosCount = 0;
             $resourcesCount = 0;
+            $mindmapsCount = 0;
+            $lessonExamsCount = 0;
             foreach ($units as $idx => $unit) {
                 $unitTopics = is_array($unit['topics'] ?? null) ? array_values($unit['topics']) : [];
                 $unitVideos = is_array($unit['videos'] ?? null) ? array_values($unit['videos']) : [];
-                $unitLessons = is_array($unit['lessons'] ?? null) ? array_values($unit['lessons']) : $unitVideos;
+                $rawUnitLessons = is_array($unit['lessons'] ?? null) ? array_values($unit['lessons']) : $unitVideos;
                 $unitResources = is_array($unit['resources'] ?? null) ? array_values($unit['resources']) : [];
+
+                $unitLessons = array_map(function ($les) use ($examsIndex, $attemptsByExamCode, &$resourcesCount, &$mindmapsCount, &$lessonExamsCount) {
+                    if (! is_array($les)) {
+                        return $les;
+                    }
+                    $resourcesCount += count((array) ($les['attachments'] ?? []));
+                    if (is_array($les['mindmap'] ?? null)) {
+                        $mindmapsCount++;
+                    }
+                    $lesExamCode = ! empty($les['examCode']) ? (string) $les['examCode'] : null;
+                    $lesExamMeta = $lesExamCode ? ($examsIndex[$lesExamCode] ?? null) : null;
+                    $lesAttempts = $lesExamCode ? ($attemptsByExamCode->get($lesExamCode) ?? collect()) : collect();
+                    $lesBestPct = $lesAttempts->isNotEmpty() ? round((float) $lesAttempts->max('percentage'), 1) : null;
+                    if ($lesExamMeta !== null) {
+                        $lessonExamsCount++;
+                    }
+
+                    return array_merge($les, [
+                        'examCode' => $lesExamCode,
+                        'examQuestionsCount' => $lesExamMeta ? count($lesExamMeta['questions'] ?? []) : 0,
+                        'examDurationMinutes' => $lesExamMeta ? (int) ($lesExamMeta['durationMinutes'] ?? 30) : null,
+                        'examAttemptsCount' => $lesAttempts->count(),
+                        'examBestPercentage' => $lesBestPct,
+                        'examPassed' => $lesAttempts->contains(fn (StudentMinistryExamAttempt $a) => (bool) $a->is_passed),
+                    ]);
+                }, $rawUnitLessons);
+
                 $lessonsCount += count($unitLessons);
                 $videosCount += count($unitVideos);
                 $resourcesCount += count($unitResources);
-                foreach ($unitLessons as $les) {
-                    $resourcesCount += count((array) ($les['attachments'] ?? []));
-                }
                 foreach ($unitTopics as $t) {
                     $flatTopics[] = $t;
                 }
@@ -208,6 +250,8 @@ class StudentMinistryService extends BaseService
                 'lessonsCount' => $lessonsCount,
                 'videosCount' => $videosCount,
                 'resourcesCount' => $resourcesCount,
+                'mindmapsCount' => $mindmapsCount,
+                'lessonExamsCount' => $lessonExamsCount,
                 'completedUnitsCount' => $completedUnitsCount,
                 'completedUnitIndices' => $completedIndices,
                 'progressPercent' => $progressPercent,
@@ -372,7 +416,8 @@ class StudentMinistryService extends BaseService
         foreach ($exams as $idx => $ex) {
             $gradeRank = ($ex['gradeAr'] ?? '') === $studentGrade ? 0 : 1;
             $trackRank = $this->matchesTrack($ex['tracks'] ?? [], $studentTrack) ? 0 : 1;
-            $indexedExams[] = ['_sortKey' => [$gradeRank, $trackRank, $idx], 'exam' => $ex];
+            $lessonRank = ! empty($ex['isLessonExam']) ? 1 : 0;
+            $indexedExams[] = ['_sortKey' => [$gradeRank, $trackRank, $lessonRank, $idx], 'exam' => $ex];
         }
         usort($indexedExams, fn (array $a, array $b) => $a['_sortKey'] <=> $b['_sortKey']);
         $exams = array_map(fn (array $row) => $row['exam'], $indexedExams);
@@ -425,6 +470,10 @@ class StudentMinistryService extends BaseService
                 'uuid' => $exam['code'],
                 'code' => $exam['code'],
                 'curriculumCode' => $exam['curriculumCode'] ?? null,
+                'isLessonExam' => (bool) ($exam['isLessonExam'] ?? false),
+                'lessonId' => $exam['lessonId'] ?? null,
+                'unitTitleAr' => $exam['unitTitleAr'] ?? null,
+                'term' => $exam['term'] ?? null,
                 'isMinistry' => true,
                 'sourceAr' => MinistryCurriculumCatalog::SOURCE_AR,
                 'sourceEn' => MinistryCurriculumCatalog::SOURCE_EN,

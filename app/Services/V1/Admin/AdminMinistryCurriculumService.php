@@ -657,9 +657,9 @@ class AdminMinistryCurriculumService extends BaseService
         }
 
         $contentAr = array_key_exists('contentAr', $data)
-            ? $this->cleanMultilineText($data['contentAr'], 8000)
+            ? $this->cleanMultilineText($data['contentAr'], 24000)
             : (array_key_exists('notesAr', $data)
-                ? $this->cleanMultilineText($data['notesAr'], 8000)
+                ? $this->cleanMultilineText($data['notesAr'], 24000)
                 : (string) ($existing['contentAr'] ?? $existing['notesAr'] ?? ''));
 
         $rawAttachments = array_key_exists('attachments', $data)
@@ -703,9 +703,28 @@ class AdminMinistryCurriculumService extends BaseService
             ? ($data['durationMinutes'] !== '' && $data['durationMinutes'] !== null ? max(0, min(600, (int) $data['durationMinutes'])) : null)
             : ($existing['durationMinutes'] ?? null);
 
-        return [
-            'id' => (string) ($existing['id'] ?? ('les-'.Str::lower(Str::random(8)))),
+        $mindmap = array_key_exists('mindmap', $data)
+            ? (is_array($data['mindmap']) ? $data['mindmap'] : null)
+            : (is_array($existing['mindmap'] ?? null) ? $existing['mindmap'] : null);
+
+        $rawExamCode = array_key_exists('examCode', $data)
+            ? preg_replace('/[^a-z0-9\-]/', '', strtolower(trim((string) $data['examCode'])))
+            : ($existing['examCode'] ?? null);
+        $examCode = is_string($rawExamCode) && $rawExamCode !== '' ? substr($rawExamCode, 0, 75) : null;
+
+        $branchAr = array_key_exists('branchAr', $data)
+            ? ($this->cleanText($data['branchAr'], 80) ?: null)
+            : ($existing['branchAr'] ?? null);
+
+        $teacherNameAr = array_key_exists('teacherNameAr', $data)
+            ? ($this->cleanText($data['teacherNameAr'], 120) ?: null)
+            : ($existing['teacherNameAr'] ?? null);
+
+        return array_filter([
+            'id' => (string) ($existing['id'] ?? ($data['id'] ?? ('les-'.Str::lower(Str::random(8))))),
             'titleAr' => $titleAr,
+            'branchAr' => $branchAr,
+            'teacherNameAr' => $teacherNameAr,
             'youtubeId' => $parsedYt['youtubeId'] ?? null,
             'youtubeUrl' => $parsedYt['youtubeUrl'] ?? null,
             'embedUrl' => $parsedYt['embedUrl'] ?? null,
@@ -713,8 +732,10 @@ class AdminMinistryCurriculumService extends BaseService
             'durationMinutes' => $duration,
             'contentAr' => $contentAr,
             'notesAr' => $contentAr,
+            'mindmap' => $mindmap,
+            'examCode' => $examCode,
             'attachments' => $attachments,
-        ];
+        ], fn ($v, $k) => in_array($k, ['id', 'titleAr', 'youtubeId', 'youtubeUrl', 'embedUrl', 'thumbnailUrl', 'durationMinutes', 'contentAr', 'notesAr', 'attachments'], true) || $v !== null, ARRAY_FILTER_USE_BOTH);
     }
 
     /**
@@ -730,7 +751,7 @@ class AdminMinistryCurriculumService extends BaseService
                 $row = is_array($l) ? $l : [];
                 $content = (string) ($row['contentAr'] ?? $row['notesAr'] ?? '');
 
-                return [
+                $lessonRow = [
                     'id' => (string) ($row['id'] ?? ('les-'.$idx)),
                     'titleAr' => (string) ($row['titleAr'] ?? ('الحصة #'.($idx + 1))),
                     'youtubeId' => $row['youtubeId'] ?? null,
@@ -742,6 +763,21 @@ class AdminMinistryCurriculumService extends BaseService
                     'notesAr' => $content,
                     'attachments' => is_array($row['attachments'] ?? null) ? array_values($row['attachments']) : [],
                 ];
+
+                if (! empty($row['branchAr'])) {
+                    $lessonRow['branchAr'] = (string) $row['branchAr'];
+                }
+                if (! empty($row['teacherNameAr'])) {
+                    $lessonRow['teacherNameAr'] = (string) $row['teacherNameAr'];
+                }
+                if (is_array($row['mindmap'] ?? null)) {
+                    $lessonRow['mindmap'] = $row['mindmap'];
+                }
+                if (! empty($row['examCode'])) {
+                    $lessonRow['examCode'] = (string) $row['examCode'];
+                }
+
+                return $lessonRow;
             }, $unit['lessons'], array_keys($unit['lessons'])));
         }
 

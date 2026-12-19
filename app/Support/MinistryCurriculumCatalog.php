@@ -2,6 +2,8 @@
 
 namespace App\Support;
 
+use App\Support\Ministry\Prep3Term2ArabicCatalog;
+
 /**
  * Canonical Egyptian Ministry of Education (وزارة التربية والتعليم والتعليم الفني)
  * official curricula & guided practice exams catalog.
@@ -785,6 +787,7 @@ final class MinistryCurriculumCatalog
             ],
 
             // ══════════════════════ المرحلة الإعدادية ══════════════════════
+            Prep3Term2ArabicCatalog::curriculum(),
             [
                 'code' => 'moe-prep3-sci',
                 'titleAr' => 'العلوم — الصف الثالث الإعدادي (الشهادة الإعدادية)',
@@ -1083,7 +1086,7 @@ final class MinistryCurriculumCatalog
      */
     public static function exams(): array
     {
-        return [
+        $baseExams = [
             // ── 3rd Secondary: Biology ──
             [
                 'code' => 'moe-exam-sec3-bio',
@@ -2115,6 +2118,8 @@ final class MinistryCurriculumCatalog
                 ],
             ],
         ];
+
+        return array_merge($baseExams, Prep3Term2ArabicCatalog::exams());
     }
 
     public static function findCurriculum(string $code): ?array
@@ -2130,12 +2135,14 @@ final class MinistryCurriculumCatalog
 
     public static function findExam(string $code): ?array
     {
-        foreach (self::exams() as $item) {
-            if ($item['code'] === $code) {
-                return $item;
+        static $index = null;
+        if ($index === null) {
+            $index = [];
+            foreach (self::exams() as $item) {
+                $index[$item['code']] = $item;
             }
         }
 
-        return null;
+        return $index[$code] ?? null;
     }
 }
