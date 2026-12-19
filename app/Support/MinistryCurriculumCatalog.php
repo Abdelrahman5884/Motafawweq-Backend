@@ -14,7 +14,71 @@ final class MinistryCurriculumCatalog
 
     public const SOURCE_EN = 'Egyptian Ministry of Education';
 
-    public const OFFICIAL_PORTAL_URL = 'https://elearning1.moe.gov.eg/';
+    public const OFFICIAL_PORTAL_URL = 'https://ellibrary.moe.gov.eg/books/';
+
+    /**
+     * Live official Egyptian MOE Electronic Library URL scoped by educational stage.
+     */
+    public static function officialBooksUrlForStage(?string $stage): string
+    {
+        return match ($stage) {
+            'stage-primary' => 'https://ellibrary.moe.gov.eg/books/Books-Primary/',
+            'stage-prep' => 'https://ellibrary.moe.gov.eg/books/Books-Preparatory/',
+            'stage-secondary', 'stage-thanawya' => 'https://ellibrary.moe.gov.eg/books/Books-sec/',
+            default => self::OFFICIAL_PORTAL_URL,
+        };
+    }
+
+    /**
+     * Upgrade blank or legacy dead MOE portal URLs (elearning1.moe.gov.eg) to the working official MOE library.
+     */
+    public static function sanitizeTextbookUrl(?string $url, ?string $stage = null): string
+    {
+        $clean = trim((string) $url);
+        if ($clean === '' || str_contains(strtolower($clean), 'elearning1.moe.gov.eg')) {
+            return self::officialBooksUrlForStage($stage);
+        }
+
+        return $clean;
+    }
+
+    /**
+     * Verified external companion study books (كتب خارجية ومذكرات) linked to specific curricula.
+     *
+     * @return list<array{id: string, titleAr: string, titleEn: string, publisherAr: string, type: string, url: string}>
+     */
+    public static function externalBooksForCurriculum(string $code): array
+    {
+        return match ($code) {
+            'moe-prep3-t2-ar' => [
+                [
+                    'id' => 'ext-p3-t2-ar-emtehan',
+                    'titleAr' => 'كتاب الامتحان — اللغة العربية (الترم الثاني)',
+                    'titleEn' => 'Al-Emtehan Book — Arabic (Term 2)',
+                    'publisherAr' => 'كتاب الامتحان (خارجي)',
+                    'type' => 'external_book',
+                    'url' => 'https://www.zakrolyup.com/2022/02/ar3-emthan.html',
+                ],
+                [
+                    'id' => 'ext-p3-t2-ar-adwaa',
+                    'titleAr' => 'كتاب الأضواء — اللغة العربية (الترم الثاني)',
+                    'titleEn' => 'Al-Adwaa Book — Arabic (Term 2)',
+                    'publisherAr' => 'كتاب الأضواء (خارجي)',
+                    'type' => 'external_book',
+                    'url' => 'https://www.zakrooly.com/2023/02/ar3-adwaa.html',
+                ],
+                [
+                    'id' => 'ext-p3-t2-ar-mofakra',
+                    'titleAr' => 'مفكرة الامتحان والمراجعة — اللغة العربية (الترم الثاني)',
+                    'titleEn' => 'Al-Emtehan Revision Booklet — Arabic (Term 2)',
+                    'publisherAr' => 'ملحق المراجعة والامتحانات',
+                    'type' => 'summary',
+                    'url' => 'https://www.altfwok.com/2025/01/2025-pdf_407.html',
+                ],
+            ],
+            default => [],
+        };
+    }
 
     /**
      * Ordered list of all 12 Egyptian grades supported in the Ministry catalog
@@ -305,7 +369,7 @@ final class MinistryCurriculumCatalog
             // ══════════════════════ الصف الثالث الثانوي (الثانوية العامة) ══════════════════════
             [
                 'code' => 'moe-sec3-bio',
-                'titleAr' => 'الأحياء — الصف الثالث الثانوي',
+                'titleAr' => 'الأحياء',
                 'titleEn' => 'Biology — 3rd Secondary (Thanawya Amma)',
                 'subjectAr' => 'الأحياء',
                 'subjectEn' => 'Biology',
@@ -351,7 +415,7 @@ final class MinistryCurriculumCatalog
             ],
             [
                 'code' => 'moe-sec3-phy',
-                'titleAr' => 'الفيزياء — الصف الثالث الثانوي',
+                'titleAr' => 'الفيزياء',
                 'titleEn' => 'Physics — 3rd Secondary (Thanawya Amma)',
                 'subjectAr' => 'الفيزياء',
                 'subjectEn' => 'Physics',
@@ -397,7 +461,7 @@ final class MinistryCurriculumCatalog
             ],
             [
                 'code' => 'moe-sec3-chem',
-                'titleAr' => 'الكيمياء — الصف الثالث الثانوي',
+                'titleAr' => 'الكيمياء',
                 'titleEn' => 'Chemistry — 3rd Secondary (Thanawya Amma)',
                 'subjectAr' => 'الكيمياء',
                 'subjectEn' => 'Chemistry',
@@ -443,7 +507,7 @@ final class MinistryCurriculumCatalog
             ],
             [
                 'code' => 'moe-sec3-ar',
-                'titleAr' => 'اللغة العربية — الصف الثالث الثانوي',
+                'titleAr' => 'اللغة العربية',
                 'titleEn' => 'Arabic Language — 3rd Secondary',
                 'subjectAr' => 'اللغة العربية',
                 'subjectEn' => 'Arabic Language',
@@ -483,7 +547,7 @@ final class MinistryCurriculumCatalog
             ],
             [
                 'code' => 'moe-sec3-en',
-                'titleAr' => 'اللغة الإنجليزية — الصف الثالث الثانوي',
+                'titleAr' => 'اللغة الإنجليزية',
                 'titleEn' => 'English Language — 3rd Secondary',
                 'subjectAr' => 'اللغة الإنجليزية',
                 'subjectEn' => 'English',
@@ -523,7 +587,7 @@ final class MinistryCurriculumCatalog
             ],
             [
                 'code' => 'moe-sec3-math',
-                'titleAr' => 'الرياضيات البحتة والتطبيقية — الصف الثالث الثانوي',
+                'titleAr' => 'الرياضيات البحتة والتطبيقية',
                 'titleEn' => 'Pure & Applied Mathematics — 3rd Secondary',
                 'subjectAr' => 'الرياضيات',
                 'subjectEn' => 'Mathematics',
@@ -557,7 +621,7 @@ final class MinistryCurriculumCatalog
             ],
             [
                 'code' => 'moe-sec3-hist',
-                'titleAr' => 'التاريخ — الصف الثالث الثانوي',
+                'titleAr' => 'التاريخ',
                 'titleEn' => 'History — 3rd Secondary',
                 'subjectAr' => 'التاريخ',
                 'subjectEn' => 'History',
@@ -591,7 +655,7 @@ final class MinistryCurriculumCatalog
             ],
             [
                 'code' => 'moe-sec3-geo',
-                'titleAr' => 'الجغرافيا السياسية — الصف الثالث الثانوي',
+                'titleAr' => 'الجغرافيا السياسية',
                 'titleEn' => 'Political Geography — 3rd Secondary',
                 'subjectAr' => 'الجغرافيا',
                 'subjectEn' => 'Geography',
@@ -627,7 +691,7 @@ final class MinistryCurriculumCatalog
             // ══════════════════════ الصف الثاني الثانوي ══════════════════════
             [
                 'code' => 'moe-sec2-phy',
-                'titleAr' => 'الفيزياء — الصف الثاني الثانوي',
+                'titleAr' => 'الفيزياء',
                 'titleEn' => 'Physics — 2nd Secondary',
                 'subjectAr' => 'الفيزياء',
                 'subjectEn' => 'Physics',
@@ -661,7 +725,7 @@ final class MinistryCurriculumCatalog
             ],
             [
                 'code' => 'moe-sec2-chem',
-                'titleAr' => 'الكيمياء — الصف الثاني الثانوي',
+                'titleAr' => 'الكيمياء',
                 'titleEn' => 'Chemistry — 2nd Secondary',
                 'subjectAr' => 'الكيمياء',
                 'subjectEn' => 'Chemistry',
@@ -695,7 +759,7 @@ final class MinistryCurriculumCatalog
             ],
             [
                 'code' => 'moe-sec2-ar',
-                'titleAr' => 'اللغة العربية — الصف الثاني الثانوي',
+                'titleAr' => 'اللغة العربية',
                 'titleEn' => 'Arabic Language — 2nd Secondary',
                 'subjectAr' => 'اللغة العربية',
                 'subjectEn' => 'Arabic Language',
@@ -725,7 +789,7 @@ final class MinistryCurriculumCatalog
             // ══════════════════════ الصف الأول الثانوي (النظام المطور) ══════════════════════
             [
                 'code' => 'moe-sec1-sci',
-                'titleAr' => 'العلوم المتكاملة — الصف الأول الثانوي (المنهج المطور)',
+                'titleAr' => 'العلوم المتكاملة',
                 'titleEn' => 'Integrated Sciences — 1st Secondary',
                 'subjectAr' => 'العلوم المتكاملة',
                 'subjectEn' => 'Integrated Sciences',
@@ -759,7 +823,7 @@ final class MinistryCurriculumCatalog
             ],
             [
                 'code' => 'moe-sec1-math',
-                'titleAr' => 'الرياضيات — الصف الأول الثانوي',
+                'titleAr' => 'الرياضيات',
                 'titleEn' => 'Mathematics — 1st Secondary',
                 'subjectAr' => 'الرياضيات',
                 'subjectEn' => 'Mathematics',
@@ -790,7 +854,7 @@ final class MinistryCurriculumCatalog
             Prep3Term2ArabicCatalog::curriculum(),
             [
                 'code' => 'moe-prep3-sci',
-                'titleAr' => 'العلوم — الصف الثالث الإعدادي (الشهادة الإعدادية)',
+                'titleAr' => 'العلوم',
                 'titleEn' => 'Science — 3rd Preparatory',
                 'subjectAr' => 'العلوم',
                 'subjectEn' => 'Science',
@@ -824,7 +888,7 @@ final class MinistryCurriculumCatalog
             ],
             [
                 'code' => 'moe-prep3-math',
-                'titleAr' => 'الرياضيات — الصف الثالث الإعدادي (الشهادة الإعدادية)',
+                'titleAr' => 'الرياضيات',
                 'titleEn' => 'Mathematics — 3rd Preparatory',
                 'subjectAr' => 'الرياضيات',
                 'subjectEn' => 'Mathematics',
@@ -852,7 +916,7 @@ final class MinistryCurriculumCatalog
             ],
             [
                 'code' => 'moe-prep2-sci',
-                'titleAr' => 'العلوم — الصف الثاني الإعدادي',
+                'titleAr' => 'العلوم',
                 'titleEn' => 'Science — 2nd Preparatory',
                 'subjectAr' => 'العلوم',
                 'subjectEn' => 'Science',
@@ -880,7 +944,7 @@ final class MinistryCurriculumCatalog
             ],
             [
                 'code' => 'moe-prep1-sci',
-                'titleAr' => 'العلوم — الصف الأول الإعدادي (المنهج المطور)',
+                'titleAr' => 'العلوم المطورة',
                 'titleEn' => 'Science — 1st Preparatory',
                 'subjectAr' => 'العلوم',
                 'subjectEn' => 'Science',
@@ -910,7 +974,7 @@ final class MinistryCurriculumCatalog
             // ══════════════════════ المرحلة الابتدائية المطورة ══════════════════════
             [
                 'code' => 'moe-pri6-sci',
-                'titleAr' => 'العلوم المطورة — الصف السادس الابتدائي',
+                'titleAr' => 'العلوم المطورة',
                 'titleEn' => 'Science — 6th Primary',
                 'subjectAr' => 'العلوم',
                 'subjectEn' => 'Science',
@@ -938,7 +1002,7 @@ final class MinistryCurriculumCatalog
             ],
             [
                 'code' => 'moe-pri5-math',
-                'titleAr' => 'الرياضيات المطورة — الصف الخامس الابتدائي',
+                'titleAr' => 'الرياضيات المطورة',
                 'titleEn' => 'Mathematics — 5th Primary',
                 'subjectAr' => 'الرياضيات',
                 'subjectEn' => 'Mathematics',
@@ -966,7 +1030,7 @@ final class MinistryCurriculumCatalog
             ],
             [
                 'code' => 'moe-pri4-ict',
-                'titleAr' => 'العلوم وتكنولوجيا المعلومات — الصف الرابع الابتدائي',
+                'titleAr' => 'العلوم و ICT',
                 'titleEn' => 'Science & ICT — 4th Primary',
                 'subjectAr' => 'العلوم و ICT',
                 'subjectEn' => 'Science & ICT',
@@ -994,7 +1058,7 @@ final class MinistryCurriculumCatalog
             ],
             [
                 'code' => 'moe-pri3-math',
-                'titleAr' => 'الرياضيات المطورة — الصف الثالث الابتدائي',
+                'titleAr' => 'الرياضيات المطورة',
                 'titleEn' => 'Mathematics — 3rd Primary',
                 'subjectAr' => 'الرياضيات',
                 'subjectEn' => 'Mathematics',
@@ -1022,7 +1086,7 @@ final class MinistryCurriculumCatalog
             ],
             [
                 'code' => 'moe-pri2-arabic',
-                'titleAr' => 'اللغة العربية (تواصل) — الصف الثاني الابتدائي',
+                'titleAr' => 'اللغة العربية (تواصل)',
                 'titleEn' => 'Arabic Language — 2nd Primary',
                 'subjectAr' => 'اللغة العربية',
                 'subjectEn' => 'Arabic Language',
@@ -1050,7 +1114,7 @@ final class MinistryCurriculumCatalog
             ],
             [
                 'code' => 'moe-pri1-arabic',
-                'titleAr' => 'اللغة العربية (تواصل) — الصف الأول الابتدائي',
+                'titleAr' => 'اللغة العربية (تواصل)',
                 'titleEn' => 'Arabic Language — 1st Primary',
                 'subjectAr' => 'اللغة العربية',
                 'subjectEn' => 'Arabic Language',
@@ -1091,7 +1155,7 @@ final class MinistryCurriculumCatalog
             [
                 'code' => 'moe-exam-sec3-bio',
                 'curriculumCode' => 'moe-sec3-bio',
-                'titleAr' => 'النموذج الاسترشادي الرسمي — الأحياء (الثانوية العامة)',
+                'titleAr' => 'نموذج استرشادي — الأحياء',
                 'titleEn' => 'Official MOE Guided Exam — Biology (3rd Secondary)',
                 'subjectAr' => 'الأحياء',
                 'subjectEn' => 'Biology',
@@ -1174,7 +1238,7 @@ final class MinistryCurriculumCatalog
             [
                 'code' => 'moe-exam-sec3-phy',
                 'curriculumCode' => 'moe-sec3-phy',
-                'titleAr' => 'النموذج الاسترشادي الرسمي — الفيزياء (الثانوية العامة)',
+                'titleAr' => 'نموذج استرشادي — الفيزياء',
                 'titleEn' => 'Official MOE Guided Exam — Physics (3rd Secondary)',
                 'subjectAr' => 'الفيزياء',
                 'subjectEn' => 'Physics',
@@ -1257,7 +1321,7 @@ final class MinistryCurriculumCatalog
             [
                 'code' => 'moe-exam-sec3-chem',
                 'curriculumCode' => 'moe-sec3-chem',
-                'titleAr' => 'النموذج الاسترشادي الرسمي — الكيمياء (الثانوية العامة)',
+                'titleAr' => 'نموذج استرشادي — الكيمياء',
                 'titleEn' => 'Official MOE Guided Exam — Chemistry (3rd Secondary)',
                 'subjectAr' => 'الكيمياء',
                 'subjectEn' => 'Chemistry',
@@ -1329,7 +1393,7 @@ final class MinistryCurriculumCatalog
             [
                 'code' => 'moe-exam-sec3-ar',
                 'curriculumCode' => 'moe-sec3-ar',
-                'titleAr' => 'النموذج الاسترشادي الرسمي — اللغة العربية (الثانوية العامة)',
+                'titleAr' => 'نموذج استرشادي — اللغة العربية',
                 'titleEn' => 'Official MOE Guided Exam — Arabic (3rd Secondary)',
                 'subjectAr' => 'اللغة العربية',
                 'subjectEn' => 'Arabic Language',
@@ -1401,7 +1465,7 @@ final class MinistryCurriculumCatalog
             [
                 'code' => 'moe-exam-sec3-en',
                 'curriculumCode' => 'moe-sec3-en',
-                'titleAr' => 'النموذج الاسترشادي الرسمي — اللغة الإنجليزية (الثانوية العامة)',
+                'titleAr' => 'نموذج استرشادي — اللغة الإنجليزية',
                 'titleEn' => 'Official MOE Guided Exam — English (3rd Secondary)',
                 'subjectAr' => 'اللغة الإنجليزية',
                 'subjectEn' => 'English',
@@ -1462,7 +1526,7 @@ final class MinistryCurriculumCatalog
             [
                 'code' => 'moe-exam-sec3-math',
                 'curriculumCode' => 'moe-sec3-math',
-                'titleAr' => 'النموذج الاسترشادي الرسمي — الرياضيات البحتة والتطبيقية (3 ثانوي)',
+                'titleAr' => 'نموذج استرشادي — الرياضيات',
                 'titleEn' => 'Official MOE Guided Exam — Mathematics (3rd Secondary)',
                 'subjectAr' => 'الرياضيات',
                 'subjectEn' => 'Mathematics',
@@ -1523,7 +1587,7 @@ final class MinistryCurriculumCatalog
             [
                 'code' => 'moe-exam-sec3-hist',
                 'curriculumCode' => 'moe-sec3-hist',
-                'titleAr' => 'النموذج الاسترشادي الرسمي — التاريخ (الثانوية العامة أدبي)',
+                'titleAr' => 'نموذج استرشادي — التاريخ',
                 'titleEn' => 'Official MOE Guided Exam — History (3rd Secondary)',
                 'subjectAr' => 'التاريخ',
                 'subjectEn' => 'History',
@@ -1573,7 +1637,7 @@ final class MinistryCurriculumCatalog
             [
                 'code' => 'moe-exam-sec3-geo',
                 'curriculumCode' => 'moe-sec3-geo',
-                'titleAr' => 'النموذج الاسترشادي الرسمي — الجغرافيا السياسية (الثانوية العامة أدبي)',
+                'titleAr' => 'نموذج استرشادي — الجغرافيا السياسية',
                 'titleEn' => 'Official MOE Guided Exam — Political Geography (3rd Secondary)',
                 'subjectAr' => 'الجغرافيا',
                 'subjectEn' => 'Geography',
@@ -1623,7 +1687,7 @@ final class MinistryCurriculumCatalog
             [
                 'code' => 'moe-exam-sec2-phy',
                 'curriculumCode' => 'moe-sec2-phy',
-                'titleAr' => 'النموذج الاسترشادي — الفيزياء (الصف الثاني الثانوي)',
+                'titleAr' => 'نموذج استرشادي — الفيزياء',
                 'titleEn' => 'MOE Guided Exam — Physics (2nd Secondary)',
                 'subjectAr' => 'الفيزياء',
                 'subjectEn' => 'Physics',
@@ -1671,7 +1735,7 @@ final class MinistryCurriculumCatalog
             [
                 'code' => 'moe-exam-sec2-chem',
                 'curriculumCode' => 'moe-sec2-chem',
-                'titleAr' => 'النموذج الاسترشادي — الكيمياء (الصف الثاني الثانوي)',
+                'titleAr' => 'نموذج استرشادي — الكيمياء',
                 'titleEn' => 'MOE Guided Exam — Chemistry (2nd Secondary)',
                 'subjectAr' => 'الكيمياء',
                 'subjectEn' => 'Chemistry',
@@ -1719,7 +1783,7 @@ final class MinistryCurriculumCatalog
             [
                 'code' => 'moe-exam-sec2-ar',
                 'curriculumCode' => 'moe-sec2-ar',
-                'titleAr' => 'النموذج الاسترشادي — اللغة العربية (الصف الثاني الثانوي)',
+                'titleAr' => 'نموذج استرشادي — اللغة العربية',
                 'titleEn' => 'MOE Guided Exam — Arabic (2nd Secondary)',
                 'subjectAr' => 'اللغة العربية',
                 'subjectEn' => 'Arabic Language',
@@ -1758,7 +1822,7 @@ final class MinistryCurriculumCatalog
             [
                 'code' => 'moe-exam-sec1-sci',
                 'curriculumCode' => 'moe-sec1-sci',
-                'titleAr' => 'النموذج الاسترشادي الرسمي — العلوم المتكاملة (الصف الأول الثانوي)',
+                'titleAr' => 'نموذج استرشادي — العلوم المتكاملة',
                 'titleEn' => 'Official MOE Guided Exam — Integrated Sciences (1st Secondary)',
                 'subjectAr' => 'العلوم المتكاملة',
                 'subjectEn' => 'Integrated Sciences',
@@ -1806,7 +1870,7 @@ final class MinistryCurriculumCatalog
             [
                 'code' => 'moe-exam-sec1-math',
                 'curriculumCode' => 'moe-sec1-math',
-                'titleAr' => 'النموذج الاسترشادي الرسمي — الرياضيات (الصف الأول الثانوي)',
+                'titleAr' => 'نموذج استرشادي — الرياضيات',
                 'titleEn' => 'Official MOE Guided Exam — Mathematics (1st Secondary)',
                 'subjectAr' => 'الرياضيات',
                 'subjectEn' => 'Mathematics',
@@ -1846,7 +1910,7 @@ final class MinistryCurriculumCatalog
             [
                 'code' => 'moe-exam-prep3-sci',
                 'curriculumCode' => 'moe-prep3-sci',
-                'titleAr' => 'النموذج الاسترشادي — العلوم (الشهادة الإعدادية)',
+                'titleAr' => 'نموذج استرشادي — العلوم',
                 'titleEn' => 'MOE Guided Exam — Science (3rd Preparatory)',
                 'subjectAr' => 'العلوم',
                 'subjectEn' => 'Science',
@@ -1894,7 +1958,7 @@ final class MinistryCurriculumCatalog
             [
                 'code' => 'moe-exam-prep3-math',
                 'curriculumCode' => 'moe-prep3-math',
-                'titleAr' => 'النموذج الاسترشادي — الرياضيات (الشهادة الإعدادية)',
+                'titleAr' => 'نموذج استرشادي — الرياضيات',
                 'titleEn' => 'MOE Guided Exam — Mathematics (3rd Preparatory)',
                 'subjectAr' => 'الرياضيات',
                 'subjectEn' => 'Mathematics',
@@ -1932,7 +1996,7 @@ final class MinistryCurriculumCatalog
             [
                 'code' => 'moe-exam-prep2-sci',
                 'curriculumCode' => 'moe-prep2-sci',
-                'titleAr' => 'النموذج الاسترشادي — العلوم (الصف الثاني الإعدادي)',
+                'titleAr' => 'نموذج استرشادي — العلوم',
                 'titleEn' => 'MOE Guided Exam — Science (2nd Preparatory)',
                 'subjectAr' => 'العلوم',
                 'subjectEn' => 'Science',
@@ -1969,7 +2033,7 @@ final class MinistryCurriculumCatalog
             [
                 'code' => 'moe-exam-prep1-sci',
                 'curriculumCode' => 'moe-prep1-sci',
-                'titleAr' => 'النموذج الاسترشادي — العلوم المطورة (الصف الأول الإعدادي)',
+                'titleAr' => 'نموذج استرشادي — العلوم المطورة',
                 'titleEn' => 'MOE Guided Exam — Science (1st Preparatory)',
                 'subjectAr' => 'العلوم',
                 'subjectEn' => 'Science',
@@ -2008,7 +2072,7 @@ final class MinistryCurriculumCatalog
             [
                 'code' => 'moe-exam-pri6-sci',
                 'curriculumCode' => 'moe-pri6-sci',
-                'titleAr' => 'النموذج الاسترشادي — العلوم المطورة (الصف السادس الابتدائي)',
+                'titleAr' => 'نموذج استرشادي — العلوم المطورة',
                 'titleEn' => 'MOE Guided Exam — Science (6th Primary)',
                 'subjectAr' => 'العلوم',
                 'subjectEn' => 'Science',
@@ -2045,7 +2109,7 @@ final class MinistryCurriculumCatalog
             [
                 'code' => 'moe-exam-pri5-math',
                 'curriculumCode' => 'moe-pri5-math',
-                'titleAr' => 'النموذج الاسترشادي — الرياضيات المطورة (الصف الخامس الابتدائي)',
+                'titleAr' => 'نموذج استرشادي — الرياضيات المطورة',
                 'titleEn' => 'MOE Guided Exam — Mathematics (5th Primary)',
                 'subjectAr' => 'الرياضيات',
                 'subjectEn' => 'Mathematics',
@@ -2083,7 +2147,7 @@ final class MinistryCurriculumCatalog
             [
                 'code' => 'moe-exam-pri4-ict',
                 'curriculumCode' => 'moe-pri4-ict',
-                'titleAr' => 'النموذج الاسترشادي — العلوم وتكنولوجيا المعلومات (الصف الرابع الابتدائي)',
+                'titleAr' => 'نموذج استرشادي — العلوم و ICT',
                 'titleEn' => 'MOE Guided Exam — Science & ICT (4th Primary)',
                 'subjectAr' => 'العلوم و ICT',
                 'subjectEn' => 'Science & ICT',

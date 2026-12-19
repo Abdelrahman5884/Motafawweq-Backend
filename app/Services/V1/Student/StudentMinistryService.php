@@ -259,7 +259,10 @@ class StudentMinistryService extends BaseService
                 'activeUnitEn' => $activeUnit['titleEn'] ?? ($activeUnit['titleAr'] ?? ''),
                 'units' => $formattedUnits,
                 'topics' => array_slice($flatTopics, 0, 8),
-                'textbookUrl' => $curr['textbookUrl'] ?? MinistryCurriculumCatalog::OFFICIAL_PORTAL_URL,
+                'textbookUrl' => MinistryCurriculumCatalog::sanitizeTextbookUrl($curr['textbookUrl'] ?? null, $curr['stage'] ?? null),
+                'externalBooks' => is_array($curr['externalBooks'] ?? null)
+                    ? array_values($curr['externalBooks'])
+                    : MinistryCurriculumCatalog::externalBooksForCurriculum((string) ($curr['code'] ?? '')),
                 'hasTextbookPdf' => true,
                 'hasQuestionBank' => $examMeta !== null,
                 'examCode' => $examCode,

@@ -1237,7 +1237,7 @@ class AdminMinistryCurriculumService extends BaseService
             'tracks' => is_array($c->tracks) ? array_values($c->tracks) : ['عام'],
             'descriptionAr' => $c->description_ar ?: '',
             'descriptionEn' => $c->description_en ?: '',
-            'textbookUrl' => $c->textbook_url ?: MinistryCurriculumCatalog::OFFICIAL_PORTAL_URL,
+            'textbookUrl' => MinistryCurriculumCatalog::sanitizeTextbookUrl($c->textbook_url, $c->stage),
             'examCode' => $c->exam_code,
             'isPublished' => (bool) $c->is_published,
             'sortOrder' => (int) $c->sort_order,

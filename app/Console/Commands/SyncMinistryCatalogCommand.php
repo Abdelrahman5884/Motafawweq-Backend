@@ -61,7 +61,10 @@ class SyncMinistryCatalogCommand extends Command
                 'tracks' => $item['tracks'] ?? ['عام'],
                 'description_ar' => $item['descriptionAr'] ?? null,
                 'description_en' => $item['descriptionEn'] ?? null,
-                'textbook_url' => $item['textbookUrl'] ?? MinistryCurriculumCatalog::OFFICIAL_PORTAL_URL,
+                'textbook_url' => MinistryCurriculumCatalog::sanitizeTextbookUrl(
+                    $item['textbookUrl'] ?? null,
+                    (string) ($item['stage'] ?? MinistryCurriculumCatalog::stageForGrade((string) $item['gradeAr']))
+                ),
                 'exam_code' => $item['examCode'] ?? null,
                 'units' => $item['units'] ?? [],
                 'is_published' => true,

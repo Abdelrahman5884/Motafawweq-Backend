@@ -110,6 +110,29 @@ final class Prep3Term2ArabicCatalog
     }
 
     /**
+     * Produce a concise, scannable Arabic lesson title (strips redundant branch/author/series boilerplate).
+     */
+    protected static function cleanShortTitle(string $rawTitle): string
+    {
+        $title = trim($rawTitle);
+        $title = (string) preg_replace('/^(?:نص|قراءة|نحو|قصة طموح جارية)\s*:\s*/u', '', $title);
+        $title = (string) preg_replace('/\s*\([^)]*\)\s*$/u', '', $title);
+
+        $chapterMap = [
+            'الفصل التاسع' => 'الفصل 9',
+            'الفصل العاشر' => 'الفصل 10',
+            'الفصل الحادي عشر' => 'الفصل 11',
+            'الفصل الثاني عشر' => 'الفصل 12',
+            'الفصل الثالث عشر' => 'الفصل 13',
+            'الفصل الرابع عشر' => 'الفصل 14',
+            'الفصل الخامس عشر' => 'الفصل 15',
+        ];
+        $title = str_replace(array_keys($chapterMap), array_values($chapterMap), $title);
+
+        return trim($title);
+    }
+
+    /**
      * Helper: build a canonical Lesson array (plus its linked 30-question exam payload).
      *
      * @param  array<string, mixed>  $mindmap
@@ -132,11 +155,12 @@ final class Prep3Term2ArabicCatalog
         $youtubeUrl = "https://www.youtube.com/watch?v={$youtubeId}";
         $embedUrl = "https://www.youtube.com/embed/{$youtubeId}?rel=0";
         $thumbnailUrl = "https://i.ytimg.com/vi/{$youtubeId}/hqdefault.jpg";
+        $shortTitle = self::cleanShortTitle($titleAr);
 
         return [
             'lesson' => [
                 'id' => $lessonId,
-                'titleAr' => $titleAr,
+                'titleAr' => $shortTitle,
                 'branchAr' => $branchAr,
                 'teacherNameAr' => $teacherNameAr,
                 'youtubeId' => $youtubeId,
@@ -157,8 +181,8 @@ final class Prep3Term2ArabicCatalog
                 'lessonId' => $lessonId,
                 'unitTitleAr' => $unitTitleAr,
                 'term' => 'second',
-                'titleAr' => "اختبار الحصة: {$titleAr} — اللغة العربية (تالتة إعدادي ترم ٢)",
-                'titleEn' => "Lesson Exam: {$titleAr} — Arabic (3rd Prep Term 2)",
+                'titleAr' => "اختبار: {$shortTitle}",
+                'titleEn' => "Quiz: {$shortTitle}",
                 'subjectAr' => self::SUBJECT_AR,
                 'subjectEn' => self::SUBJECT_EN,
                 'gradeAr' => self::GRADE_AR,
@@ -192,8 +216,8 @@ final class Prep3Term2ArabicCatalog
 
         $cache = [
             [
-                'titleAr' => 'الوحدة الأولى: فالق الإصباح وقيم إنسانية (القراءة والنصوص)',
-                'titleEn' => 'Unit 1: Reading & Literature Texts',
+                'titleAr' => 'الوحدة الأولى — قراءة ونصوص',
+                'titleEn' => 'Unit 1: Reading & Literature',
                 'summaryAr' => 'تتناول الوحدة الأولى نص «سفينة نوح عليه السلام» من سورة هود، وموضوع القراءة «الحياة دقائق وثوانٍ» حول قيمة الوقت والتفكر، ونص «خلال كريمة» للشاعر حافظ إبراهيم عن مكارم الأخلاق والعلم.',
                 'topics' => [
                     'نص: سفينة نوح عليه السلام (قرآن كريم — حفظ)',
@@ -203,8 +227,8 @@ final class Prep3Term2ArabicCatalog
                 'bundles' => $unit1Bundles,
             ],
             [
-                'titleAr' => 'الوحدة الثانية: تأملات في الكون ورسالة للأجيال (القراءة والنصوص)',
-                'titleEn' => 'Unit 2: Contemplation, Advice & Heritage',
+                'titleAr' => 'الوحدة الثانية — قراءة ونصوص',
+                'titleEn' => 'Unit 2: Contemplation & Heritage',
                 'summaryAr' => 'تضم الوحدة الثانية موضوع «فالق الحب والنوى» للدكتور زكي نجيب محمود، والنص النثري «رسالة إلى ابني» للدكتور فاخر عاقل، والنشيد الوطني «وادي الكنانة» للشاعر محمد الهراوي.',
                 'topics' => [
                     'قراءة: فالق الحب والنوى',
@@ -214,8 +238,8 @@ final class Prep3Term2ArabicCatalog
                 'bundles' => $unit2Bundles,
             ],
             [
-                'titleAr' => 'الوحدة الثالثة: التعاون والعمل وحب الوطن (القراءة والنصوص)',
-                'titleEn' => 'Unit 3: Cooperation, Enterprise & Patriotism',
+                'titleAr' => 'الوحدة الثالثة — قراءة ونصوص',
+                'titleEn' => 'Unit 3: Cooperation & Patriotism',
                 'summaryAr' => 'تركز الوحدة الثالثة على قيمة التعاون في «الحمامة المطوقة»، وأهمية الاقتصاد والعمل في «المشروعات الصغيرة»، والتوكل على الله في الحديث الشريف «استعن بالله»، والانتماء في نص «حب الوطن» للرافعي.',
                 'topics' => [
                     'قراءة: الحمامة المطوقة (كليلة ودمنة)',
@@ -226,8 +250,8 @@ final class Prep3Term2ArabicCatalog
                 'bundles' => $unit3Bundles,
             ],
             [
-                'titleAr' => 'الوحدة الرابعة: القواعد النحوية — المشتقات',
-                'titleEn' => 'Unit 4: Arabic Grammar — Derivatives (Al-Mushtaqqat)',
+                'titleAr' => 'الوحدة الرابعة — النحو (المشتقات)',
+                'titleEn' => 'Unit 4: Arabic Grammar',
                 'summaryAr' => 'شرح كامل وتطبيقي لجميع دروس المشتقات المقررة على الشهادة الإعدادية في الفصل الدراسي الثاني: اسم الفاعل، صيغ المبالغة، اسم المفعول، اسما الزمان والمكان، اسم الآلة، واسم التفضيل.',
                 'topics' => [
                     'اسم الفاعل (من الثلاثي وغير الثلاثي)',
@@ -240,8 +264,8 @@ final class Prep3Term2ArabicCatalog
                 'bundles' => $unit4Bundles,
             ],
             [
-                'titleAr' => 'الوحدة الخامسة: قصة «طموح جارية» — الفصل الدراسي الثاني (الفصول 9 إلى 15)',
-                'titleEn' => 'Unit 5: Tumuh Jariya Novel — Chapters 9 to 15',
+                'titleAr' => 'الوحدة الخامسة — قصة طموح جارية',
+                'titleEn' => 'Unit 5: Tumuh Jariya (Ch. 9–15)',
                 'summaryAr' => 'أحداث الفصل الدراسي الثاني كاملة من قصة «طموح جارية» (شجرة الدر ونجم الدين) من الفصل التاسع (الوحدة طريق النصر) حتى الفصل الخامس عشر (صاحبة الستر الرفيع) وانتصار المصريين في المنصورة وفارسكور.',
                 'topics' => [
                     'الفصل 9: الوحدة طريق النصر',
@@ -303,20 +327,21 @@ final class Prep3Term2ArabicCatalog
 
         return [
             'code' => self::CURRICULUM_CODE,
-            'titleAr' => 'اللغة العربية — الصف الثالث الإعدادي (الترم الثاني)',
-            'titleEn' => 'Arabic Language — 3rd Preparatory (Term 2)',
+            'titleAr' => 'اللغة العربية',
+            'titleEn' => 'Arabic Language',
             'subjectAr' => self::SUBJECT_AR,
             'subjectEn' => self::SUBJECT_EN,
             'gradeAr' => self::GRADE_AR,
-            'gradeSubtitleAr' => 'الشهادة الإعدادية — الفصل الدراسي الثاني (منهج وزارة التربية والتعليم كاملاً)',
-            'gradeSubtitleEn' => '3rd Preparatory Certificate — Term 2 Complete Curriculum',
+            'gradeSubtitleAr' => 'الصف الثالث الإعدادي — الشهادة الإعدادية',
+            'gradeSubtitleEn' => '3rd Preparatory Certificate',
             'stage' => 'stage-prep',
             'term' => 'second',
             'tracks' => ['عام', 'لغات', 'أزهر'],
-            'descriptionAr' => 'منهج اللغة العربية الكامل للصف الثالث الإعدادي (الترم الثاني) المعتمد من وزارة التربية والتعليم: 5 وحدات و23 حصة شاملة القراءة والنصوص والنحو وقصة «طموح جارية»، مع فيديو شرح متخصص لكل حصة، وشرح مكتوب مفصل، وخريطة مفاهيم تفاعلية، وامتحان من 30 سؤالاً لكل حصة.',
-            'descriptionEn' => 'Complete Egyptian MOE 3rd Preparatory Term 2 Arabic curriculum: 5 units, 23 lessons with specialized YouTube videos, structured explanations, interactive concept maps, and 30-question exams per lesson.',
+            'descriptionAr' => 'المنهج الكامل للغة العربية (الترم الثاني): 5 وحدات و23 حصة شاملة القراءة والنصوص والنحو وقصة «طموح جارية»، مع فيديو شرح، ملخص، خريطة مفاهيم، وامتحان 30 سؤالاً لكل حصة.',
+            'descriptionEn' => 'Complete 3rd Prep Term 2 Arabic curriculum: 5 units, 23 lessons with videos, study notes, concept maps, and 30-question exams per lesson.',
             'examCode' => self::COMPREHENSIVE_EXAM_CODE,
-            'textbookUrl' => MinistryCurriculumCatalog::OFFICIAL_PORTAL_URL,
+            'textbookUrl' => MinistryCurriculumCatalog::officialBooksUrlForStage('stage-prep'),
+            'externalBooks' => MinistryCurriculumCatalog::externalBooksForCurriculum(self::CURRICULUM_CODE),
             'sortOrder' => 135,
             'units' => $units,
         ];
@@ -367,8 +392,8 @@ final class Prep3Term2ArabicCatalog
             'curriculumCode' => self::CURRICULUM_CODE,
             'isLessonExam' => false,
             'term' => 'second',
-            'titleAr' => 'الاختبار الشامل — اللغة العربية (الصف الثالث الإعدادي — الترم الثاني)',
-            'titleEn' => 'Comprehensive MOE Exam — Arabic Language (3rd Prep Term 2)',
+            'titleAr' => 'الاختبار الشامل — اللغة العربية',
+            'titleEn' => 'Comprehensive Exam — Arabic (Term 2)',
             'subjectAr' => self::SUBJECT_AR,
             'subjectEn' => self::SUBJECT_EN,
             'gradeAr' => self::GRADE_AR,

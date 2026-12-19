@@ -45,8 +45,11 @@ class Prep3Term2ArabicCurriculumTest extends TestCase
         $curriculum = Prep3Term2ArabicCatalog::curriculum();
 
         $this->assertSame('moe-prep3-t2-ar', $curriculum['code']);
+        $this->assertSame('اللغة العربية', $curriculum['titleAr']);
         $this->assertSame('الصف الثالث الإعدادي', $curriculum['gradeAr']);
         $this->assertSame('second', $curriculum['term']);
+        $this->assertSame('https://ellibrary.moe.gov.eg/books/Books-Preparatory/', $curriculum['textbookUrl']);
+        $this->assertNotEmpty($curriculum['externalBooks'] ?? []);
         $this->assertCount(5, $curriculum['units']);
 
         $allLessons = [];
