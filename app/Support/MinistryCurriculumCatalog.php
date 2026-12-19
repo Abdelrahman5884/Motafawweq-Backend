@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Support\Ministry\Prep3Term2ArabicCatalog;
+use App\Support\Ministry\Prep3Term2ScienceCatalog;
 
 /**
  * Canonical Egyptian Ministry of Education (وزارة التربية والتعليم والتعليم الفني)
@@ -74,6 +75,32 @@ final class MinistryCurriculumCatalog
                     'publisherAr' => 'ملحق المراجعة والامتحانات',
                     'type' => 'summary',
                     'url' => 'https://www.altfwok.com/2025/01/2025-pdf_407.html',
+                ],
+            ],
+            'moe-prep3-t2-sci' => [
+                [
+                    'id' => 'ext-p3-t2-sci-emtehan',
+                    'titleAr' => 'كتاب الامتحان — العلوم (الترم الثاني)',
+                    'titleEn' => 'Al-Emtehan Book — Science (Term 2)',
+                    'publisherAr' => 'كتاب الامتحان (خارجي)',
+                    'type' => 'external_book',
+                    'url' => 'https://www.zakrooly.com/2023/02/olm3-emthan.html',
+                ],
+                [
+                    'id' => 'ext-p3-t2-sci-adwaa',
+                    'titleAr' => 'كتاب الأضواء — العلوم جزء الشرح (الترم الثاني)',
+                    'titleEn' => 'Al-Adwaa Science Explanation Book (Term 2)',
+                    'publisherAr' => 'كتاب الأضواء (خارجي)',
+                    'type' => 'external_book',
+                    'url' => 'https://www.altfwok.com/2026/02/2026-pdf_66.html',
+                ],
+                [
+                    'id' => 'ext-p3-t2-sci-adwaa-bank',
+                    'titleAr' => 'بنك أسئلة كتاب الأضواء — العلوم (الترم الثاني)',
+                    'titleEn' => 'Al-Adwaa Science Question Bank (Term 2)',
+                    'publisherAr' => 'بنك أسئلة الأضواء',
+                    'type' => 'summary',
+                    'url' => 'https://www.altfwok.com/2026/02/2026-pdf_20.html',
                 ],
             ],
             default => [],
@@ -852,40 +879,7 @@ final class MinistryCurriculumCatalog
 
             // ══════════════════════ المرحلة الإعدادية ══════════════════════
             Prep3Term2ArabicCatalog::curriculum(),
-            [
-                'code' => 'moe-prep3-sci',
-                'titleAr' => 'العلوم',
-                'titleEn' => 'Science — 3rd Preparatory',
-                'subjectAr' => 'العلوم',
-                'subjectEn' => 'Science',
-                'gradeAr' => 'الصف الثالث الإعدادي',
-                'gradeSubtitleAr' => 'الشهادة الإعدادية — وزارة التربية والتعليم',
-                'gradeSubtitleEn' => '3rd Preparatory Certificate',
-                'stage' => 'stage-prep',
-                'tracks' => ['عام', 'لغات', 'أزهر'],
-                'examCode' => 'moe-exam-prep3-sci',
-                'textbookUrl' => self::OFFICIAL_PORTAL_URL,
-                'units' => [
-                    [
-                        'titleAr' => 'الوحدة الأولى: القوى والحركة والتفاعلات الكيميائية',
-                        'titleEn' => 'Unit 1: Force, Motion & Chemical Reactions',
-                        'chaptersCount' => 4,
-                        'topics' => ['السرعة والعجلة والكميات القياسية والمتجهة', 'أنواع التفاعلات الكيميائية وسرعة التفاعل'],
-                    ],
-                    [
-                        'titleAr' => 'الوحدة الثانية: الطاقة الضوئية والكهربية',
-                        'titleEn' => 'Unit 2: Light & Electrical Energy',
-                        'chaptersCount' => 4,
-                        'topics' => ['المرايا والعدسات', 'الخصائص الفيزيائية للتيار الكهربي وقانون أوم'],
-                    ],
-                    [
-                        'titleAr' => 'الوحدة الثالثة: الكون والانقسام الخلوي والوراثة',
-                        'titleEn' => 'Unit 3: Universe, Cell Division & Genetics',
-                        'chaptersCount' => 4,
-                        'topics' => ['الانقسام الميتوزي والميوزي', 'المبادئ الأساسية للوراثة وقوانين مندل'],
-                    ],
-                ],
-            ],
+            Prep3Term2ScienceCatalog::curriculum(),
             [
                 'code' => 'moe-prep3-math',
                 'titleAr' => 'الرياضيات',
@@ -1908,54 +1902,6 @@ final class MinistryCurriculumCatalog
 
             // ── Preparatory Exams ──
             [
-                'code' => 'moe-exam-prep3-sci',
-                'curriculumCode' => 'moe-prep3-sci',
-                'titleAr' => 'نموذج استرشادي — العلوم',
-                'titleEn' => 'MOE Guided Exam — Science (3rd Preparatory)',
-                'subjectAr' => 'العلوم',
-                'subjectEn' => 'Science',
-                'gradeAr' => 'الصف الثالث الإعدادي',
-                'stage' => 'stage-prep',
-                'tracks' => ['عام', 'لغات', 'أزهر'],
-                'durationMinutes' => 20,
-                'passPercentage' => 50,
-                'isBubbleSheet' => true,
-                'questions' => [
-                    [
-                        'id' => 'p3sci-q1',
-                        'questionNumber' => 1,
-                        'type' => 'mcq',
-                        'points' => 2,
-                        'difficulty' => 'easy',
-                        'questionAr' => 'وحدة قياس العجلة في النظام الدولي هي:',
-                        'optionsAr' => ['متر / ثانية', 'متر / ثانية²', 'نيوتن', 'جول'],
-                        'correctIndex' => 1,
-                        'explanationAr' => 'العجلة هي مقدار التغير في السرعة خلال وحدة الزمن، ووحدتها م/ث².',
-                    ],
-                    [
-                        'id' => 'p3sci-q2',
-                        'questionNumber' => 2,
-                        'type' => 'mcq',
-                        'points' => 2,
-                        'difficulty' => 'medium',
-                        'questionAr' => 'يُستخدم لتصحيح قصر النظر عدسة:',
-                        'optionsAr' => ['محدبة', 'مقعرة', 'مستوية', 'اسطوانية'],
-                        'correctIndex' => 1,
-                        'explanationAr' => 'العدسة المقعرة تفرق الأشعة قبل دخولها العين فتتكون الصورة واضحة على الشبكية.',
-                    ],
-                    [
-                        'id' => 'p3sci-q3',
-                        'questionNumber' => 3,
-                        'type' => 'true_false',
-                        'points' => 2,
-                        'difficulty' => 'easy',
-                        'questionAr' => 'تزداد سرعة التفاعل الكيميائي بزيادة مساحة سطح المتفاعلات المعرضة للتفاعل.',
-                        'correctBool' => true,
-                        'explanationAr' => 'صحيح — زيادة مساحة السطح تزيد عدد التصادمات الفعالة بين الجزيئات فتزداد سرعة التفاعل.',
-                    ],
-                ],
-            ],
-            [
                 'code' => 'moe-exam-prep3-math',
                 'curriculumCode' => 'moe-prep3-math',
                 'titleAr' => 'نموذج استرشادي — الرياضيات',
@@ -2183,7 +2129,11 @@ final class MinistryCurriculumCatalog
             ],
         ];
 
-        return array_merge($baseExams, Prep3Term2ArabicCatalog::exams());
+        return array_merge(
+            $baseExams,
+            Prep3Term2ArabicCatalog::exams(),
+            Prep3Term2ScienceCatalog::exams()
+        );
     }
 
     public static function findCurriculum(string $code): ?array
