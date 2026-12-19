@@ -13,11 +13,22 @@ use Throwable;
 
 class StorageService extends BaseService
 {
-    public const CLOUD_DISKS = ['r2', 'supabase', 's3'];
+    public const CLOUD_DISKS = ['b2', 'r2', 'supabase', 's3'];
 
     public function __construct(
-        protected string $disk = 'r2'
+        protected ?string $disk = null
     ) {}
+
+    /**
+     * Determine whether Backblaze B2 credentials & endpoint are fully configured.
+     */
+    public static function isB2Configured(): bool
+    {
+        return ! empty(config('filesystems.disks.b2.key'))
+            && ! empty(config('filesystems.disks.b2.secret'))
+            && ! empty(config('filesystems.disks.b2.bucket'))
+            && ! empty(config('filesystems.disks.b2.endpoint'));
+    }
 
     /**
      * Determine whether Cloudflare R2 credentials & endpoint are fully configured.
@@ -54,6 +65,7 @@ class StorageService extends BaseService
     public static function providerForDisk(?string $disk): string
     {
         return match ($disk) {
+            'b2' => 'b2',
             'r2' => 'r2',
             'supabase' => 'supabase',
             's3' => 's3',
@@ -63,12 +75,16 @@ class StorageService extends BaseService
 
     /**
      * Resolve the active cloud storage disk across the entire platform:
-     * 1. Respects active Storage::fake(...) disks in automated tests (r2 -> supabase -> fallback).
-     * 2. Prefers Cloudflare R2 ('r2') whenever configured.
-     * 3. Falls back to legacy 'supabase' if configured, otherwise $fallback ('local' or 'public').
+     * 1. Respects active Storage::fake(...) disks in automated tests (b2 -> r2 -> supabase -> fallback).
+     * 2. Honors explicit configured FILESYSTEM_DISK ('b2' or 'r2').
+     * 3. Otherwise prefers Backblaze B2 ('b2') or Cloudflare R2 ('r2') when configured, then legacy 'supabase', else $fallback.
      */
     public static function resolveCloudDisk(string $fallback = 'local', bool $respectTestingGuard = false): string
     {
+        if (self::isFakeDisk('b2')) {
+            return 'b2';
+        }
+
         if (self::isFakeDisk('r2')) {
             return 'r2';
         }
@@ -83,6 +99,18 @@ class StorageService extends BaseService
 
         if ($respectTestingGuard && app()->environment('testing')) {
             return $fallback;
+        }
+
+        $configuredDefault = (string) config('filesystems.default', '');
+        if ($configuredDefault === 'b2' && self::isB2Configured()) {
+            return 'b2';
+        }
+        if ($configuredDefault === 'r2' && self::isR2Configured()) {
+            return 'r2';
+        }
+
+        if (self::isB2Configured()) {
+            return 'b2';
         }
 
         if (self::isR2Configured()) {
@@ -132,7 +160,7 @@ class StorageService extends BaseService
     {
         $adapter = Storage::disk($disk);
 
-        if ($disk === 'r2' && ! empty(config('filesystems.disks.r2.url'))) {
+        if (($disk === 'r2' || $disk === 'b2') && ! empty(config("filesystems.disks.{$disk}.url"))) {
             return $adapter->url($path);
         }
 
@@ -287,7 +315,7 @@ class StorageService extends BaseService
 
             if (! is_string($storedPath) || $storedPath === '') {
                 Log::error('[STORAGE-UPLOAD-FAILED] Disk write returned false.', [
-                    'disk' => $this->disk,
+                    'disk' => $this->getDiskName(),
                     'directory' => $cleanDirectory,
                     'filename' => $filename,
                     'original_name' => $file->getClientOriginalName(),
@@ -301,7 +329,7 @@ class StorageService extends BaseService
             return $storedPath;
         } catch (Throwable $e) {
             Log::error('[STORAGE-UPLOAD-EXCEPTION] '.$e->getMessage(), [
-                'disk' => $this->disk,
+                'disk' => $this->getDiskName(),
                 'directory' => $cleanDirectory,
                 'filename' => $filename,
                 'original_name' => $file->getClientOriginalName(),
@@ -326,7 +354,7 @@ class StorageService extends BaseService
             return $this->storageDisk()->url($cleanPath);
         } catch (Throwable $e) {
             Log::error('[STORAGE-URL-EXCEPTION] '.$e->getMessage(), [
-                'disk' => $this->disk,
+                'disk' => $this->getDiskName(),
                 'path' => $cleanPath,
                 'exception' => get_class($e),
             ]);
@@ -354,7 +382,7 @@ class StorageService extends BaseService
             );
         } catch (Throwable $e) {
             Log::error('[STORAGE-TEMP-URL-EXCEPTION] '.$e->getMessage(), [
-                'disk' => $this->disk,
+                'disk' => $this->getDiskName(),
                 'path' => $cleanPath,
                 'minutes' => $safeMinutes,
                 'exception' => get_class($e),
@@ -379,7 +407,7 @@ class StorageService extends BaseService
 
             if (! $deleted) {
                 Log::warning('[STORAGE-DELETE-FAILED] Disk delete returned false.', [
-                    'disk' => $this->disk,
+                    'disk' => $this->getDiskName(),
                     'path' => $cleanPath,
                 ]);
             }
@@ -387,7 +415,7 @@ class StorageService extends BaseService
             return (bool) $deleted;
         } catch (Throwable $e) {
             Log::error('[STORAGE-DELETE-EXCEPTION] '.$e->getMessage(), [
-                'disk' => $this->disk,
+                'disk' => $this->getDiskName(),
                 'path' => $cleanPath,
                 'exception' => get_class($e),
             ]);
@@ -410,7 +438,7 @@ class StorageService extends BaseService
             return $this->storageDisk()->exists($cleanPath);
         } catch (Throwable $e) {
             Log::error('[STORAGE-EXISTS-EXCEPTION] '.$e->getMessage(), [
-                'disk' => $this->disk,
+                'disk' => $this->getDiskName(),
                 'path' => $cleanPath,
                 'exception' => get_class($e),
             ]);
@@ -420,11 +448,15 @@ class StorageService extends BaseService
     }
 
     /**
-     * Return the active storage disk name.
+     * Return the active storage disk name (resolves dynamically when not pinned in constructor).
      */
     public function getDiskName(): string
     {
-        return $this->disk;
+        if ($this->disk !== null && $this->disk !== '') {
+            return $this->disk;
+        }
+
+        return self::resolveCloudDisk('r2');
     }
 
     /**
@@ -432,7 +464,7 @@ class StorageService extends BaseService
      */
     protected function storageDisk(): FilesystemAdapter
     {
-        return Storage::disk($this->disk);
+        return Storage::disk($this->getDiskName());
     }
 
     /**

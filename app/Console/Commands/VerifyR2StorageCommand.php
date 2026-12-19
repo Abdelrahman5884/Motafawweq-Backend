@@ -13,36 +13,64 @@ class VerifyR2StorageCommand extends Command
 {
     /**
      * Safe CLI-only verification tool (never exposed as a public HTTP route).
+     * Supports Cloudflare R2 (`--disk=r2`) and Backblaze B2 (`--disk=b2`).
      *
      * @var string
      */
     protected $signature = 'r2:verify
-        {--directory=diagnostics/r2-verify : Target directory on R2 for the temporary probe file}
-        {--keep : Keep the uploaded sample file on R2 instead of deleting it at the end}';
+        {--disk= : Target S3-compatible disk to test (auto-detects b2 or r2 if omitted)}
+        {--directory=diagnostics/storage-verify : Target directory for the temporary probe file}
+        {--keep : Keep the uploaded sample file instead of deleting it at the end}';
+
+    /**
+     * @var array<int, string>
+     */
+    protected $aliases = ['storage:verify', 'b2:verify'];
 
     /**
      * @var string
      */
-    protected $description = 'Verify Cloudflare R2 connectivity by uploading, reading, signing, and deleting a temporary probe file.';
+    protected $description = 'Verify cloud S3-compatible storage (Backblaze B2 or Cloudflare R2) by uploading, reading, signing, and deleting a temporary probe file.';
 
-    public function handle(StorageService $storageService): int
+    public function handle(): int
     {
-        $diskName = $storageService->getDiskName();
+        $requestedDisk = trim((string) ($this->option('disk') ?? ''));
+        $diskName = $requestedDisk !== ''
+            ? $requestedDisk
+            : (StorageService::isB2Configured() ? 'b2' : 'r2');
+
+        $storageService = new StorageService($diskName);
         $diskConfig = config("filesystems.disks.{$diskName}", []);
 
+        $envLabels = $diskName === 'b2'
+            ? [
+                'key' => 'B2_ACCESS_KEY_ID',
+                'secret' => 'B2_SECRET_ACCESS_KEY',
+                'bucket' => 'B2_BUCKET',
+                'endpoint' => 'B2_ENDPOINT',
+            ]
+            : [
+                'key' => 'CLOUDFLARE_R2_ACCESS_KEY_ID',
+                'secret' => 'CLOUDFLARE_R2_SECRET_ACCESS_KEY',
+                'bucket' => 'CLOUDFLARE_R2_BUCKET',
+                'endpoint' => 'CLOUDFLARE_R2_ENDPOINT',
+            ];
+
+        $providerLabel = $diskName === 'b2' ? 'Backblaze B2' : ($diskName === 'r2' ? 'Cloudflare R2' : strtoupper($diskName));
+
         $missingKeys = [];
-        foreach (['key' => 'CLOUDFLARE_R2_ACCESS_KEY_ID', 'secret' => 'CLOUDFLARE_R2_SECRET_ACCESS_KEY', 'bucket' => 'CLOUDFLARE_R2_BUCKET', 'endpoint' => 'CLOUDFLARE_R2_ENDPOINT'] as $configKey => $envName) {
+        foreach ($envLabels as $configKey => $envName) {
             if (empty($diskConfig[$configKey])) {
                 $missingKeys[] = $envName;
             }
         }
 
         if ($missingKeys !== []) {
-            $this->error('Cloudflare R2 configuration is incomplete. Missing environment variables:');
+            $this->error("{$providerLabel} configuration is incomplete. Missing environment variables:");
             foreach ($missingKeys as $envVar) {
                 $this->line("  - {$envVar}");
             }
-            $this->line('Fill them in .env, run `php artisan config:clear`, and re-run `php artisan r2:verify`.');
+            $this->line("Fill them in .env, run `php artisan config:clear`, and re-run `php artisan storage:verify --disk={$diskName}`.");
 
             return self::FAILURE;
         }
@@ -51,29 +79,27 @@ class VerifyR2StorageCommand extends Command
         $keepFile = (bool) $this->option('keep');
 
         $probeToken = Str::uuid()->toString();
-        $probePayload = "Motafawweq Cloudflare R2 probe ({$probeToken}) at ".now()->toIso8601String();
-        $localTempPath = tempnam(sys_get_temp_dir(), 'r2_probe_');
+        $probePayload = "Motafawweq {$providerLabel} probe ({$probeToken}) at ".now()->toIso8601String();
+        $localTempPath = tempnam(sys_get_temp_dir(), 's3_probe_');
 
         if ($localTempPath === false) {
-            $this->error('Unable to create a local temporary file for the R2 probe.');
+            $this->error('Unable to create a local temporary file for the storage probe.');
 
             return self::FAILURE;
         }
-
-        $uploadedPath = null;
 
         try {
             file_put_contents($localTempPath, $probePayload);
 
             $uploadedFile = new UploadedFile(
                 path: $localTempPath,
-                originalName: 'r2-verify-probe.txt',
+                originalName: 'storage-verify-probe.txt',
                 mimeType: 'text/plain',
                 error: UPLOAD_ERR_OK,
                 test: true
             );
 
-            $this->info("1/4 Uploading sample file to disk [{$diskName}]...");
+            $this->info("1/4 Uploading sample file to {$providerLabel} disk [{$diskName}]...");
             $uploadedPath = $storageService->upload($uploadedFile, $directory);
 
             if ($uploadedPath === null) {
@@ -85,7 +111,7 @@ class VerifyR2StorageCommand extends Command
 
             $this->info('2/4 Verifying object existence & integrity...');
             if (! $storageService->exists($uploadedPath)) {
-                $this->error('Uploaded object was not found on R2.');
+                $this->error("Uploaded object was not found on {$providerLabel}.");
 
                 return self::FAILURE;
             }
@@ -102,7 +128,7 @@ class VerifyR2StorageCommand extends Command
             $publicUrl = $storageService->url($uploadedPath);
             $signedUrl = $storageService->temporaryUrl($uploadedPath, 15);
 
-            $this->line('    • Public URL: '.($publicUrl ?? '(not set — configure CLOUDFLARE_R2_URL if using a public bucket/domain)'));
+            $this->line('    • Public URL: '.($publicUrl ?? '(not set — private bucket uses signed URLs)'));
             if ($signedUrl === null) {
                 $this->error('Failed to generate a temporary signed URL. Check logs for details.');
 
@@ -113,7 +139,7 @@ class VerifyR2StorageCommand extends Command
             if ($keepFile) {
                 $this->warn('4/4 Skipping deletion because --keep was passed.');
             } else {
-                $this->info('4/4 Deleting temporary probe file from R2...');
+                $this->info("4/4 Deleting temporary probe file from {$providerLabel}...");
                 if (! $storageService->delete($uploadedPath)) {
                     $this->error("Failed to delete probe file [{$uploadedPath}].");
 
@@ -123,11 +149,11 @@ class VerifyR2StorageCommand extends Command
             }
 
             $this->newLine();
-            $this->info('Cloudflare R2 verification succeeded!');
+            $this->info("{$providerLabel} verification succeeded!");
 
             return self::SUCCESS;
         } catch (Throwable $e) {
-            $this->error('R2 verification threw an unexpected error: '.$e->getMessage());
+            $this->error("{$providerLabel} verification threw an unexpected error: ".$e->getMessage());
 
             return self::FAILURE;
         } finally {

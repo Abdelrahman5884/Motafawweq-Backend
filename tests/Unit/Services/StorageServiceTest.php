@@ -126,6 +126,33 @@ class StorageServiceTest extends TestCase
             ->expectsOutputToContain('Cloudflare R2 verification succeeded!')
             ->assertExitCode(0);
 
-        $this->assertEmpty($fakeDisk->allFiles('diagnostics/r2-verify'));
+        $this->assertEmpty($fakeDisk->allFiles('diagnostics/storage-verify'));
+    }
+
+    public function test_backblaze_b2_disk_config_and_verify_command_work_cleanly(): void
+    {
+        $b2Config = config('filesystems.disks.b2');
+        $this->assertIsArray($b2Config);
+        $this->assertSame('s3', $b2Config['driver']);
+
+        $fakeB2 = Storage::fake('b2');
+        $fakeB2->buildTemporaryUrlsUsing(
+            fn (string $path, $expiration) => "https://s3.us-west-004.backblazeb2.com/test/{$path}?expires={$expiration->getTimestamp()}"
+        );
+
+        config([
+            'filesystems.disks.b2.key' => 'b2-test-key',
+            'filesystems.disks.b2.secret' => 'b2-test-secret',
+            'filesystems.disks.b2.bucket' => 'motafawweq-storage',
+            'filesystems.disks.b2.endpoint' => 'https://s3.us-west-004.backblazeb2.com',
+        ]);
+
+        $this->assertSame('b2', StorageService::resolveCloudDisk('local'));
+
+        $this->artisan('b2:verify --disk=b2')
+            ->expectsOutputToContain('Backblaze B2 verification succeeded!')
+            ->assertExitCode(0);
+
+        $this->assertEmpty($fakeB2->allFiles('diagnostics/storage-verify'));
     }
 }
