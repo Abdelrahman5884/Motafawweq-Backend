@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Support\Ministry\Prep3Term2ArabicCatalog;
+use App\Support\Ministry\Prep3Term2EnglishCatalog;
 use App\Support\Ministry\Prep3Term2MathCatalog;
 use App\Support\Ministry\Prep3Term2ScienceCatalog;
 use App\Support\Ministry\Prep3Term2SocialCatalog;
@@ -155,6 +156,40 @@ final class MinistryCurriculumCatalog
                     'publisherAr' => 'ملحق الامتحان والمراجعة',
                     'type' => 'summary',
                     'url' => 'https://www.altfwok.com/2024/02/2024-pdf_767.html',
+                ],
+            ],
+            'moe-prep3-t2-en' => [
+                [
+                    'id' => 'ext-p3-t2-en-moasser',
+                    'titleAr' => 'كتاب المعاصر — اللغة الإنجليزية الشرح (الترم الثاني)',
+                    'titleEn' => 'Al-Moasser English Explanation Book (Term 2)',
+                    'publisherAr' => 'كتاب المعاصر (خارجي)',
+                    'type' => 'external_book',
+                    'url' => 'https://www.altfwok.com/2025/01/elmoasser-2025-pdf_27.html',
+                ],
+                [
+                    'id' => 'ext-p3-t2-en-moasser-2026',
+                    'titleAr' => 'ملحق امتحانات كتاب المعاصر — الإنجليزية (2026)',
+                    'titleEn' => 'Al-Moasser Exams Booklet — English (2026)',
+                    'publisherAr' => 'ملحق المعاصر 2026',
+                    'type' => 'summary',
+                    'url' => 'https://www.altfwok.com/2026/01/elmoasser-2026-pdf_22.html',
+                ],
+                [
+                    'id' => 'ext-p3-t2-en-gem',
+                    'titleAr' => 'كتاب جيم (Gem) — اللغة الإنجليزية (الترم الثاني)',
+                    'titleEn' => 'Gem Book — English Language (Term 2)',
+                    'publisherAr' => 'كتاب جيم (خارجي)',
+                    'type' => 'external_book',
+                    'url' => 'https://www.zakrooly.com/2023/02/en3-gem.html',
+                ],
+                [
+                    'id' => 'ext-p3-t2-en-bitbybit',
+                    'titleAr' => 'كتاب بت باي بت (Bit by Bit 2026) — الإنجليزية',
+                    'titleEn' => 'Bit by Bit Book — English (2026)',
+                    'publisherAr' => 'كتاب بت باي بت 2026',
+                    'type' => 'external_book',
+                    'url' => 'https://www.altfwok.com/2026/02/bit-by-bit-2026-pdf_0352405076.html',
                 ],
             ],
             default => [],
@@ -936,6 +971,7 @@ final class MinistryCurriculumCatalog
             Prep3Term2ScienceCatalog::curriculum(),
             Prep3Term2MathCatalog::curriculum(),
             Prep3Term2SocialCatalog::curriculum(),
+            Prep3Term2EnglishCatalog::curriculum(),
             [
                 'code' => 'moe-prep2-sci',
                 'titleAr' => 'العلوم',
@@ -2124,7 +2160,8 @@ final class MinistryCurriculumCatalog
             Prep3Term2ArabicCatalog::exams(),
             Prep3Term2ScienceCatalog::exams(),
             Prep3Term2MathCatalog::exams(),
-            Prep3Term2SocialCatalog::exams()
+            Prep3Term2SocialCatalog::exams(),
+            Prep3Term2EnglishCatalog::exams()
         );
     }
 
