@@ -111,13 +111,13 @@ class TeacherBillingService
                     'إنشاء كورس دراسي واحد (حتى 3 حصص بدون AI)',
                     'إنشاء مجموعة دراسية واحدة فقط بحد أقصى 50 طالب',
                     'إدارة قائمة طلاب المجموعة وتسجيل الحضور والغياب بالباركود',
-                    '0 كريدت ذكاء اصطناعي (الترقية أو شحن كريدت يفتح أدوات AI فوراً)',
+                    '0 كريدت ذكاء اصطناعي (اشترك في بلس أو برو لتفعيل أدوات AI فوراً)',
                 ],
                 'featuresEn' => [
                     'Create 1 active course (up to 3 lessons without AI)',
                     'Create 1 study group with up to 50 students max',
                     'Student roster management and QR attendance tracking',
-                    '0 AI credits (upgrade or top up credits to unlock AI tools)',
+                    '0 AI credits (upgrade to Plus or Pro to unlock AI tools)',
                 ],
                 'limitationsAr' => [
                     'الجدول الأسبوعي المنظّم للمجموعات والحصص',

@@ -3,7 +3,6 @@
 namespace App\Http\Middleware;
 
 use App\Enums\TeacherPlanTier;
-use App\Services\V1\AI\AiCreditService;
 use App\Services\V1\Teacher\TeacherBillingService;
 use App\Traits\ApiResponse;
 use App\Traits\HasSecurityAudit;
@@ -42,10 +41,7 @@ class CheckTeacherPlan
         $currentTier = $this->billingService->resolveActivePlanTier($user);
         $requiredTier = TeacherPlanTier::requiredTierForFeature($feature);
 
-        $isAiFeature = in_array($feature, ['ai', 'ai_processing', 'ai_studio', 'ai_transcript', 'ai_mindmap'], true);
-        $hasExtraCredits = $isAiFeature && app(AiCreditService::class)->hasAvailableCredits($user);
-
-        if (! $currentTier->meets($requiredTier) && ! $hasExtraCredits) {
+        if (! $currentTier->meets($requiredTier)) {
             $this->logSecurityEvent('teacher.plan_feature_blocked', [
                 'user_id' => $user->id,
                 'feature' => $feature,

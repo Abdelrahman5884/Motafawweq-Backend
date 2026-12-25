@@ -618,6 +618,7 @@ class AiCreditService extends BaseService
             'totalBudget' => $totalBudget,
             'remainingCredits' => $remaining,
             'usagePercent' => $usagePct,
+            'canPurchaseExtra' => in_array($wallet->plan_tier, ['plus', 'pro'], true),
             'warningThresholdPercent' => self::WARNING_THRESHOLD_PERCENT,
             'isWarning80' => $usagePct >= self::WARNING_THRESHOLD_PERCENT && $remaining > 0.0,
             'isExhausted' => $remaining <= 0.0,
@@ -703,6 +704,13 @@ class AiCreditService extends BaseService
         if (! $user->isStudent() && ! $user->isTeacher()) {
             throw ValidationException::withMessages([
                 'pack_key' => ['شراء الكريدت الإضافي متاح لحسابات الطلاب والمعلمين فقط.'],
+            ]);
+        }
+
+        $planInfo = $this->resolveUserPlanInfo($user);
+        if (! in_array($planInfo['tier'], ['plus', 'pro'], true)) {
+            throw ValidationException::withMessages([
+                'plan_tier' => ['شحن الكريدت الإضافي متاح كإضافة ضمن باقات بلس (Plus) أو برو (Pro) فقط. يرجى الاشتراك في إحدى الباقات المدفوعة أولاً.'],
             ]);
         }
 

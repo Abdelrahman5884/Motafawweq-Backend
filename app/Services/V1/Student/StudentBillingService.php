@@ -110,14 +110,14 @@ class StudentBillingService extends BaseService
                     'المنافسة الكاملة في دوري المعلمين ودوري أبطال الجمهورية ونظام النقاط والترتيب',
                     'لوحة إنجازاتي الكاملة: التحديات الأسبوعية، شارات التميز، وخريطة الالتزام اليومي',
                     'شهادات إتمام وتفوق رسمية موثّقة برقم تسلسلي وكود QR',
-                    '0 كريدت ذكاء اصطناعي (يمكنك الترقية أو شراء باقة كريدت في أي وقت)',
+                    '0 كريدت ذكاء اصطناعي (اشترك في بلس أو برو لتفعيل أدوات الذكاء الاصطناعي)',
                 ],
                 'featuresEn' => [
                     'Full access to published lessons, weekly schedule, attendance, homework & exams',
                     'Full access to Teacher Course Leagues, Republic League & rankings',
                     'Achievements hub: weekly challenges, badges & 52-week activity heatmap',
                     'Official verified certificates with serial ID and QR verification',
-                    '0 AI credits (upgrade or buy extra AI credits anytime)',
+                    '0 AI credits (upgrade to Plus or Pro to unlock AI tools)',
                 ],
                 'limitationsAr' => [
                     'تحويل المحاضرات الذكي بالـ AI (صوت وفيديو وPDF) وتوليد كويزات البابل شيت بالـ AI',

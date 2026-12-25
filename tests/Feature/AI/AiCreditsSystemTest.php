@@ -185,12 +185,34 @@ class AiCreditsSystemTest extends TestCase
 
         Sanctum::actingAs($student, ['access']);
 
-        // Student starts on Free (0 credits)
+        // Student starts on Free (0 credits) and cannot buy standalone extra credits without a Plus/Pro plan
         $before = $this->getJson('/api/v1/student/billing/credits')->assertOk();
         $this->assertEquals(0.0, $before->json('data.remainingCredits'));
         $this->assertTrue($before->json('data.isExhausted'));
+        $this->assertFalse($before->json('data.canPurchaseExtra'));
 
-        // Student submits 150-credit pack purchase (69 EGP) via InstaPay + receipt
+        $this->post('/api/v1/student/billing/credits/purchase', [
+            'pack_key' => 'pack_150',
+            'payment_method' => 'instapay',
+            'sender_ipa' => 'student@instapay',
+            'transaction_ref' => 'IPN-FREE-BLOCKED',
+            'receipt' => UploadedFile::fake()->create('receipt.pdf', 120, 'application/pdf'),
+        ], ['Accept' => 'application/json'])->assertStatus(422);
+
+        // Activate Student Plus (150 monthly plan credits) -> extra credit add-on is now unlocked
+        StudentSubscription::create([
+            'student_id' => $student->id,
+            'plan_tier' => StudentPlanTier::PLUS,
+            'plan_name_ar' => 'باقة الطالب بلس (Plus)',
+            'plan_name_en' => 'Student Plus',
+            'billing_period' => 'monthly',
+            'amount_egp' => 75,
+            'starts_at' => now(),
+            'renews_at' => now()->addDays(30),
+            'status' => 'active',
+        ]);
+
+        // Student submits 150-credit add-on pack purchase (69 EGP) via InstaPay + receipt
         $purchaseRes = $this->post('/api/v1/student/billing/credits/purchase', [
             'pack_key' => 'pack_150',
             'payment_method' => 'instapay',
@@ -216,14 +238,16 @@ class AiCreditsSystemTest extends TestCase
         $approveRes = $this->postJson("/api/v1/admin/financials/credit-purchases/{$purchaseUuid}/approve")
             ->assertOk();
         $this->assertEquals(150, $approveRes->json('data.creditsAdded'));
-        $this->assertEquals(150.0, $approveRes->json('data.newRemainingCredits'));
+        $this->assertEquals(300.0, $approveRes->json('data.newRemainingCredits'));
 
-        // Student now has 150 extra credits and is no longer exhausted!
+        // Student now has 150 plan credits + 150 extra credits = 300 total remaining!
         Sanctum::actingAs($student, ['access']);
         $after = $this->getJson('/api/v1/student/billing/credits')->assertOk();
+        $this->assertEquals(150.0, $after->json('data.planCreditsTotal'));
         $this->assertEquals(150.0, $after->json('data.extraCreditsBalance'));
-        $this->assertEquals(150.0, $after->json('data.remainingCredits'));
+        $this->assertEquals(300.0, $after->json('data.remainingCredits'));
         $this->assertFalse($after->json('data.isExhausted'));
+        $this->assertTrue($after->json('data.canPurchaseExtra'));
     }
 
     public function test_admin_can_reject_credit_purchase_and_student_can_subscribe_to_plus_75(): void
@@ -235,26 +259,7 @@ class AiCreditsSystemTest extends TestCase
 
         Sanctum::actingAs($student, ['access']);
 
-        // 1. Purchase 600-credit pack (249 EGP) and admin rejects
-        $purchaseRes = $this->post('/api/v1/student/billing/credits/purchase', [
-            'pack_key' => 'pack_600',
-            'payment_method' => 'vodafone',
-            'sender_phone' => '01012345678',
-            'transaction_ref' => 'VF-112233',
-            'receipt' => UploadedFile::fake()->create('receipt.jpg', 100, 'image/jpeg'),
-        ], ['Accept' => 'application/json'])->assertCreated();
-
-        $purchaseUuid = $purchaseRes->json('data.purchase.id');
-        $this->assertEquals(249.0, $purchaseRes->json('data.purchase.amountEgp'));
-
-        Sanctum::actingAs($admin, ['access']);
-        $this->postJson("/api/v1/admin/financials/credit-purchases/{$purchaseUuid}/reject", [
-            'reason' => 'صورة الإيصال غير واضحة',
-        ])->assertOk();
-
-        $this->assertSame('rejected', AiCreditPurchase::where('uuid', $purchaseUuid)->value('status'));
-
-        // 2. Student subscribes to Student Plus (75 EGP / 150 credits) -> Admin approves -> Wallet gets 150 credits
+        // 1. Student subscribes to Student Plus (75 EGP / 150 credits) -> Admin approves -> Wallet gets 150 credits
         Sanctum::actingAs($student, ['access']);
         $subRes = $this->post('/api/v1/student/billing/subscribe', [
             'plan_tier' => 'plus',
@@ -277,5 +282,24 @@ class AiCreditsSystemTest extends TestCase
         $this->assertSame('plus', $creditsAfter->json('data.planTier'));
         $this->assertEquals(150.0, $creditsAfter->json('data.planCreditsTotal'));
         $this->assertEquals(150.0, $creditsAfter->json('data.remainingCredits'));
+
+        // 2. Now on Plus, student submits 600-credit add-on pack (249 EGP) and admin rejects
+        $purchaseRes = $this->post('/api/v1/student/billing/credits/purchase', [
+            'pack_key' => 'pack_600',
+            'payment_method' => 'vodafone',
+            'sender_phone' => '01012345678',
+            'transaction_ref' => 'VF-112233',
+            'receipt' => UploadedFile::fake()->create('receipt.jpg', 100, 'image/jpeg'),
+        ], ['Accept' => 'application/json'])->assertCreated();
+
+        $purchaseUuid = $purchaseRes->json('data.purchase.id');
+        $this->assertEquals(249.0, $purchaseRes->json('data.purchase.amountEgp'));
+
+        Sanctum::actingAs($admin, ['access']);
+        $this->postJson("/api/v1/admin/financials/credit-purchases/{$purchaseUuid}/reject", [
+            'reason' => 'صورة الإيصال غير واضحة',
+        ])->assertOk();
+
+        $this->assertSame('rejected', AiCreditPurchase::where('uuid', $purchaseUuid)->value('status'));
     }
 }
