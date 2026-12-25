@@ -93,6 +93,8 @@ class StudentMinistryController extends BaseApiController
             'answers.*.selected_index' => ['nullable', 'integer', 'min:0', 'max:10'],
             'answers.*.selectedBool' => ['nullable', 'boolean'],
             'answers.*.selected_bool' => ['nullable', 'boolean'],
+            'answers.*.essayAnswerText' => ['nullable', 'string', 'max:5000'],
+            'answers.*.essay_answer_text' => ['nullable', 'string', 'max:5000'],
         ]);
 
         $result = $this->ministryService->submitExam(

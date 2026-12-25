@@ -7,6 +7,7 @@ use App\Support\Ministry\Prep3Term2EnglishCatalog;
 use App\Support\Ministry\Prep3Term2MathCatalog;
 use App\Support\Ministry\Prep3Term2ScienceCatalog;
 use App\Support\Ministry\Prep3Term2SocialCatalog;
+use App\Support\Ministry\Sec3ArabicCatalog;
 
 /**
  * Canonical Egyptian Ministry of Education (وزارة التربية والتعليم والتعليم الفني)
@@ -54,6 +55,32 @@ final class MinistryCurriculumCatalog
     public static function externalBooksForCurriculum(string $code): array
     {
         return match ($code) {
+            'moe-sec3-ar' => [
+                [
+                    'id' => 'ext-s3-ar-emtehan',
+                    'titleAr' => 'كتاب الامتحان — اللغة العربية (الصف الثالث الثانوي — النظام الجديد)',
+                    'titleEn' => 'Al-Emtehan Book — 3rd Secondary Arabic (New System)',
+                    'publisherAr' => 'كتاب الامتحان (ثانوية عامة)',
+                    'type' => 'external_book',
+                    'url' => 'https://ellibrary.moe.gov.eg/books/Books-sec/',
+                ],
+                [
+                    'id' => 'ext-s3-ar-adwaa',
+                    'titleAr' => 'كتاب الأضواء — اللغة العربية الشرح والأسئلة (3 ثانوي)',
+                    'titleEn' => 'Al-Adwaa Arabic Book — 3rd Secondary',
+                    'publisherAr' => 'كتاب الأضواء (ثانوية عامة)',
+                    'type' => 'external_book',
+                    'url' => 'https://ellibrary.moe.gov.eg/books/Books-sec/',
+                ],
+                [
+                    'id' => 'ext-s3-ar-kayan',
+                    'titleAr' => 'كتاب كيان — النحو والبلاغة والأدب والمراجعة النهائية (3 ثانوي)',
+                    'titleEn' => 'Kayan Arabic & Grammar Book — 3rd Secondary',
+                    'publisherAr' => 'كتاب كيان (ثانوية عامة)',
+                    'type' => 'summary',
+                    'url' => 'https://ellibrary.moe.gov.eg/books/Books-sec/',
+                ],
+            ],
             'moe-prep3-t2-ar' => [
                 [
                     'id' => 'ext-p3-t2-ar-emtehan',
@@ -621,46 +648,7 @@ final class MinistryCurriculumCatalog
                     ],
                 ],
             ],
-            [
-                'code' => 'moe-sec3-ar',
-                'titleAr' => 'اللغة العربية',
-                'titleEn' => 'Arabic Language — 3rd Secondary',
-                'subjectAr' => 'اللغة العربية',
-                'subjectEn' => 'Arabic Language',
-                'gradeAr' => 'الصف الثالث الثانوي',
-                'gradeSubtitleAr' => 'الثانوية العامة (كافة الشعب)',
-                'gradeSubtitleEn' => 'Thanawya Amma (All Tracks)',
-                'stage' => 'stage-thanawya',
-                'tracks' => ['علمي علوم', 'علمي رياضة', 'أدبي', 'علمي علوم لغات', 'علمي رياضة لغات', 'أزهر'],
-                'examCode' => 'moe-exam-sec3-ar',
-                'textbookUrl' => self::OFFICIAL_PORTAL_URL,
-                'units' => [
-                    [
-                        'titleAr' => 'النحو: الوحدات السبع المقررة',
-                        'titleEn' => 'Grammar: Core 7 Units',
-                        'chaptersCount' => 7,
-                        'topics' => ['النطق والإملاء والأبنية والمشتقات', 'النواسخ وإعراب الجمل', 'المنصوبات والممنوع من الصرف'],
-                    ],
-                    [
-                        'titleAr' => 'البلاغة والتجربة الشعرية',
-                        'titleEn' => 'Rhetoric & Poetic Experience',
-                        'chaptersCount' => 4,
-                        'topics' => ['التشبيه والاستعارة والكناية والمجاز المرسل', 'المحسنات البديعية وعلم المعاني', 'الوحدة الفنية وعناصر التجربة الشعرية'],
-                    ],
-                    [
-                        'titleAr' => 'الأدب والمدارس الشعرية والنثر',
-                        'titleEn' => 'Literature: Poetic Schools & Prose',
-                        'chaptersCount' => 6,
-                        'topics' => ['الإحياء والبعث والاتجاه الوجداني والديوان وأبوللو والمهاجر والواقعية', 'المقال والرواية والقصة القصيرة والمسرحية'],
-                    ],
-                    [
-                        'titleAr' => 'النصوص والقراءة المتحررة والتعبير',
-                        'titleEn' => 'Unseen Texts, Reading & Expression',
-                        'chaptersCount' => 5,
-                        'topics' => ['تحليل النصوص الشعرية والنثرية المتحررة', 'استنتاج الفكر والعلاقات الضمنية في القراءة المتحررة', 'قصة الأيام لطه حسين وفنون التعبير الوظيفي'],
-                    ],
-                ],
-            ],
+            Sec3ArabicCatalog::curriculum(),
             [
                 'code' => 'moe-sec3-en',
                 'titleAr' => 'اللغة الإنجليزية',
@@ -1447,78 +1435,6 @@ final class MinistryCurriculumCatalog
                 ],
             ],
 
-            // ── 3rd Secondary: Arabic ──
-            [
-                'code' => 'moe-exam-sec3-ar',
-                'curriculumCode' => 'moe-sec3-ar',
-                'titleAr' => 'نموذج استرشادي — اللغة العربية',
-                'titleEn' => 'Official MOE Guided Exam — Arabic (3rd Secondary)',
-                'subjectAr' => 'اللغة العربية',
-                'subjectEn' => 'Arabic Language',
-                'gradeAr' => 'الصف الثالث الثانوي',
-                'stage' => 'stage-thanawya',
-                'tracks' => ['علمي علوم', 'علمي رياضة', 'أدبي', 'علمي علوم لغات', 'علمي رياضة لغات', 'أزهر'],
-                'durationMinutes' => 25,
-                'passPercentage' => 50,
-                'isBubbleSheet' => true,
-                'questions' => [
-                    [
-                        'id' => 'ar3-q1',
-                        'questionNumber' => 1,
-                        'type' => 'mcq',
-                        'points' => 2,
-                        'difficulty' => 'medium',
-                        'questionAr' => 'ما الإعراب الصحيح لكلمة «علمُه» في قولنا: «المعلمُ محمودٌ علمُه»؟',
-                        'optionsAr' => ['فاعل مرفوع بالضمة', 'نائب فاعل مرفوع بالضمة', 'مفعول به منصوب', 'خبر ثانٍ مرفوع'],
-                        'correctIndex' => 1,
-                        'explanationAr' => '«محمود» اسم مفعول عامل اعتمد على مبتدأ، ولذلك يرفع ما بعده نائب فاعل (علمُه).',
-                    ],
-                    [
-                        'id' => 'ar3-q2',
-                        'questionNumber' => 2,
-                        'type' => 'mcq',
-                        'points' => 2,
-                        'difficulty' => 'medium',
-                        'questionAr' => 'في قولنا: «إنْ تسعَ في الخيرِ فسوفَ تنالُ رضا الله»، سبب اقتران جواب الشرط بالفاء هو أنه جملة:',
-                        'optionsAr' => ['اسمية', 'طلبية', 'فعلية مسبوقة بـ «سوف»', 'فعلية فعلها جامد'],
-                        'correctIndex' => 2,
-                        'explanationAr' => 'يقترن جواب الشرط بالفاء إذا كان جملة فعلية مسبوقة بالسين أو سوف (اسمية طلبية وبجامد وبما ولن وقد وبالتسويف).',
-                    ],
-                    [
-                        'id' => 'ar3-q3',
-                        'questionNumber' => 3,
-                        'type' => 'mcq',
-                        'points' => 2,
-                        'difficulty' => 'medium',
-                        'questionAr' => 'نوع الصورة البيانية في قول الشاعر: «ابتسمَ الأملُ في وجوهِ المجتهدين»:',
-                        'optionsAr' => ['تشبيه بليغ', 'استعارة مكنية', 'استعارة تصريحية', 'مجاز مرسل'],
-                        'correctIndex' => 1,
-                        'explanationAr' => 'شبّه الأمل بإنسان يبتسم، وحذف المشبه به وأتى بشيء من لوازمه (ابتسم) فهي استعارة مكنية سر جمالها التشخيص.',
-                    ],
-                    [
-                        'id' => 'ar3-q4',
-                        'questionNumber' => 4,
-                        'type' => 'true_false',
-                        'points' => 2,
-                        'difficulty' => 'easy',
-                        'questionAr' => 'تُعدّ «كاد وأوشك» من أفعال المقاربة التي تعمل عمل «كان» بشرط أن يكون خبرها جملة فعلية فعلها مضارع.',
-                        'correctBool' => true,
-                        'explanationAr' => 'صحيح — أفعال المقاربة والرجاء والشروع ترفع الاسم وتنصب الخبر بشرط أن يكون خبرها جملة فعلية فعلها مضارع.',
-                    ],
-                    [
-                        'id' => 'ar3-q5',
-                        'questionNumber' => 5,
-                        'type' => 'mcq',
-                        'points' => 2,
-                        'difficulty' => 'hard',
-                        'questionAr' => 'أي الكلمات التالية مصدر لفعل رباعي على وزن «إفعال»؟',
-                        'optionsAr' => ['استقرار', 'إتقان', 'تقدّم', 'انطلاق'],
-                        'correctIndex' => 1,
-                        'explanationAr' => '«إتقان» مصدر الفعل الرباعي «أتقنَ» على وزن إفعال، بينما تقدّم وانطلاق خماسيان واستقرار سداسي.',
-                    ],
-                ],
-            ],
-
             // ── 3rd Secondary: English ──
             [
                 'code' => 'moe-exam-sec3-en',
@@ -2157,6 +2073,7 @@ final class MinistryCurriculumCatalog
 
         return array_merge(
             $baseExams,
+            Sec3ArabicCatalog::exams(),
             Prep3Term2ArabicCatalog::exams(),
             Prep3Term2ScienceCatalog::exams(),
             Prep3Term2MathCatalog::exams(),

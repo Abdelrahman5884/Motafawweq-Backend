@@ -187,13 +187,24 @@ class StudentMinistryService extends BaseService
                     $lesExamMeta = $lesExamCode ? ($examsIndex[$lesExamCode] ?? null) : null;
                     $lesAttempts = $lesExamCode ? ($attemptsByExamCode->get($lesExamCode) ?? collect()) : collect();
                     $lesBestPct = $lesAttempts->isNotEmpty() ? round((float) $lesAttempts->max('percentage'), 1) : null;
+                    $lesExamMcqCount = 0;
+                    $lesExamEssayCount = 0;
                     if ($lesExamMeta !== null) {
                         $lessonExamsCount++;
+                        foreach (($lesExamMeta['questions'] ?? []) as $qMeta) {
+                            if (($qMeta['type'] ?? 'mcq') === 'essay') {
+                                $lesExamEssayCount++;
+                            } else {
+                                $lesExamMcqCount++;
+                            }
+                        }
                     }
 
                     return array_merge($les, [
                         'examCode' => $lesExamCode,
                         'examQuestionsCount' => $lesExamMeta ? count($lesExamMeta['questions'] ?? []) : 0,
+                        'examMcqCount' => $lesExamMcqCount,
+                        'examEssayCount' => $lesExamEssayCount,
                         'examDurationMinutes' => $lesExamMeta ? (int) ($lesExamMeta['durationMinutes'] ?? 30) : null,
                         'examAttemptsCount' => $lesAttempts->count(),
                         'examBestPercentage' => $lesBestPct,
@@ -492,6 +503,7 @@ class StudentMinistryService extends BaseService
                 'fullMark' => $fullMark,
                 'passScore' => $passScore,
                 'questionsCount' => count($questions),
+                'essayCount' => count(array_filter($questions, fn (array $q) => ($q['type'] ?? 'mcq') === 'essay')),
                 'status' => 'active',
                 'isUpcoming' => false,
                 'isBubbleSheet' => (bool) ($exam['isBubbleSheet'] ?? true),
@@ -661,18 +673,30 @@ class StudentMinistryService extends BaseService
                     ? (bool) $userAns['selected_bool']
                     : null);
 
+            $essayAnswerText = null;
+            $essayFeedbackAr = null;
             $isCorrect = false;
             $hasAnswer = false;
+            $pointsAwarded = 0.0;
 
-            if ($type === 'true_false') {
+            if ($type === 'essay') {
+                $rawEssay = trim((string) ($userAns['essayAnswerText'] ?? $userAns['essay_answer_text'] ?? ''));
+                $essayAnswerText = $rawEssay !== '' ? $rawEssay : null;
+                $hasAnswer = $essayAnswerText !== null;
+                $eval = $this->evaluateMinistryEssayAnswer($rawEssay, $q, $points);
+                $pointsAwarded = $eval['pointsAwarded'];
+                $isCorrect = $eval['isCorrect'];
+                $essayFeedbackAr = $eval['feedbackAr'];
+            } elseif ($type === 'true_false') {
                 $hasAnswer = $selectedBool !== null;
                 $isCorrect = $hasAnswer && $selectedBool === (bool) ($q['correctBool'] ?? false);
+                $pointsAwarded = $isCorrect ? (float) $points : 0.0;
             } else {
                 $hasAnswer = $selectedIndex !== null;
                 $isCorrect = $hasAnswer && $selectedIndex === (int) ($q['correctIndex'] ?? -1);
+                $pointsAwarded = $isCorrect ? (float) $points : 0.0;
             }
 
-            $pointsAwarded = $isCorrect ? (float) $points : 0.0;
             $score += $pointsAwarded;
 
             if ($isCorrect) {
@@ -687,6 +711,8 @@ class StudentMinistryService extends BaseService
                 'questionId' => $qId,
                 'selectedIndex' => $selectedIndex,
                 'selectedBool' => $selectedBool,
+                'essayAnswerText' => $essayAnswerText,
+                'essayFeedbackAr' => $essayFeedbackAr,
                 'isCorrect' => $isCorrect,
                 'pointsAwarded' => $pointsAwarded,
             ];
@@ -819,10 +845,19 @@ class StudentMinistryService extends BaseService
             }
         }
 
-        $review = array_map(function (array $q) use ($storedMap) {
+        $essayCount = 0;
+        $review = array_map(function (array $q) use ($storedMap, &$essayCount) {
             $qId = (string) $q['id'];
             $ans = $storedMap[$qId] ?? [];
             $type = (string) ($q['type'] ?? 'mcq');
+            if ($type === 'essay') {
+                $essayCount++;
+            }
+
+            $rubricLabels = array_values(array_filter(array_map(
+                fn ($r) => is_array($r) ? trim((string) ($r['label'] ?? '')) : trim((string) $r),
+                (array) ($q['rubricPointsAr'] ?? [])
+            )));
 
             return [
                 'id' => $qId,
@@ -835,13 +870,14 @@ class StudentMinistryService extends BaseService
                 'optionsAr' => isset($q['optionsAr']) && is_array($q['optionsAr']) ? array_values($q['optionsAr']) : [],
                 'selectedIndex' => array_key_exists('selectedIndex', $ans) && $ans['selectedIndex'] !== null ? (int) $ans['selectedIndex'] : null,
                 'selectedBool' => array_key_exists('selectedBool', $ans) && $ans['selectedBool'] !== null ? (bool) $ans['selectedBool'] : null,
-                'essayAnswerText' => null,
+                'essayAnswerText' => $ans['essayAnswerText'] ?? null,
                 'correctIndex' => array_key_exists('correctIndex', $q) ? (int) $q['correctIndex'] : null,
                 'correctBool' => array_key_exists('correctBool', $q) ? (bool) $q['correctBool'] : null,
-                'modelAnswerAr' => null,
+                'modelAnswerAr' => $q['modelAnswerAr'] ?? null,
+                'rubricPointsAr' => $rubricLabels,
                 'explanationAr' => $q['explanationAr'] ?? null,
                 'isCorrect' => (bool) ($ans['isCorrect'] ?? false),
-                'teacherComment' => null,
+                'teacherComment' => $ans['essayFeedbackAr'] ?? null,
             ];
         }, $questions);
 
@@ -863,7 +899,7 @@ class StudentMinistryService extends BaseService
             'correctCount' => (int) $attempt->correct_count,
             'wrongCount' => (int) $attempt->wrong_count,
             'unansweredCount' => (int) $attempt->unanswered_count,
-            'essayCount' => 0,
+            'essayCount' => $essayCount,
             'totalQuestions' => count($questions),
             'xpAwarded' => (int) $attempt->xp_awarded,
             'achievementXpAwarded' => (int) $attempt->xp_awarded,
@@ -900,6 +936,122 @@ class StudentMinistryService extends BaseService
         }
 
         return in_array($studentTrack, $itemTracks, true);
+    }
+
+    /**
+     * Rubric-based automatic evaluation for official Ministry guided essay (مقالي) questions.
+     *
+     * @param  array<string, mixed>  $question
+     * @return array{pointsAwarded: float, isCorrect: bool, feedbackAr: string}
+     */
+    protected function evaluateMinistryEssayAnswer(string $rawAnswer, array $question, int $maxPoints): array
+    {
+        $normalizedAnswer = MinistryCurriculumCatalog::normalizeArabicForSearch($rawAnswer);
+        if ($normalizedAnswer === '') {
+            return [
+                'pointsAwarded' => 0.0,
+                'isCorrect' => false,
+                'feedbackAr' => 'لم تكتب إجابة لهذا السؤال المقالي — راجع الإجابة النموذجية وعناصر التقييم أدناه.',
+            ];
+        }
+
+        $rubric = is_array($question['rubricPointsAr'] ?? null) ? $question['rubricPointsAr'] : [];
+        $totalCriteria = count($rubric);
+        $matchedCriteria = 0;
+
+        $stopwords = ['في', 'من', 'على', 'الى', 'عن', 'ان', 'انها', 'انه', 'التي', 'الذي', 'هذا', 'هذه', 'مع', 'او', 'ثم', 'بين', 'بعد', 'قبل', 'عند', 'كان', 'يكون', 'كل', 'بعض', 'لا', 'لم', 'لن', 'ما', 'قد', 'هو', 'هي', 'هم', 'كما', 'لانه', 'لان'];
+
+        foreach ($rubric as $criterion) {
+            $keywords = [];
+            if (is_array($criterion)) {
+                $keywords = array_values(array_filter(array_map(
+                    fn ($k) => MinistryCurriculumCatalog::normalizeArabicForSearch((string) $k),
+                    (array) ($criterion['keywords'] ?? [])
+                )));
+                if (empty($keywords) && ! empty($criterion['label'])) {
+                    $criterion = (string) $criterion['label'];
+                }
+            }
+
+            if (! empty($keywords)) {
+                foreach ($keywords as $kw) {
+                    if ($kw !== '' && str_contains($normalizedAnswer, $kw)) {
+                        $matchedCriteria++;
+                        break;
+                    }
+                }
+            } elseif (is_string($criterion)) {
+                $normCrit = MinistryCurriculumCatalog::normalizeArabicForSearch($criterion);
+                $tokens = array_values(array_filter(
+                    explode(' ', $normCrit),
+                    fn (string $t) => mb_strlen($t) >= 3 && ! in_array($t, $stopwords, true)
+                ));
+                if (! empty($tokens)) {
+                    $hits = 0;
+                    foreach ($tokens as $tok) {
+                        if (str_contains($normalizedAnswer, $tok)) {
+                            $hits++;
+                        }
+                    }
+                    if ($hits >= max(1, (int) ceil(count($tokens) * 0.35))) {
+                        $matchedCriteria++;
+                    }
+                }
+            }
+        }
+
+        // Fallback comparison against modelAnswerAr if no explicit rubric criteria were provided
+        if ($totalCriteria === 0 && ! empty($question['modelAnswerAr'])) {
+            $modelNorm = MinistryCurriculumCatalog::normalizeArabicForSearch((string) $question['modelAnswerAr']);
+            $modelTokens = array_values(array_unique(array_filter(
+                explode(' ', $modelNorm),
+                fn (string $t) => mb_strlen($t) >= 3 && ! in_array($t, $stopwords, true)
+            )));
+            $totalCriteria = max(1, min(4, count($modelTokens)));
+            $hits = 0;
+            foreach ($modelTokens as $tok) {
+                if (str_contains($normalizedAnswer, $tok)) {
+                    $hits++;
+                }
+            }
+            $matchedCriteria = min($totalCriteria, (int) round(($hits / max(1, count($modelTokens))) * $totalCriteria * 1.5));
+        }
+
+        $ratio = $totalCriteria > 0 ? min(1.0, $matchedCriteria / $totalCriteria) : 0.0;
+        $pointsAwarded = round($maxPoints * $ratio * 2) / 2;
+
+        // Small partial credit if student wrote a genuine substantive attempt referencing the model answer
+        if ($pointsAwarded <= 0.0 && mb_strlen($normalizedAnswer) >= 20 && ! empty($question['modelAnswerAr'])) {
+            $modelNorm = MinistryCurriculumCatalog::normalizeArabicForSearch((string) $question['modelAnswerAr']);
+            $modelTokens = array_values(array_unique(array_filter(
+                explode(' ', $modelNorm),
+                fn (string $t) => mb_strlen($t) >= 4 && ! in_array($t, $stopwords, true)
+            )));
+            $overlap = 0;
+            foreach ($modelTokens as $tok) {
+                if (str_contains($normalizedAnswer, $tok)) {
+                    $overlap++;
+                }
+            }
+            if ($overlap >= 2) {
+                $pointsAwarded = min(0.5, (float) $maxPoints);
+            }
+        }
+
+        $pointsAwarded = min((float) $maxPoints, max(0.0, $pointsAwarded));
+        $isCorrect = $pointsAwarded >= ($maxPoints * 0.5);
+
+        $feedbackAr = $matchedCriteria >= $totalCriteria && $totalCriteria > 0
+            ? "ممتاز! غطّت إجابتك المقالية جميع العناصر الأساسية ({$matchedCriteria} من {$totalCriteria}). قارن صياغتك بالإجابة النموذجية أدناه."
+            : ($matchedCriteria > 0
+                ? "إجابة مقالية جيدة جزئياً (غطّيت {$matchedCriteria} من {$totalCriteria} عناصر أساسية) — راجع الإجابة النموذجية أدناه لاستكمال باقي النقاط."
+                : 'تحتاج الإجابة المقالية لمزيد من الدقة وذكر العناصر الأساسية المطلوبة — راجع الإجابة النموذجية أدناه.');
+
+        return [
+            'pointsAwarded' => $pointsAwarded,
+            'isCorrect' => $isCorrect,
+            'feedbackAr' => $feedbackAr,
+        ];
     }
 
     /**
