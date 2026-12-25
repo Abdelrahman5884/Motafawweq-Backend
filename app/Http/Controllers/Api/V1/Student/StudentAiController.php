@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api\V1\Student;
 
 use App\Http\Controllers\Api\BaseApiController;
 use App\Services\V1\Student\StudentAiService;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use RuntimeException;
@@ -34,6 +35,8 @@ class StudentAiController extends BaseApiController
                 $uuid,
                 (int) ($validated['quiz_count'] ?? 5)
             );
+        } catch (HttpResponseException $e) {
+            throw $e;
         } catch (RuntimeException $e) {
             return $this->errorResponse(
                 $e->getMessage() ?: __('messages.ai.service_unavailable'),
@@ -71,6 +74,8 @@ class StudentAiController extends BaseApiController
                 array_key_exists('include_quiz', $validated) ? (bool) $validated['include_quiz'] : true,
                 (int) ($validated['quiz_count'] ?? 5)
             );
+        } catch (HttpResponseException $e) {
+            throw $e;
         } catch (RuntimeException $e) {
             return $this->errorResponse(
                 $e->getMessage() ?: __('messages.ai.service_unavailable'),

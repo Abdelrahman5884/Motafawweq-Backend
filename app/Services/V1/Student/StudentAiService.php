@@ -408,6 +408,8 @@ class StudentAiService extends BaseService
     {
         $meta = is_array($job->meta) ? $job->meta : [];
 
+        $owner = User::find($job->user_id);
+
         return [
             'job' => LessonSpeechToTextService::formatJob($job),
             'source' => $meta['source'] ?? $job->task_type,
@@ -416,6 +418,7 @@ class StudentAiService extends BaseService
             'subjectAr' => $meta['subjectAr'] ?? null,
             'coachReport' => is_array($meta['coachReport'] ?? null) ? $meta['coachReport'] : null,
             'quizQuestions' => is_array($meta['quizQuestions'] ?? null) ? $meta['quizQuestions'] : [],
+            'aiCredits' => $owner ? app(AiCreditService::class)->getCompactWalletForUser($owner) : null,
         ];
     }
 

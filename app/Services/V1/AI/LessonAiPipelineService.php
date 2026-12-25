@@ -285,6 +285,7 @@ class LessonAiPipelineService extends BaseService
             'conceptsCount' => $conceptsCount,
             'durationSeconds' => (int) ($lesson->duration_seconds ?? 0),
             'durationFormatted' => $this->formatSecondsLabel((int) ($lesson->duration_seconds ?? 0)),
+            'aiCredits' => app(AiCreditService::class)->getCompactWalletForUser($teacher),
         ];
     }
 

@@ -302,4 +302,154 @@ class AiCreditsSystemTest extends TestCase
 
         $this->assertSame('rejected', AiCreditPurchase::where('uuid', $purchaseUuid)->value('status'));
     }
+
+    public function test_zero_credits_blocks_real_ai_endpoints_with_402(): void
+    {
+        $student = $this->createActiveUser(UserRole::STUDENT);
+        StudentSubscription::create([
+            'student_id' => $student->id,
+            'plan_tier' => StudentPlanTier::PLUS,
+            'plan_name_ar' => 'باقة الطالب بلس (Plus)',
+            'plan_name_en' => 'Student Plus',
+            'billing_period' => 'monthly',
+            'amount_egp' => 75,
+            'starts_at' => now(),
+            'renews_at' => now()->addDays(30),
+            'status' => 'active',
+        ]);
+
+        // Exhaust all 150 credits on the active Plus plan
+        /** @var AiCreditService $credits */
+        $credits = app(AiCreditService::class);
+        $credits->deductCredits(
+            $student,
+            150.0,
+            'audio_minute',
+            150.0,
+            'استهلاك كامل',
+            'Full usage',
+            'test',
+            'exhaust-student'
+        );
+
+        Sanctum::actingAs($student, ['access']);
+
+        $aiCourse = \App\Models\StudentAiCourse::create([
+            'student_id' => $student->id,
+            'title_ar' => 'فيزياء',
+            'subject_ar' => 'فيزياء',
+        ]);
+
+        // Calling real Smart Lecture AI endpoint must fail immediately with 402 INSUFFICIENT_AI_CREDITS
+        $this->postJson('/api/v1/student/converted-lectures', [
+            'title_ar' => 'محاضرة تجريبية',
+            'ai_course_uuid' => $aiCourse->uuid,
+            'source_url' => 'https://example.com/lecture.mp3',
+        ])
+            ->assertStatus(402)
+            ->assertJsonPath('error_code', 'INSUFFICIENT_AI_CREDITS')
+            ->assertJsonPath('remaining_credits', 0);
+
+        // Teacher with active Plus plan & 0 remaining credits is also hard-stopped with 402 on AI endpoints
+        $teacher = $this->createActiveUser(UserRole::TEACHER);
+        TeacherSubscription::create([
+            'teacher_id' => $teacher->id,
+            'plan_tier' => TeacherPlanTier::PLUS,
+            'plan_name_ar' => 'باقة المعلم بلس (Plus)',
+            'plan_name_en' => 'Teacher Plus',
+            'billing_period' => 'monthly',
+            'amount_egp' => 199,
+            'starts_at' => now(),
+            'renews_at' => now()->addDays(30),
+            'status' => 'active',
+        ]);
+        $credits->deductCredits(
+            $teacher,
+            150.0,
+            'audio_minute',
+            150.0,
+            'استهلاك كامل',
+            'Full usage',
+            'test',
+            'exhaust-teacher'
+        );
+
+        $course = \App\Models\Course::create([
+            'teacher_id' => $teacher->id,
+            'title_ar' => 'فيزياء',
+            'title_en' => 'Physics',
+            'subject_ar' => 'فيزياء',
+            'grade_ar' => '3 ثانوي',
+            'status' => 'published',
+        ]);
+        $lesson = \App\Models\Lesson::create([
+            'course_id' => $course->id,
+            'teacher_id' => $teacher->id,
+            'title_ar' => 'حصة 1',
+            'title_en' => 'Lesson 1',
+            'embed_url' => 'https://example.com/video.mp4',
+            'duration_seconds' => 600,
+            'status' => 'published',
+        ]);
+
+        Sanctum::actingAs($teacher, ['access']);
+        $this->postJson("/api/v1/teacher/workspace/lessons/{$lesson->uuid}/ai/transcribe")
+            ->assertStatus(402)
+            ->assertJsonPath('error_code', 'INSUFFICIENT_AI_CREDITS')
+            ->assertJsonPath('remaining_credits', 0);
+    }
+
+    public function test_super_admin_updating_plan_credits_updates_catalog_and_active_wallets_live(): void
+    {
+        $admin = $this->createActiveUser(UserRole::ADMIN);
+        $student = $this->createActiveUser(UserRole::STUDENT);
+
+        StudentSubscription::create([
+            'student_id' => $student->id,
+            'plan_tier' => StudentPlanTier::PLUS,
+            'plan_name_ar' => 'باقة الطالب بلس (Plus)',
+            'plan_name_en' => 'Student Plus',
+            'billing_period' => 'monthly',
+            'amount_egp' => 75,
+            'starts_at' => now(),
+            'renews_at' => now()->addDays(30),
+            'status' => 'active',
+        ]);
+
+        // Initialize student's wallet (150 credits)
+        Sanctum::actingAs($student, ['access']);
+        $this->getJson('/api/v1/student/billing/credits')
+            ->assertOk()
+            ->assertJsonPath('data.planCreditsTotal', 150)
+            ->assertJsonPath('data.remainingCredits', 150);
+
+        // Super Admin updates Student Plus plan to 225 monthly AI credits
+        $plusPlan = PlatformSubscriptionPlan::where('target_role', 'student')
+            ->where('tier_key', 'plus')
+            ->firstOrFail();
+
+        Sanctum::actingAs($admin, ['access']);
+        $this->putJson("/api/v1/admin/financials/plans/{$plusPlan->uuid}", [
+            'nameAr' => $plusPlan->name_ar,
+            'targetRole' => 'student',
+            'tierKey' => 'plus',
+            'priceEgp' => 75,
+            'termPriceEgp' => 375,
+            'annualPriceEgp' => 750,
+            'monthlyAiCredits' => 225,
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.monthlyAiCredits', 225);
+
+        // Active Plus student's wallet & billing catalog immediately reflect 225 credits
+        Sanctum::actingAs($student, ['access']);
+        $this->getJson('/api/v1/student/billing/credits')
+            ->assertOk()
+            ->assertJsonPath('data.planCreditsTotal', 225)
+            ->assertJsonPath('data.remainingCredits', 225);
+
+        $billing = $this->getJson('/api/v1/student/billing')->assertOk();
+        $plusCard = collect($billing->json('data.plans'))->firstWhere('tier', 'plus');
+        $this->assertEquals(225, $plusCard['monthlyAiCredits']);
+    }
 }

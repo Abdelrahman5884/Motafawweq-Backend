@@ -332,7 +332,69 @@ class AiCreditService extends BaseService
             return $wallet->fresh();
         }
 
+        // Live sync if Super Admin changed monthly_ai_credits on the user's current plan tier
+        if (abs((float) $wallet->plan_credits_total - $monthlyCredits) > 0.001) {
+            $oldTotal = (float) $wallet->plan_credits_total;
+            $updates = [
+                'plan_credits_total' => $monthlyCredits,
+                'plan_credits_used' => min((float) $wallet->plan_credits_used, $monthlyCredits),
+            ];
+            if ($monthlyCredits > $oldTotal) {
+                $updates['warning_80_sent_cycle'] = null;
+                $updates['exhausted_sent_cycle'] = null;
+            }
+            $wallet->update($updates);
+
+            return $wallet->fresh();
+        }
+
         return $wallet;
+    }
+
+    /**
+     * Propagate a Super Admin change to `monthly_ai_credits` immediately to all existing wallets on that role + tier.
+     */
+    public function syncWalletsForPlan(string $role, string $tier, int $newMonthlyCredits): int
+    {
+        $role = strtolower(trim($role));
+        $tier = strtolower(trim($tier));
+        if (! in_array($role, ['student', 'teacher'], true) || ! Schema::hasTable('user_ai_credit_wallets')) {
+            return 0;
+        }
+
+        $safeCredits = max(0, $newMonthlyCredits);
+        $userIds = User::query()
+            ->where('role', $role)
+            ->pluck('id');
+
+        if ($userIds->isEmpty()) {
+            return 0;
+        }
+
+        $wallets = UserAiCreditWallet::query()
+            ->whereIn('user_id', $userIds)
+            ->where('plan_tier', $tier)
+            ->get();
+
+        $updatedCount = 0;
+        foreach ($wallets as $wallet) {
+            $oldTotal = (float) $wallet->plan_credits_total;
+            if (abs($oldTotal - (float) $safeCredits) <= 0.001) {
+                continue;
+            }
+            $updates = [
+                'plan_credits_total' => (float) $safeCredits,
+                'plan_credits_used' => min((float) $wallet->plan_credits_used, (float) $safeCredits),
+            ];
+            if ($safeCredits > $oldTotal) {
+                $updates['warning_80_sent_cycle'] = null;
+                $updates['exhausted_sent_cycle'] = null;
+            }
+            $wallet->update($updates);
+            $updatedCount++;
+        }
+
+        return $updatedCount;
     }
 
     /**
@@ -589,6 +651,24 @@ class AiCreditService extends BaseService
             'alreadyCharged' => false,
             'wallet' => $this->formatCompactWallet($updatedWallet),
         ];
+    }
+
+    /**
+     * Convenience helper returning the synced compact wallet payload for any student/teacher user.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function getCompactWalletForUser(User $user): ?array
+    {
+        if (! $user->isStudent() && ! $user->isTeacher()) {
+            return null;
+        }
+
+        if (! Schema::hasTable('user_ai_credit_wallets')) {
+            return null;
+        }
+
+        return $this->formatCompactWallet($this->getOrSyncWallet($user));
     }
 
     /**

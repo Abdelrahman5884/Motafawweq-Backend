@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1\Student;
 use App\Http\Controllers\Api\BaseApiController;
 use App\Models\StudentConvertedLecture;
 use App\Services\V1\Student\StudentConvertedLectureService;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -166,6 +167,8 @@ class StudentConvertedLectureController extends BaseApiController
                 $files,
                 (bool) ($validated['reanalyze'] ?? false)
             );
+        } catch (HttpResponseException $e) {
+            throw $e;
         } catch (RuntimeException $e) {
             return $this->errorResponse(
                 $e->getMessage() ?: __('messages.ai.service_unavailable'),
@@ -189,6 +192,8 @@ class StudentConvertedLectureController extends BaseApiController
     {
         try {
             $lecture = $this->service->retry($this->authenticatedUser(), $uuid);
+        } catch (HttpResponseException $e) {
+            throw $e;
         } catch (RuntimeException $e) {
             return $this->errorResponse(
                 $e->getMessage() ?: __('messages.ai.service_unavailable'),
@@ -221,6 +226,8 @@ class StudentConvertedLectureController extends BaseApiController
                 (int) ($validated['quiz_count'] ?? 5),
                 $languageMode
             );
+        } catch (HttpResponseException $e) {
+            throw $e;
         } catch (RuntimeException $e) {
             return $this->errorResponse(
                 $e->getMessage() ?: __('messages.ai.service_unavailable'),
@@ -253,6 +260,8 @@ class StudentConvertedLectureController extends BaseApiController
                 (bool) ($validated['polish_transcript'] ?? true),
                 $languageMode
             );
+        } catch (HttpResponseException $e) {
+            throw $e;
         } catch (RuntimeException $e) {
             return $this->errorResponse(
                 $e->getMessage() ?: __('messages.ai.service_unavailable'),

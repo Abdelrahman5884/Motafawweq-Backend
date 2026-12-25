@@ -15,6 +15,7 @@ use App\Services\V1\AI\AiMicroserviceClient;
 use App\Services\V1\AI\LessonAiPipelineService;
 use App\Services\V1\AI\LessonSpeechToTextService;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
@@ -676,6 +677,8 @@ class StudentConvertedLectureService extends BaseService
                     (int) config('ai.llm.default_quiz_count', 5),
                     $explanationLanguage
                 );
+            } catch (HttpResponseException $e) {
+                throw $e;
             } catch (RuntimeException $e) {
                 Log::warning('Student combined sources AI analysis dispatch failed', [
                     'lecture_uuid' => $lecture->uuid,
@@ -2173,6 +2176,10 @@ class StudentConvertedLectureService extends BaseService
             $base['topics'] = $l->topics ?? [];
             $base['mindmap'] = $l->mindmap;
             $base['quizQuestions'] = $l->quiz_questions ?? [];
+            $owner = User::find($l->student_id);
+            if ($owner) {
+                $base['aiCredits'] = app(AiCreditService::class)->getCompactWalletForUser($owner);
+            }
         }
 
         return $base;

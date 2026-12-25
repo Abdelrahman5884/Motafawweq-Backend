@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api\V1\Teacher;
 use App\Http\Controllers\Api\BaseApiController;
 use App\Services\V1\AI\LessonAiPipelineService;
 use App\Services\V1\AI\LessonSpeechToTextService;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use RuntimeException;
@@ -75,6 +76,8 @@ class TeacherLessonAiController extends BaseApiController
                 $validated['language'] ?? null,
                 (bool) ($validated['force'] ?? false)
             );
+        } catch (HttpResponseException $e) {
+            throw $e;
         } catch (RuntimeException $e) {
             return $this->errorResponse(
                 $e->getMessage() ?: __('messages.ai.service_unavailable'),
@@ -125,6 +128,8 @@ class TeacherLessonAiController extends BaseApiController
                 (bool) ($validated['force'] ?? false),
                 $explanationLang
             );
+        } catch (HttpResponseException $e) {
+            throw $e;
         } catch (RuntimeException $e) {
             return $this->errorResponse(
                 $e->getMessage() ?: __('messages.ai.service_unavailable'),
@@ -160,6 +165,8 @@ class TeacherLessonAiController extends BaseApiController
                 ['chapters'],
                 (bool) ($validated['force'] ?? true)
             );
+        } catch (HttpResponseException $e) {
+            throw $e;
         } catch (RuntimeException $e) {
             return $this->errorResponse(
                 $e->getMessage() ?: __('messages.ai.service_unavailable'),
@@ -191,6 +198,8 @@ class TeacherLessonAiController extends BaseApiController
                 ['concept_graph'],
                 (bool) ($validated['force'] ?? true)
             );
+        } catch (HttpResponseException $e) {
+            throw $e;
         } catch (RuntimeException $e) {
             return $this->errorResponse(
                 $e->getMessage() ?: __('messages.ai.service_unavailable'),
@@ -232,6 +241,8 @@ class TeacherLessonAiController extends BaseApiController
                 (bool) ($validated['force'] ?? true),
                 $languageMode
             );
+        } catch (HttpResponseException $e) {
+            throw $e;
         } catch (RuntimeException $e) {
             return $this->errorResponse(
                 $e->getMessage() ?: __('messages.ai.service_unavailable'),
