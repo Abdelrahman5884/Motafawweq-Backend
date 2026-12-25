@@ -854,6 +854,13 @@ class AdminFinancialService extends BaseService
             $data['monthly_ai_credits'] = 0;
         }
 
+        if (array_key_exists('monthly_ai_credits', $data) && ! \Illuminate\Support\Facades\Schema::hasColumn('platform_subscription_plans', 'monthly_ai_credits')) {
+            throw ValidationException::withMessages([
+                'monthly_ai_credits' => ['عمود الكريدت غير موجود في قاعدة البيانات بعد. يرجى تشغيل php artisan migrate على السيرفر أولاً.'],
+            ]);
+        }
+
+        $beforeCredits = (int) ($plan->monthly_ai_credits ?? 0);
         $beforePrice = (float) $plan->price_egp;
         $allowed = [
             'target_role', 'tier_key', 'name_ar', 'name_en', 'billing_cycle',
@@ -863,6 +870,23 @@ class AdminFinancialService extends BaseService
 
         $promoFields = $this->sanitizePlanPromotionFields($data, $plan);
         $plan->fill(array_merge(array_intersect_key($data, array_flip($allowed)), $promoFields));
+
+        $afterCredits = (int) ($plan->monthly_ai_credits ?? 0);
+        if ($effectiveRole !== 'center' && $beforeCredits > 0 && $afterCredits !== $beforeCredits) {
+            if (is_array($plan->features_ar)) {
+                $plan->features_ar = array_values(array_map(
+                    fn ($line) => is_string($line) ? str_replace("{$beforeCredits} كريدت", "{$afterCredits} كريدت", $line) : $line,
+                    $plan->features_ar
+                ));
+            }
+            if (is_array($plan->features_en)) {
+                $plan->features_en = array_values(array_map(
+                    fn ($line) => is_string($line) ? str_ireplace("{$beforeCredits} AI credits", "{$afterCredits} AI credits", $line) : $line,
+                    $plan->features_en
+                ));
+            }
+        }
+
         $plan->forceFill(['updated_by' => $admin->id])->save();
         $this->settingsService->bumpCacheEpoch();
 
