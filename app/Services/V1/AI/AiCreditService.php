@@ -9,6 +9,7 @@ use App\Enums\TeacherNotificationType;
 use App\Enums\UserRole;
 use App\Models\AiCreditPurchase;
 use App\Models\AiCreditTransaction;
+use App\Models\AiProcessingJob;
 use App\Models\DiscountCoupon;
 use App\Models\PlatformSubscriptionPlan;
 use App\Models\StudentInvoice;
@@ -54,6 +55,8 @@ class AiCreditService extends BaseService
     public const MIN_AI_ACTION_CREDITS = 0.13;
 
     public const WARNING_THRESHOLD_PERCENT = 80.0;
+
+    public const MAX_CONCURRENT_AI_JOBS = 5;
 
     public const PLAN_MONTHLY_CREDITS = [
         'student' => [
@@ -451,25 +454,32 @@ class AiCreditService extends BaseService
     }
 
     /**
-     * Quick check whether a user currently has any available AI credits (plan or purchased extra).
+     * Quick check whether a user currently has an active paid plan AND available AI credits.
+     * SECURITY: Fails closed if schema is missing, user is Center, or user is on Free tier.
      */
     public function hasAvailableCredits(User $user): bool
     {
-        if ($user->isCenter()) {
+        if (! $user->isStudent() && ! $user->isTeacher()) {
             return false;
         }
 
         if (! Schema::hasTable('user_ai_credit_wallets')) {
-            return true;
+            return false;
+        }
+
+        $planInfo = $this->resolveUserPlanInfo($user);
+        if (! in_array($planInfo['tier'], ['plus', 'pro'], true)) {
+            return false;
         }
 
         $wallet = $this->getOrSyncWallet($user);
 
-        return $wallet->totalRemainingCredits() > 0.0;
+        return $wallet->totalRemainingCredits() >= self::MIN_AI_ACTION_CREDITS;
     }
 
     /**
-     * Enforce hard stop at credit limit BEFORE launching any AI processing job.
+     * Enforce fail-closed hard stop at plan & credit limits BEFORE launching any AI processing job.
+     * Also guards against concurrent multi-tab credit-drain race conditions.
      *
      * @throws HttpResponseException
      */
@@ -483,24 +493,99 @@ class AiCreditService extends BaseService
             ], Response::HTTP_FORBIDDEN));
         }
 
+        if (! $user->isStudent() && ! $user->isTeacher()) {
+            throw new HttpResponseException(response()->json([
+                'success' => false,
+                'message' => __('messages.forbidden'),
+                'error_code' => 'FORBIDDEN',
+            ], Response::HTTP_FORBIDDEN));
+        }
+
+        // Fail closed if credits migration hasn't been applied
+        if (! Schema::hasTable('user_ai_credit_wallets')) {
+            throw new HttpResponseException(response()->json([
+                'success' => false,
+                'message' => 'نظام كريدت الذكاء الاصطناعي غير مهيأ على الخادم حالياً.',
+                'error_code' => 'AI_CREDITS_UNAVAILABLE',
+            ], Response::HTTP_SERVICE_UNAVAILABLE));
+        }
+
+        // Defense-in-depth: AI features strictly require an active paid Plus or Pro subscription
+        $planInfo = $this->resolveUserPlanInfo($user);
+        if (! in_array($planInfo['tier'], ['plus', 'pro'], true)) {
+            $rolePath = $user->isTeacher() ? '/teacher/billing?plan=plus' : '/student/billing?plan=plus';
+            $isEn = app()->getLocale() === 'en';
+
+            throw new HttpResponseException(response()->json([
+                'success' => false,
+                'message' => $isEn
+                    ? 'AI tools require an active Plus or Pro subscription with AI credits.'
+                    : 'أدوات الذكاء الاصطناعي تتطلب اشتراكاً نشطاً في باقة بلس (Plus) أو برو (Pro) مع رصيد كريدت.',
+                'error_code' => 'SUBSCRIPTION_REQUIRED',
+                'current_plan' => $planInfo['tier'],
+                'required_plan' => 'plus',
+                'billing_url' => $rolePath,
+            ], Response::HTTP_FORBIDDEN));
+        }
+
         $wallet = $this->getOrSyncWallet($user);
-        $remaining = $wallet->totalRemainingCredits();
         $required = max(self::MIN_AI_ACTION_CREDITS, round($estimatedCredits, 2));
 
-        if ($remaining <= 0.0 || $remaining + 0.001 < $required) {
-            $rolePath = $user->isTeacher() ? '/teacher/billing' : '/student/billing';
+        // Account for in-flight AI jobs to close concurrent multi-tab credit-drain attacks
+        $activeJobsCount = 0;
+        $reservedCredits = 0.0;
+        if (Schema::hasTable('ai_processing_jobs')) {
+            $inFlightJobs = AiProcessingJob::query()
+                ->where('user_id', $user->id)
+                ->whereIn('status', [AiProcessingJob::STATUS_QUEUED, AiProcessingJob::STATUS_PROCESSING])
+                ->where('created_at', '>=', now()->subMinutes(20))
+                ->get(['id', 'lesson_id', 'converted_lecture_id', 'duration_seconds', 'word_count', 'meta']);
+
+            $activeJobsCount = $inFlightJobs->count();
+            foreach ($inFlightJobs as $inFlight) {
+                $metaEst = is_array($inFlight->meta)
+                    ? ($inFlight->meta['estimatedCredits'] ?? $inFlight->meta['estimated_credits'] ?? null)
+                    : null;
+                $est = $metaEst !== null
+                    ? (float) $metaEst
+                    : ((int) ($inFlight->duration_seconds ?? 0) > 0
+                        ? self::calculateAudioCredits((int) $inFlight->duration_seconds)
+                        : self::MIN_AI_ACTION_CREDITS);
+                $reservedCredits += max(self::MIN_AI_ACTION_CREDITS, $est);
+            }
+        }
+
+        // Prevent concurrent GPU/credit DoS (max 5 active AI jobs per user at once)
+        if ($activeJobsCount >= self::MAX_CONCURRENT_AI_JOBS) {
+            $isEn = app()->getLocale() === 'en';
+            throw new HttpResponseException(response()->json([
+                'success' => false,
+                'message' => $isEn
+                    ? 'You already have active AI jobs processing. Please wait for them to finish before starting another.'
+                    : 'لديك عمليات ذكاء اصطناعي قيد المعالجة حالياً. يرجى انتظار اكتمالها قبل بدء عملية جديدة.',
+                'error_code' => 'TOO_MANY_CONCURRENT_AI_JOBS',
+                'ai_credits' => $this->formatCompactWallet($wallet),
+            ], Response::HTTP_TOO_MANY_REQUESTS));
+        }
+
+        $remaining = $wallet->totalRemainingCredits();
+        $effectiveAvailable = max(0.0, round($remaining - $reservedCredits, 2));
+
+        if ($remaining <= 0.0 || $effectiveAvailable + 0.001 < $required) {
+            $rolePath = $user->isTeacher() ? '/teacher/billing?topup=1' : '/student/billing?topup=1';
             $isEn = app()->getLocale() === 'en';
             $message = $remaining <= 0.0
                 ? ($isEn
-                    ? 'You have reached 100% of your AI credit limit. Purchase an extra credit pack or upgrade your plan to continue.'
-                    : 'لقد استهلكت 100% من رصيد الكريدت المتاح للذكاء الاصطناعي. قم بشراء باقة كريدت إضافية أو ترقية باقتك للمتابعة.')
+                    ? 'You have 0 AI credits remaining. Purchase an extra credit pack or upgrade your plan to continue.'
+                    : 'رصيدك من كريدت الذكاء الاصطناعي انتهى (0 كريدت متبقٍ). اشحن كريدت إضافي لباقتك أو رقّ باقتك للمتابعة.')
                 : ($isEn
-                    ? "Insufficient AI credits ({$remaining} remaining, {$required} required). Purchase an extra credit pack or upgrade your plan."
-                    : "رصيد الكريدت غير كافٍ لهذه العملية (المتبقي {$remaining} كريدت والمطلوب {$required} كريدت). قم بشراء كريدت إضافي أو ترقية باقتك.");
+                    ? "Insufficient AI credits ({$effectiveAvailable} available, {$required} required). Add extra credits or upgrade your plan."
+                    : "رصيد الكريدت غير كافٍ لهذه العملية (المتاح {$effectiveAvailable} كريدت والمطلوب {$required} كريدت). اشحن كريدت إضافي أو رقّ باقتك.");
 
             $this->logSecurityEvent('ai.credits.hard_stop', [
                 'user_id' => $user->id,
                 'remaining_credits' => $remaining,
+                'reserved_credits' => $reservedCredits,
                 'required_credits' => $required,
                 'plan_tier' => $wallet->plan_tier,
                 'action' => $actionAr,
@@ -511,6 +596,7 @@ class AiCreditService extends BaseService
                 'message' => $message,
                 'error_code' => 'INSUFFICIENT_AI_CREDITS',
                 'remaining_credits' => $remaining,
+                'available_credits' => $effectiveAvailable,
                 'required_credits' => $required,
                 'usage_percent' => $wallet->usagePercent(),
                 'billing_url' => $rolePath,

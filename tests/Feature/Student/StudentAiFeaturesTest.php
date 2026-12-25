@@ -507,9 +507,11 @@ class StudentAiFeaturesTest extends TestCase
         $aiCourseUuid = $aiCourseRes->json('data.id');
 
         // 1. Upload Video + 2 Whiteboard Images + PDF in ONE combined request!
+        $validPngBytes = (string) base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', true);
+        $validJpgBytes = (string) base64_decode('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////wgALCAABAAEBAREA/8QAFBABAAAAAAAAAAAAAAAAAAAAAP/aAAgBAQABPxA=', true);
         $video = UploadedFile::fake()->create('lecture.mp4', 500, 'video/mp4');
-        $img1 = UploadedFile::fake()->create('whiteboard-1.png', 100, 'image/png');
-        $img2 = UploadedFile::fake()->create('notes-2.jpg', 120, 'image/jpeg');
+        $img1 = UploadedFile::fake()->createWithContent('whiteboard-1.png', $validPngBytes);
+        $img2 = UploadedFile::fake()->createWithContent('notes-2.jpg', $validJpgBytes);
         $pdf = UploadedFile::fake()->create('summary.pdf', 80, 'application/pdf');
 
         $res = $this->post('/api/v1/student/converted-lectures', [
@@ -538,7 +540,8 @@ class StudentAiFeaturesTest extends TestCase
         $this->assertStringContainsString('V = I * R', $transcriptTexts);
 
         // 2. Add another whiteboard image AFTER creation + trigger AI re-analysis
-        $extraImg = UploadedFile::fake()->create('whiteboard-extra.webp', 90, 'image/webp');
+        $validWebpBytes = (string) base64_decode('UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=', true);
+        $extraImg = UploadedFile::fake()->createWithContent('whiteboard-extra.webp', $validWebpBytes);
         $addRes = $this->post("/api/v1/student/converted-lectures/{$lectureId}/attachments", [
             'files' => [$extraImg],
             'reanalyze' => true,

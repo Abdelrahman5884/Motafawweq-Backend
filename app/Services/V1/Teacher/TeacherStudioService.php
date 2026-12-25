@@ -16,6 +16,7 @@ use App\Repositories\Contracts\CourseRepositoryInterface;
 use App\Repositories\Contracts\LessonRepositoryInterface;
 use App\Services\BaseService;
 use App\Services\StorageService;
+use App\Services\V1\AI\AiCreditService;
 use App\Services\V1\Student\StudentNotificationService;
 use finfo;
 use Illuminate\Database\Eloquent\Collection;
@@ -47,13 +48,16 @@ class TeacherStudioService extends BaseService
     {
         $planTier = $this->billingService->resolveActivePlanTier($teacher);
         $activeLessonsCount = Lesson::where('teacher_id', $teacher->id)->count();
+        $creditService = app(AiCreditService::class);
+        $canUseAi = $planTier->allowsAiFeatures() && $creditService->hasAvailableCredits($teacher);
 
         return [
             'total' => $filteredTotal,
             'activeLessonsCount' => $activeLessonsCount,
             'maxLessons' => $planTier->maxLessons(),
             'planTier' => $planTier->value,
-            'allowsAi' => $planTier->allowsAiFeatures(),
+            'allowsAi' => $canUseAi,
+            'aiCredits' => $creditService->getCompactWalletForUser($teacher),
         ];
     }
 
@@ -74,7 +78,23 @@ class TeacherStudioService extends BaseService
             $course = $this->courseRepository->findByUuidForTeacher($courseUuid, $teacher);
         }
 
+        $planTier = $this->billingService->resolveActivePlanTier($teacher);
         $canUseAi = $this->teacherCanUseAi($teacher);
+
+        // If a teacher explicitly requests AI processing while on a paid plan with 0 credits, hard-stop with 402
+        $rawAiReq = $data['ai_features_requested'] ?? $data['aiFeatures'] ?? null;
+        $explicitlyRequestedAi = is_array($rawAiReq) && (
+            ! empty($rawAiReq['speechToText']) || ! empty($rawAiReq['speech_to_text'])
+            || ! empty($rawAiReq['conceptGraph']) || ! empty($rawAiReq['concept_graph'])
+            || ! empty($rawAiReq['chapterIndexing']) || ! empty($rawAiReq['chapter_indexing'])
+        );
+        if ($explicitlyRequestedAi && $planTier->allowsAiFeatures() && ! $canUseAi) {
+            app(AiCreditService::class)->assertCanStartAi(
+                $teacher,
+                AiCreditService::MIN_AI_ACTION_CREDITS,
+                'teacher_studio_create_ai_lesson'
+            );
+        }
 
         $created = $this->transaction(function () use ($teacher, $data, $course, $canUseAi) {
             $titleAr = trim((string) ($data['title_ar'] ?? $data['titleAr'] ?? $data['title'] ?? ''));
@@ -183,7 +203,23 @@ class TeacherStudioService extends BaseService
             }
         }
 
+        $planTier = $this->billingService->resolveActivePlanTier($teacher);
         $canUseAi = $this->teacherCanUseAi($teacher);
+
+        // If a teacher explicitly requests AI processing while on a paid plan with 0 credits, hard-stop with 402
+        $rawAiReq = $data['ai_features_requested'] ?? $data['aiFeatures'] ?? null;
+        $explicitlyRequestedAi = is_array($rawAiReq) && (
+            ! empty($rawAiReq['speechToText']) || ! empty($rawAiReq['speech_to_text'])
+            || ! empty($rawAiReq['conceptGraph']) || ! empty($rawAiReq['concept_graph'])
+            || ! empty($rawAiReq['chapterIndexing']) || ! empty($rawAiReq['chapter_indexing'])
+        );
+        if ($explicitlyRequestedAi && $planTier->allowsAiFeatures() && ! $canUseAi) {
+            app(AiCreditService::class)->assertCanStartAi(
+                $teacher,
+                AiCreditService::MIN_AI_ACTION_CREDITS,
+                'teacher_studio_create_ai_lesson'
+            );
+        }
 
         $updated = $this->transaction(function () use ($lesson, $data, $hasCourseUpdate, $course, $canUseAi) {
             $oldCourseId = $lesson->course_id;
@@ -776,7 +812,8 @@ class TeacherStudioService extends BaseService
 
     protected function teacherCanUseAi(User $teacher): bool
     {
-        return $this->billingService->resolveActivePlanTier($teacher)->allowsAiFeatures();
+        return $this->billingService->resolveActivePlanTier($teacher)->allowsAiFeatures()
+            && app(AiCreditService::class)->hasAvailableCredits($teacher);
     }
 
     protected function syncCourseLessonsCount(?int $courseId): void

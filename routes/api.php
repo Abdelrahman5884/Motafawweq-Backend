@@ -402,7 +402,7 @@ Route::prefix('v1')->group(function () {
                 Route::get('/converted-lectures', [StudentConvertedLectureController::class, 'index'])
                     ->middleware(['throttle:student-read', 'student.plan:converted_lectures']);
                 Route::post('/converted-lectures', [StudentConvertedLectureController::class, 'store'])
-                    ->middleware(['throttle:student-uploads', 'idempotent', 'student.plan:converted_lectures']);
+                    ->middleware(['throttle:student-uploads', 'idempotent', 'student.plan:converted_lectures', 'ai.credits']);
                 Route::patch('/converted-lectures/{uuid}/course', [StudentConvertedLectureController::class, 'assignCourse'])
                     ->whereUuid('uuid')
                     ->middleware(['throttle:student-write', 'student.plan:converted_lectures']);
@@ -414,19 +414,19 @@ Route::prefix('v1')->group(function () {
                     ->middleware(['throttle:student-read', 'student.plan:converted_lectures']);
                 Route::post('/converted-lectures/{uuid}/retry', [StudentConvertedLectureController::class, 'retry'])
                     ->whereUuid('uuid')
-                    ->middleware(['throttle:ai-stt', 'student.plan:converted_lectures']);
+                    ->middleware(['throttle:ai-stt', 'student.plan:converted_lectures', 'ai.credits']);
                 Route::post('/converted-lectures/{uuid}/attachments', [StudentConvertedLectureController::class, 'addAttachments'])
                     ->whereUuid('uuid')
-                    ->middleware(['throttle:student-uploads', 'student.plan:converted_lectures']);
+                    ->middleware(['throttle:student-uploads', 'student.plan:converted_lectures', 'ai.credits:conditional_reanalyze']);
                 Route::delete('/converted-lectures/{uuid}/attachments/{attachmentId}', [StudentConvertedLectureController::class, 'destroyAttachment'])
                     ->whereUuid(['uuid', 'attachmentId'])
                     ->middleware(['throttle:student-write', 'student.plan:converted_lectures']);
                 Route::post('/converted-lectures/{uuid}/quiz', [StudentConvertedLectureController::class, 'generateQuiz'])
                     ->whereUuid('uuid')
-                    ->middleware(['throttle:ai-stt', 'student.plan:converted_lectures']);
+                    ->middleware(['throttle:ai-stt', 'student.plan:converted_lectures', 'ai.credits']);
                 Route::post('/converted-lectures/{uuid}/explain', [StudentConvertedLectureController::class, 'generateExplanation'])
                     ->whereUuid('uuid')
-                    ->middleware(['throttle:ai-stt', 'student.plan:converted_lectures']);
+                    ->middleware(['throttle:ai-stt', 'student.plan:converted_lectures', 'ai.credits']);
                 Route::delete('/converted-lectures/{uuid}', [StudentConvertedLectureController::class, 'destroy'])
                     ->whereUuid('uuid')
                     ->middleware(['throttle:student-write', 'student.plan:converted_lectures']);
@@ -437,11 +437,11 @@ Route::prefix('v1')->group(function () {
                         ->middleware(['throttle:student-read', 'student.plan:quizzes']);
                     Route::post('/lessons/{uuid}/quiz', [StudentAiController::class, 'generateLessonQuiz'])
                         ->whereUuid('uuid')
-                        ->middleware(['throttle:ai-stt', 'student.plan:quizzes']);
+                        ->middleware(['throttle:ai-stt', 'student.plan:quizzes', 'ai.credits']);
                     Route::get('/weak-areas/latest', [StudentAiController::class, 'latestWeakAreaDiagnosis'])
                         ->middleware(['throttle:student-read', 'student.plan:weak_areas']);
                     Route::post('/weak-areas/diagnose', [StudentAiController::class, 'diagnoseWeakAreas'])
-                        ->middleware(['throttle:ai-stt', 'student.plan:weak_areas']);
+                        ->middleware(['throttle:ai-stt', 'student.plan:weak_areas', 'ai.credits']);
                     Route::get('/jobs/{uuid}', [StudentAiController::class, 'jobStatus'])
                         ->whereUuid('uuid')
                         ->middleware(['throttle:student-read', 'student.plan:quizzes']);
@@ -1005,19 +1005,19 @@ Route::prefix('v1')->group(function () {
                         ->middleware('teacher.plan:ai');
                     Route::post('/lessons/{uuid}/ai/transcribe', [TeacherLessonAiController::class, 'transcribe'])
                         ->whereUuid('uuid')
-                        ->middleware(['teacher.plan:ai', 'throttle:ai-stt']);
+                        ->middleware(['teacher.plan:ai', 'ai.credits', 'throttle:ai-stt']);
                     Route::post('/lessons/{uuid}/ai/process', [TeacherLessonAiController::class, 'process'])
                         ->whereUuid('uuid')
-                        ->middleware(['teacher.plan:ai', 'throttle:ai-stt']);
+                        ->middleware(['teacher.plan:ai', 'ai.credits', 'throttle:ai-stt']);
                     Route::post('/lessons/{uuid}/ai/chapters', [TeacherLessonAiController::class, 'generateChapters'])
                         ->whereUuid('uuid')
-                        ->middleware(['teacher.plan:ai', 'throttle:ai-stt']);
+                        ->middleware(['teacher.plan:ai', 'ai.credits', 'throttle:ai-stt']);
                     Route::post('/lessons/{uuid}/ai/concept-graph', [TeacherLessonAiController::class, 'generateConceptGraph'])
                         ->whereUuid('uuid')
-                        ->middleware(['teacher.plan:ai', 'throttle:ai-stt']);
+                        ->middleware(['teacher.plan:ai', 'ai.credits', 'throttle:ai-stt']);
                     Route::post('/lessons/{uuid}/ai/explain', [TeacherLessonAiController::class, 'generateExplanation'])
                         ->whereUuid('uuid')
-                        ->middleware(['teacher.plan:ai', 'throttle:ai-stt']);
+                        ->middleware(['teacher.plan:ai', 'ai.credits', 'throttle:ai-stt']);
                 });
 
                 // Stage 7 & 8: Study Groups, Schedule & Student Roster

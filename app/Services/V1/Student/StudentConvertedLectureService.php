@@ -909,7 +909,18 @@ class StudentConvertedLectureService extends BaseService
         $mime = strtolower((string) $file->getMimeType());
         $ext = strtolower((string) $file->getClientOriginalExtension());
 
-        // SECURITY (H-2): Explicitly block active web content & SVG regardless of extension
+        // SECURITY (H-2): Explicitly block dangerous extensions & active web content regardless of spoofed MIME/extension
+        $blockedExtensions = [
+            'php', 'phtml', 'phar', 'php5', 'php7', 'js', 'mjs', 'cjs',
+            'html', 'htm', 'xhtml', 'svg', 'svgz', 'xml', 'xsl',
+            'exe', 'dll', 'sh', 'bash', 'bat', 'cmd', 'ps1', 'htaccess',
+        ];
+        if (in_array($ext, $blockedExtensions, true)) {
+            throw ValidationException::withMessages([
+                'files' => ['امتداد الملف غير مسموح به أمنياً.'],
+            ]);
+        }
+
         $blockedMimes = [
             'image/svg+xml',
             'image/svg',
@@ -956,6 +967,21 @@ class StudentConvertedLectureService extends BaseService
         }
 
         if (in_array($ext, self::ALLOWED_IMAGE_EXTENSIONS, true) && str_starts_with($mime, 'image/')) {
+            $realPath = $file->getRealPath();
+            if ($realPath && is_file($realPath)) {
+                if (in_array($ext, ['heic', 'heif'], true)) {
+                    $header = (string) @file_get_contents($realPath, false, null, 0, 16);
+                    if (strlen($header) < 12 || substr($header, 4, 4) !== 'ftyp') {
+                        throw ValidationException::withMessages([
+                            'files' => ['ملف الصورة غير صالح أو تالف أمنياً.'],
+                        ]);
+                    }
+                } elseif (@getimagesize($realPath) === false) {
+                    throw ValidationException::withMessages([
+                        'files' => ['ملف الصورة غير صالح أو تالف أمنياً.'],
+                    ]);
+                }
+            }
             $kind = 'image';
             $safeExt = $ext;
         } elseif (in_array($ext, ['mp4', 'mkv', 'mov', 'avi', 'webm'], true) && str_starts_with($mime, 'video/')) {
@@ -1281,6 +1307,13 @@ class StudentConvertedLectureService extends BaseService
         if ($scheme !== 'https' || $host === '') {
             throw ValidationException::withMessages([
                 'embed_url' => ['يرجى إدخال رابط HTTPS صحيح (مثل رابط يوتيوب أو فيميو).'],
+            ]);
+        }
+
+        // Block credentials in URL (user:pass@host) and non-HTTPS ports
+        if (! empty($parsed['user']) || ! empty($parsed['pass']) || (! empty($parsed['port']) && (int) $parsed['port'] !== 443)) {
+            throw ValidationException::withMessages([
+                'embed_url' => ['الرابط المدخل غير مسموح به أمنياً.'],
             ]);
         }
 

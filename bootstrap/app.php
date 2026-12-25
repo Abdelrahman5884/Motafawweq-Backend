@@ -9,6 +9,7 @@ use App\Http\Middleware\CheckTeacherPlan;
 use App\Http\Middleware\CheckTeacherPlanQuota;
 use App\Http\Middleware\EnsureAccountIsActive;
 use App\Http\Middleware\EnsureEmailIsVerified;
+use App\Http\Middleware\EnsureHasAiCredits;
 use App\Http\Middleware\EnsureIdempotency;
 use App\Http\Middleware\ForceJsonResponse;
 use App\Http\Middleware\SanitizeInput;
@@ -23,6 +24,7 @@ use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Exceptions\ThrottleRequestsException;
+use Illuminate\Http\Middleware\TrustProxies;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -45,7 +47,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         // Trust reverse proxies from cached config('app.trusted_proxies') — safe under `php artisan config:cache`
         $middleware->replace(
-            \Illuminate\Http\Middleware\TrustProxies::class,
+            TrustProxies::class,
             TrustConfiguredProxies::class
         );
 
@@ -70,6 +72,7 @@ return Application::configure(basePath: dirname(__DIR__))
             'student.plan' => CheckStudentPlan::class,
             'center.plan' => CheckCenterPlan::class,
             'center.quota' => CheckCenterPlanQuota::class,
+            'ai.credits' => EnsureHasAiCredits::class,
             'idempotent' => EnsureIdempotency::class,
         ]);
     })

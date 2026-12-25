@@ -384,6 +384,8 @@ class StudentConvertedLectureController extends BaseApiController
             'Content-Type' => $mimeType,
             'Content-Disposition' => $disposition,
             'X-Content-Type-Options' => 'nosniff',
+            'X-Frame-Options' => 'DENY',
+            'Content-Security-Policy' => "sandbox; default-src 'none';",
             'Cache-Control' => 'private, max-age=3600',
         ];
 

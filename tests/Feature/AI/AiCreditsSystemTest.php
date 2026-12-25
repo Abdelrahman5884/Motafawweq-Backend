@@ -8,14 +8,19 @@ use App\Enums\TeacherPlanTier;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Models\AiCreditPurchase;
-use App\Models\AiCreditTransaction;
+use App\Models\AiProcessingJob;
+use App\Models\Course;
+use App\Models\Lesson;
 use App\Models\PlatformSubscriptionPlan;
+use App\Models\StudentAiCourse;
+use App\Models\StudentConvertedLecture;
 use App\Models\StudentSubscription;
 use App\Models\TeacherSubscription;
 use App\Models\User;
 use App\Models\UserAiCreditWallet;
 use App\Services\V1\AI\AiCreditService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Laravel\Sanctum\Sanctum;
@@ -169,7 +174,7 @@ class AiCreditsSystemTest extends TestCase
         try {
             $credits->assertCanStartAi($teacher, 1.0, 'test_action');
             $this->fail('Expected hard stop HttpResponseException was not thrown.');
-        } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
+        } catch (HttpResponseException $e) {
             $this->assertSame(402, $e->getResponse()->getStatusCode());
             $payload = json_decode((string) $e->getResponse()->getContent(), true);
             $this->assertSame('INSUFFICIENT_AI_CREDITS', $payload['error_code']);
@@ -334,7 +339,7 @@ class AiCreditsSystemTest extends TestCase
 
         Sanctum::actingAs($student, ['access']);
 
-        $aiCourse = \App\Models\StudentAiCourse::create([
+        $aiCourse = StudentAiCourse::create([
             'student_id' => $student->id,
             'title_ar' => 'فيزياء',
             'subject_ar' => 'فيزياء',
@@ -374,7 +379,7 @@ class AiCreditsSystemTest extends TestCase
             'exhaust-teacher'
         );
 
-        $course = \App\Models\Course::create([
+        $course = Course::create([
             'teacher_id' => $teacher->id,
             'title_ar' => 'فيزياء',
             'title_en' => 'Physics',
@@ -382,7 +387,7 @@ class AiCreditsSystemTest extends TestCase
             'grade_ar' => '3 ثانوي',
             'status' => 'published',
         ]);
-        $lesson = \App\Models\Lesson::create([
+        $lesson = Lesson::create([
             'course_id' => $course->id,
             'teacher_id' => $teacher->id,
             'title_ar' => 'حصة 1',
@@ -451,5 +456,226 @@ class AiCreditsSystemTest extends TestCase
         $billing = $this->getJson('/api/v1/student/billing')->assertOk();
         $plusCard = collect($billing->json('data.plans'))->firstWhere('tier', 'plus');
         $this->assertEquals(225, $plusCard['monthlyAiCredits']);
+    }
+
+    public function test_middleware_blocks_zero_credit_student_before_creating_any_lecture_record(): void
+    {
+        $student = $this->createActiveUser(UserRole::STUDENT);
+        StudentSubscription::create([
+            'student_id' => $student->id,
+            'plan_tier' => StudentPlanTier::PLUS,
+            'plan_name_ar' => 'باقة الطالب بلس (Plus)',
+            'plan_name_en' => 'Student Plus',
+            'billing_period' => 'monthly',
+            'amount_egp' => 75,
+            'starts_at' => now(),
+            'renews_at' => now()->addDays(30),
+            'status' => 'active',
+        ]);
+
+        /** @var AiCreditService $credits */
+        $credits = app(AiCreditService::class);
+        $credits->deductCredits(
+            $student,
+            150.0,
+            'audio_minute',
+            150.0,
+            'استهلاك كامل',
+            'Full usage',
+            'test',
+            'exhaust-middleware-student'
+        );
+
+        Sanctum::actingAs($student, ['access']);
+
+        $this->postJson('/api/v1/student/converted-lectures', [
+            'title_ar' => 'محاضرة بدون رصيد',
+            'embed_url' => 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+        ])
+            ->assertStatus(402)
+            ->assertJsonPath('error_code', 'INSUFFICIENT_AI_CREDITS')
+            ->assertJsonPath('remaining_credits', 0);
+
+        // Middleware MUST fail closed before any lecture DB record is created
+        $this->assertSame(0, StudentConvertedLecture::count());
+
+        $this->postJson('/api/v1/student/ai/weak-areas/diagnose', [])
+            ->assertStatus(402)
+            ->assertJsonPath('error_code', 'INSUFFICIENT_AI_CREDITS');
+    }
+
+    public function test_paid_teacher_with_zero_credits_cannot_create_ai_lesson_but_can_publish_non_ai_lesson(): void
+    {
+        $teacher = $this->createActiveUser(UserRole::TEACHER);
+        TeacherSubscription::create([
+            'teacher_id' => $teacher->id,
+            'plan_tier' => TeacherPlanTier::PLUS,
+            'plan_name_ar' => 'باقة المعلم بلس (Plus)',
+            'plan_name_en' => 'Teacher Plus',
+            'billing_period' => 'monthly',
+            'amount_egp' => 199,
+            'starts_at' => now(),
+            'renews_at' => now()->addDays(30),
+            'status' => 'active',
+        ]);
+
+        /** @var AiCreditService $credits */
+        $credits = app(AiCreditService::class);
+        $credits->deductCredits(
+            $teacher,
+            150.0,
+            'audio_minute',
+            150.0,
+            'استهلاك كامل',
+            'Full usage',
+            'test',
+            'exhaust-studio-teacher'
+        );
+
+        $course = Course::create([
+            'teacher_id' => $teacher->id,
+            'title_ar' => 'كيمياء 3 ثانوي',
+            'title_en' => 'Chemistry G12',
+            'subject_ar' => 'كيمياء',
+            'grade_ar' => '3 ثانوي',
+            'status' => 'published',
+        ]);
+
+        Sanctum::actingAs($teacher, ['access']);
+
+        // Requesting AI features on lesson creation with 0 credits MUST hard-stop with 402
+        $this->postJson('/api/v1/teacher/lessons', [
+            'title_ar' => 'حصة عضوية بالذكاء',
+            'course_uuid' => $course->uuid,
+            'media_mode' => 'audio',
+            'ai_features_requested' => [
+                'speechToText' => true,
+                'conceptGraph' => false,
+                'chapterIndexing' => false,
+            ],
+        ])
+            ->assertStatus(402)
+            ->assertJsonPath('error_code', 'INSUFFICIENT_AI_CREDITS');
+
+        $this->assertSame(0, Lesson::count());
+
+        // Publishing a normal non-AI lesson still succeeds
+        $this->postJson('/api/v1/teacher/lessons', [
+            'title_ar' => 'حصة عضوية بدون ذكاء',
+            'course_uuid' => $course->uuid,
+            'media_mode' => 'audio',
+            'ai_features_requested' => [
+                'speechToText' => false,
+                'conceptGraph' => false,
+                'chapterIndexing' => false,
+            ],
+        ])->assertCreated();
+
+        $this->assertSame(1, Lesson::count());
+    }
+
+    public function test_security_blocks_dangerous_uploads_ssrf_urls_and_concurrent_credit_drain(): void
+    {
+        Storage::fake('local');
+
+        $student = $this->createActiveUser(UserRole::STUDENT);
+        StudentSubscription::create([
+            'student_id' => $student->id,
+            'plan_tier' => StudentPlanTier::PLUS,
+            'plan_name_ar' => 'باقة الطالب بلس (Plus)',
+            'plan_name_en' => 'Student Plus',
+            'billing_period' => 'monthly',
+            'amount_egp' => 75,
+            'starts_at' => now(),
+            'renews_at' => now()->addDays(30),
+            'status' => 'active',
+        ]);
+
+        Sanctum::actingAs($student, ['access']);
+
+        // 1. Disguised dangerous file extensions (SVG/PHP/HTML) must be rejected with 422
+        $svgFile = UploadedFile::fake()->create('xss.svg', 10, 'image/svg+xml');
+        $this->post('/api/v1/student/converted-lectures', [
+            'title_ar' => 'ملف ضار',
+            'files' => [$svgFile],
+        ], ['Accept' => 'application/json'])->assertStatus(422);
+
+        $phpFile = UploadedFile::fake()->create('shell.php', 10, 'application/x-httpd-php');
+        $this->post('/api/v1/student/converted-lectures', [
+            'title_ar' => 'ملف php',
+            'files' => [$phpFile],
+        ], ['Accept' => 'application/json'])->assertStatus(422);
+
+        // Polyglot disguised HTML/JS renamed as .png must also be rejected via magic-bytes image validation
+        $spoofedPng = UploadedFile::fake()->createWithContent('fake.png', '<script>alert(1)</script>');
+        $this->post('/api/v1/student/converted-lectures', [
+            'title_ar' => 'صورة مزيفة',
+            'files' => [$spoofedPng],
+        ], ['Accept' => 'application/json'])->assertStatus(422);
+
+        // 2. SSRF & credential-injected / non-443 embed URLs must be rejected with 422
+        foreach ([
+            'https://127.0.0.1/internal.mp4',
+            'https://169.254.169.254/latest/meta-data',
+            'https://attacker:secret@www.youtube.com/watch?v=abc123',
+            'https://www.youtube.com:8443/watch?v=abc123',
+        ] as $maliciousUrl) {
+            $this->postJson('/api/v1/student/converted-lectures', [
+                'title_ar' => 'رابط غير آمن',
+                'embed_url' => $maliciousUrl,
+            ])->assertStatus(422);
+        }
+
+        $this->assertSame(0, StudentConvertedLecture::count());
+
+        // 3. Concurrent credit-drain & active job flood protection
+        /** @var AiCreditService $credits */
+        $credits = app(AiCreditService::class);
+        // Leave exactly 1.0 credit remaining
+        $credits->deductCredits($student, 149.0, 'audio_minute', 149.0, 'استهلاك', 'Usage', 'test', 'leave-1');
+
+        // Simulate 1 active in-flight job reserving 1.0 credit
+        AiProcessingJob::create([
+            'user_id' => $student->id,
+            'task_type' => AiProcessingJob::TASK_LESSON_ANALYSIS,
+            'status' => AiProcessingJob::STATUS_PROCESSING,
+            'progress' => 25,
+            'stage' => 'transcribing',
+            'meta' => ['estimatedCredits' => 1.0],
+        ]);
+
+        // Second parallel request must be blocked with 402 because the 1.0 remaining credit is already reserved
+        try {
+            $credits->assertCanStartAi($student, 0.5, 'parallel_drain_attempt');
+            $this->fail('Expected concurrent credit reservation hard stop (402).');
+        } catch (HttpResponseException $e) {
+            $this->assertSame(402, $e->getResponse()->getStatusCode());
+            $payload = json_decode((string) $e->getResponse()->getContent(), true);
+            $this->assertSame('INSUFFICIENT_AI_CREDITS', $payload['error_code']);
+        }
+
+        // Top up credits, then reach MAX_CONCURRENT_AI_JOBS active jobs -> next must hit 429 TOO_MANY_CONCURRENT_AI_JOBS
+        $wallet = UserAiCreditWallet::where('user_id', $student->id)->firstOrFail();
+        $wallet->update(['extra_credits_balance' => 100.0]);
+
+        for ($i = 0; $i < AiCreditService::MAX_CONCURRENT_AI_JOBS - 1; $i++) {
+            AiProcessingJob::create([
+                'user_id' => $student->id,
+                'task_type' => AiProcessingJob::TASK_LESSON_ANALYSIS,
+                'status' => AiProcessingJob::STATUS_QUEUED,
+                'progress' => 5,
+                'stage' => 'queued',
+                'meta' => ['estimatedCredits' => 1.0],
+            ]);
+        }
+
+        try {
+            $credits->assertCanStartAi($student, 1.0, 'concurrent_flood_attempt');
+            $this->fail('Expected 429 TOO_MANY_CONCURRENT_AI_JOBS.');
+        } catch (HttpResponseException $e) {
+            $this->assertSame(429, $e->getResponse()->getStatusCode());
+            $payload = json_decode((string) $e->getResponse()->getContent(), true);
+            $this->assertSame('TOO_MANY_CONCURRENT_AI_JOBS', $payload['error_code']);
+        }
     }
 }
