@@ -79,12 +79,15 @@ class StudentBillingWorkspaceTest extends TestCase
             ->assertJsonPath('data.pendingRequest', null);
 
         $plans = collect($res->json('data.plans'));
-        $this->assertCount(2, $plans);
-        $this->assertSame(['free', 'pro'], $plans->pluck('tier')->all());
+        $this->assertCount(3, $plans);
+        $this->assertSame(['free', 'plus', 'pro'], $plans->pluck('tier')->all());
         $this->assertSame(0, $plans[0]['pricing']['monthly']['priceEgp']);
-        $this->assertSame(80, $plans[1]['pricing']['monthly']['priceEgp']);
-        $this->assertSame(320, $plans[1]['pricing']['term']['priceEgp']);
-        $this->assertSame(560, $plans[1]['pricing']['annual']['priceEgp']);
+        $this->assertSame(75, $plans[1]['pricing']['monthly']['priceEgp']);
+        $this->assertSame(150, $plans[1]['monthlyAiCredits']);
+        $this->assertSame(149, $plans[2]['pricing']['monthly']['priceEgp']);
+        $this->assertSame(745, $plans[2]['pricing']['term']['priceEgp']);
+        $this->assertSame(1490, $plans[2]['pricing']['annual']['priceEgp']);
+        $this->assertSame(300, $plans[2]['monthlyAiCredits']);
     }
 
     public function test_paid_subscription_requires_receipt_super_admin_approval_and_cancel_before_switch(): void
@@ -106,14 +109,14 @@ class StudentBillingWorkspaceTest extends TestCase
 
         Sanctum::actingAs($student, [TokenType::ACCESS->value]);
 
-        // 1. Validate coupon on Pro Term (320 EGP -> 20% = 64 EGP off -> 256 EGP)
+        // 1. Validate coupon on Pro Term (745 EGP -> 20% capped at 100 EGP off -> 645 EGP)
         $this->postJson('/api/v1/student/billing/coupons/validate', [
             'code' => 'std20',
-            'amount_egp' => 320,
+            'amount_egp' => 745,
         ])->assertOk()
             ->assertJsonPath('data.discountPercent', 20)
-            ->assertJsonPath('data.discountEgp', 64)
-            ->assertJsonPath('data.finalAmountEgp', 256);
+            ->assertJsonPath('data.discountEgp', 100)
+            ->assertJsonPath('data.finalAmountEgp', 645);
 
         // 2. Paid subscription WITHOUT receipt & transaction code is rejected (422)
         $this->postJson('/api/v1/student/billing/subscribe', [
@@ -141,9 +144,9 @@ class StudentBillingWorkspaceTest extends TestCase
             ->assertJsonPath('data.pendingRequest.planTier', 'pro')
             ->assertJsonPath('data.pendingRequest.transactionReference', 'VF-STD-99881')
             ->assertJsonPath('data.pendingRequest.hasReceipt', true)
-            ->assertJsonPath('data.invoice.baseAmountEgp', 320)
-            ->assertJsonPath('data.invoice.discountAmountEgp', 64)
-            ->assertJsonPath('data.invoice.amountEgp', 256)
+            ->assertJsonPath('data.invoice.baseAmountEgp', 745)
+            ->assertJsonPath('data.invoice.discountAmountEgp', 100)
+            ->assertJsonPath('data.invoice.amountEgp', 645)
             ->assertJsonPath('data.invoice.status', 'pending')
             ->assertJsonPath('data.invoice.couponCode', 'STD20');
 
@@ -236,7 +239,7 @@ class StudentBillingWorkspaceTest extends TestCase
         $ov->assertOk()
             ->assertJsonPath('data.activeSub.planTier', 'pro')
             ->assertJsonPath('data.activeSub.billingPeriod', 'annual')
-            ->assertJsonPath('data.activeSub.amountEgp', 560);
+            ->assertJsonPath('data.activeSub.amountEgp', 1490);
 
         $invoices = collect($ov->json('data.invoices'));
         $this->assertCount(3, $invoices);
@@ -269,30 +272,33 @@ class StudentBillingWorkspaceTest extends TestCase
             ->assertJsonPath('data.pendingRequest', null);
 
         // 2. Super Admin makes Student Pro temporarily FREE for 7 days
-        PlatformSubscriptionPlan::create([
-            'slug' => 'plan-student-pro',
-            'target_role' => 'student',
-            'tier_key' => 'pro',
-            'name_ar' => 'باقة الطالب برو (Pro)',
-            'name_en' => 'Student Pro',
-            'billing_cycle' => 'monthly',
-            'price_egp' => 80,
-            'term_price_egp' => 320,
-            'annual_price_egp' => 560,
-            'is_popular' => true,
-            'is_active' => true,
-            'free_promo_enabled' => true,
-            'free_promo_until' => now()->addDays(7),
-            'free_promo_label_ar' => 'مجانية لأسبوع الامتحانات',
-            'free_promo_label_en' => 'Free for Exam Week',
-        ]);
+        PlatformSubscriptionPlan::updateOrCreate(
+            ['slug' => 'plan-student-pro'],
+            [
+                'target_role' => 'student',
+                'tier_key' => 'pro',
+                'name_ar' => 'باقة الطالب برو (Pro)',
+                'name_en' => 'Student Pro',
+                'billing_cycle' => 'monthly',
+                'price_egp' => 149,
+                'term_price_egp' => 745,
+                'annual_price_egp' => 1490,
+                'monthly_ai_credits' => 300,
+                'is_popular' => false,
+                'is_active' => true,
+                'free_promo_enabled' => true,
+                'free_promo_until' => now()->addDays(7),
+                'free_promo_label_ar' => 'مجانية لأسبوع الامتحانات',
+                'free_promo_label_en' => 'Free for Exam Week',
+            ]
+        );
 
-        // Overview catalog reflects 0 EGP + strikethrough 80 EGP + 100% discount
+        // Overview catalog reflects 0 EGP + strikethrough 149 EGP + 100% discount
         $ov = $this->getJson('/api/v1/student/billing')->assertOk();
         $proCard = collect($ov->json('data.plans'))->firstWhere('tier', 'pro');
         $this->assertTrue((bool) $proCard['isFreePromo']);
         $this->assertEquals(0.0, (float) $proCard['pricing']['monthly']['priceEgp']);
-        $this->assertEquals(80.0, (float) $proCard['pricing']['monthly']['originalPriceEgp']);
+        $this->assertEquals(149.0, (float) $proCard['pricing']['monthly']['originalPriceEgp']);
         $this->assertEquals(100.0, (float) $proCard['pricing']['monthly']['discountPercent']);
 
         // 3. Subscribe to Pro WITHOUT receipt or transaction_ref -> activates IMMEDIATELY without Super Admin approval!

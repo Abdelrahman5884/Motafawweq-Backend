@@ -79,11 +79,11 @@ class PlatformSettingsService extends BaseService
             'description_ar' => 'نسبة عمولة المنصة القياسية من المبيعات',
         ],
         'ai_cost_per_minute_egp' => [
-            'default' => 0.42,
+            'default' => 0.31,
             'type' => 'float',
             'group' => 'ai',
             'camel' => 'aiCostPerMinuteEgp',
-            'description_ar' => 'متوسط تكلفة معالجة الدقيقة الصوتية بالذكاء الاصطناعي (ج.م)',
+            'description_ar' => 'تكلفة الكريدت / الدقيقة الصوتية بالذكاء الاصطناعي (ج.م)',
         ],
         'ai_revenue_per_minute_egp' => [
             'default' => 1.60,

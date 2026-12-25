@@ -13,6 +13,7 @@ use App\Enums\PayoutRequestStatus;
 use App\Enums\StudentNotificationType;
 use App\Enums\TeacherNotificationType;
 use App\Enums\TeacherPlanTier;
+use App\Models\AiCreditPurchase;
 use App\Models\CenterInvoice;
 use App\Models\CenterProfile;
 use App\Models\CenterSubscription;
@@ -28,6 +29,7 @@ use App\Models\TeacherProfile;
 use App\Models\TeacherSubscription;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\V1\AI\AiCreditService;
 use App\Services\V1\Center\CenterNotificationService;
 use App\Services\V1\Parent\ParentNotificationService;
 use App\Services\V1\Student\StudentNotificationService;
@@ -166,6 +168,10 @@ class AdminFinancialService extends BaseService
                 + (int) TeacherSubscription::query()->where('status', 'pending_review')->count()
                 + (int) CenterSubscription::query()->where('status', 'pending_review')->count();
 
+            $pendingCreditPurchasesCount = (int) AiCreditPurchase::query()
+                ->where('status', AiCreditPurchase::STATUS_PENDING_REVIEW)
+                ->count();
+
             $activeCouponsCount = (int) DiscountCoupon::query()
                 ->where('is_active', true)
                 ->where(fn ($q) => $q->whereNull('expires_at')->orWhere('expires_at', '>', $now))
@@ -223,8 +229,9 @@ class AdminFinancialService extends BaseService
                 'pendingPayoutsEgp' => $pendingPayoutsEgp,
                 'pendingPayoutsCount' => $pendingPayoutsCount,
                 'pendingSubscriptionRequestsCount' => $pendingSubRequestsCount,
+                'pendingCreditPurchasesCount' => $pendingCreditPurchasesCount,
                 'aiInfrastructureCostEgp' => $aiCostEgp,
-                'aiCostPerMinuteEgp' => $aiEcon['costPerMinuteEgp'] ?? 0.42,
+                'aiCostPerMinuteEgp' => $aiEcon['costPerMinuteEgp'] ?? 0.31,
                 'activeCouponsCount' => $activeCouponsCount,
                 'recentInvoices' => $this->loadRecentPaidInvoices(15),
             ];
@@ -795,12 +802,6 @@ class AdminFinancialService extends BaseService
      */
     public function createPlan(User $admin, array $data): array
     {
-        if (strtolower((string) ($data['target_role'] ?? '')) === 'student' && strtolower((string) ($data['tier_key'] ?? '')) === 'plus') {
-            throw ValidationException::withMessages([
-                'tier_key' => ['تم إلغاء باقة الطالب بلس ودمج كافة مزاياها في الباقة المجانية. المتاح للطلاب: المجانية (free) وبرو (pro).'],
-            ]);
-        }
-
         $promoFields = $this->sanitizePlanPromotionFields($data, null);
 
         $plan = new PlatformSubscriptionPlan(array_merge([
@@ -813,6 +814,9 @@ class AdminFinancialService extends BaseService
             'commission_percent' => $data['target_role'] === 'teacher' && isset($data['commission_percent'])
                 ? (float) $data['commission_percent']
                 : null,
+            'monthly_ai_credits' => $data['target_role'] === 'center'
+                ? 0
+                : max(0, (int) ($data['monthly_ai_credits'] ?? 0)),
             'badge_ar' => $data['badge_ar'] ?? null,
             'badge_en' => $data['badge_en'] ?? ($data['badge_ar'] ?? null),
             'is_popular' => (bool) ($data['is_popular'] ?? false),
@@ -846,17 +850,14 @@ class AdminFinancialService extends BaseService
         $plan = PlatformSubscriptionPlan::query()->where('uuid', $uuid)->firstOrFail();
 
         $effectiveRole = strtolower((string) ($data['target_role'] ?? $plan->target_role));
-        $effectiveTier = strtolower((string) ($data['tier_key'] ?? $plan->tier_key));
-        if ($effectiveRole === 'student' && $effectiveTier === 'plus') {
-            throw ValidationException::withMessages([
-                'tier_key' => ['تم إلغاء باقة الطالب بلس ودمج كافة مزاياها في الباقة المجانية. المتاح للطلاب: المجانية (free) وبرو (pro).'],
-            ]);
+        if ($effectiveRole === 'center') {
+            $data['monthly_ai_credits'] = 0;
         }
 
         $beforePrice = (float) $plan->price_egp;
         $allowed = [
             'target_role', 'tier_key', 'name_ar', 'name_en', 'billing_cycle',
-            'commission_percent', 'badge_ar', 'badge_en', 'is_popular', 'is_active',
+            'commission_percent', 'monthly_ai_credits', 'badge_ar', 'badge_en', 'is_popular', 'is_active',
             'features_ar', 'features_en', 'display_order',
         ];
 
@@ -887,14 +888,6 @@ class AdminFinancialService extends BaseService
         /** @var PlatformSubscriptionPlan $plan */
         $plan = PlatformSubscriptionPlan::query()->where('uuid', $uuid)->firstOrFail();
 
-        $effectiveRole = strtolower((string) ($data['target_role'] ?? $plan->target_role));
-        $effectiveTier = strtolower((string) ($data['tier_key'] ?? $plan->tier_key));
-        if ($effectiveRole === 'student' && $effectiveTier === 'plus') {
-            throw ValidationException::withMessages([
-                'tier_key' => ['تم إلغاء باقة الطالب بلس ودمج كافة مزاياها في الباقة المجانية. المتاح للطلاب: المجانية (free) وبرو (pro).'],
-            ]);
-        }
-
         $plan->forceFill([
             'is_active' => ! (bool) $plan->is_active,
             'updated_by' => $admin->id,
@@ -915,14 +908,6 @@ class AdminFinancialService extends BaseService
     {
         /** @var PlatformSubscriptionPlan $plan */
         $plan = PlatformSubscriptionPlan::query()->where('uuid', $uuid)->firstOrFail();
-
-        $effectiveRole = strtolower((string) ($data['target_role'] ?? $plan->target_role));
-        $effectiveTier = strtolower((string) ($data['tier_key'] ?? $plan->tier_key));
-        if ($effectiveRole === 'student' && $effectiveTier === 'plus') {
-            throw ValidationException::withMessages([
-                'tier_key' => ['تم إلغاء باقة الطالب بلس ودمج كافة مزاياها في الباقة المجانية. المتاح للطلاب: المجانية (free) وبرو (pro).'],
-            ]);
-        }
 
         $plan->delete();
         $this->settingsService->bumpCacheEpoch();
@@ -1154,6 +1139,12 @@ class AdminFinancialService extends BaseService
                     'rejection_reason' => null,
                 ]);
 
+                $studentUser = User::find($sub->student_id);
+                if ($studentUser) {
+                    $tierVal = is_object($sub->plan_tier) ? $sub->plan_tier->value : (string) $sub->plan_tier;
+                    app(AiCreditService::class)->syncPlanCreditsOnSubscriptionChange($studentUser, 'student', $tierVal, $now);
+                }
+
                 $userId = (int) $sub->student_id;
                 $studentTargetId = $userId;
             } elseif ($role === 'teacher') {
@@ -1192,6 +1183,10 @@ class AdminFinancialService extends BaseService
                     'paid_at' => $now,
                     'rejection_reason' => null,
                 ]);
+
+                if ($teacherUser) {
+                    app(AiCreditService::class)->syncPlanCreditsOnSubscriptionChange($teacherUser, 'teacher', $tierVal, $now);
+                }
 
                 $userId = (int) $sub->teacher_id;
                 $teacherTargetId = $userId;
@@ -1912,7 +1907,7 @@ class AdminFinancialService extends BaseService
     public static function canonicalDefaultPlanDefinitions(): array
     {
         return [
-            // ── 1. Centers (السناتر التعليمية) ──
+            // ── 1. Centers (السناتر التعليمية — بدون AI) ──
             [
                 'slug' => 'plan-center-free',
                 'target_role' => 'center',
@@ -1923,23 +1918,24 @@ class AdminFinancialService extends BaseService
                 'price_egp' => 0,
                 'term_price_egp' => 0,
                 'annual_price_egp' => 0,
-                'badge_ar' => 'باقة تجريبية مجانية',
-                'badge_en' => 'Starter Free',
+                'monthly_ai_credits' => 0,
+                'badge_ar' => '100 مستخدم • 3 مدرسين • بدون AI',
+                'badge_en' => '100 Users • 3 Teachers • No AI',
                 'is_popular' => false,
                 'display_order' => 1,
                 'features_ar' => [
-                    'سعة استيعاب حتى 20 مستخدم نشط فقط (طلاب ومعلمون)',
-                    'فرع واحد رئيسي وقاعة دراسية واحدة فقط',
-                    'إدارة حتى معلمين (2) ومجموعتين دراسيتين (2)',
+                    'سعة استيعاب حتى 100 مستخدم نشط (طلاب ومعلمون)',
+                    'إدارة حتى 3 مدرسين ومجموعاتهم الدراسية',
                     'تسجيل الحضور اليدوي الأساسي وإدارة سجل الطلاب',
-                    'لوحة تحكم أساسية لمتابعة المجموعات',
+                    'لوحة تحكم أساسية لمتابعة المجموعات والامتحانات',
+                    'باقة إدارية بالكامل بدون أدوات ذكاء اصطناعي (AI)',
                 ],
                 'features_en' => [
-                    'Up to 20 active users max (students & teachers)',
-                    '1 main branch and 1 classroom only',
-                    'Manage up to 2 teachers and 2 study cohorts',
+                    'Up to 100 active users (students & teachers)',
+                    'Manage up to 3 teachers and their study cohorts',
                     'Basic manual student attendance and roster tracking',
                     'Essential center overview dashboard',
+                    'Management-focused plan — No AI tools included',
                 ],
             ],
             [
@@ -1950,27 +1946,26 @@ class AdminFinancialService extends BaseService
                 'name_en' => 'Center Plus',
                 'billing_cycle' => 'monthly',
                 'price_egp' => 200,
-                'term_price_egp' => 800,
-                'annual_price_egp' => 1500,
-                'badge_ar' => 'الأنسب للسناتر النامية',
-                'badge_en' => 'Best for Growing Centers',
+                'term_price_egp' => 1000,
+                'annual_price_egp' => 2000,
+                'monthly_ai_credits' => 0,
+                'badge_ar' => '500 مستخدم • 12 مدرس • بدون AI',
+                'badge_en' => '500 Users • 12 Teachers • No AI',
                 'is_popular' => false,
                 'display_order' => 2,
                 'features_ar' => [
                     'سعة حتى 500 مستخدم نشط مسجل بالسنتر',
-                    'حتى 5 فروع، 8 قاعات دراسية، 12 معلماً، و 20 مجموعة',
-                    'إدارة حتى 15 موظفاً إدارياً بصلاحيات مخصصة',
-                    'ماسح الباركود و QR الفوري (USB + كاميرا) وبطاقات الطلاب',
-                    'الجدول الأسبوعي الشامل وكشف التعارض الزمني الذكي',
-                    'نظام الماليات وتسويات نسب الأرباح والمصروفات',
+                    'حتى 12 معلماً، 5 فروع، 8 قاعات، 15 موظفاً و 20 مجموعة',
+                    'بوابة ولي الأمر لمتابعة الحضور والدرجات والمدفوعات',
+                    'ماسح الباركود و QR الفوري والجدول الأسبوعي الشامل بدون تعارض',
+                    'نظام الماليات وتسويات المعلمين (بدون AI • متابعة تخزين الحصص)',
                 ],
                 'features_en' => [
                     'Up to 500 active center users capacity',
-                    'Up to 5 branches, 8 classrooms, 12 teachers & 20 cohorts',
-                    'Manage up to 15 administrative staff with custom roles',
-                    'High-speed QR / Barcode scanner (USB & Camera) & ID cards',
-                    'Full weekly master schedule with smart clash detection',
-                    'Financials ERP, commission splits & expense tracking',
+                    'Up to 12 teachers, 5 branches, 8 rooms, 15 staff & 20 cohorts',
+                    'Parent Portal access for attendance, grades & payment tracking',
+                    'High-speed QR / Barcode scanner & conflict-free master schedule',
+                    'Financials ERP & settlements (No AI • session storage tracking)',
                 ],
             ],
             [
@@ -1981,31 +1976,30 @@ class AdminFinancialService extends BaseService
                 'name_en' => 'Center Pro',
                 'billing_cycle' => 'monthly',
                 'price_egp' => 400,
-                'term_price_egp' => 1600,
-                'annual_price_egp' => 3000,
-                'badge_ar' => 'الأكثر طلباً للسناتر الكبرى',
-                'badge_en' => 'Most Popular',
+                'term_price_egp' => 2000,
+                'annual_price_egp' => 4000,
+                'monthly_ai_credits' => 0,
+                'badge_ar' => 'مفتوح بالكامل • White-label وواتساب',
+                'badge_en' => 'Unlimited • White-Label & WhatsApp',
                 'is_popular' => true,
                 'display_order' => 3,
                 'features_ar' => [
-                    'جميع مزايا باقة السنتر بلس بالكامل بدون أي حدود',
-                    'عدد غير محدود من المستخدمين، الطلاب، المعلمين، والموظفين',
-                    'عدد غير محدود من الفروع، القاعات الدراسية، والمجموعات',
-                    'سجل العمليات والرقابة والأمان الكامل (Audit Log)',
-                    'التقرير التنفيذي الشامل لمقارنة أداء الفروع والقاعات',
-                    'تنبيهات واتساب، الهوية المخصصة، والنسخ الاحتياطي السحابي',
+                    'عدد غير محدود من المستخدمين، الطلاب، المعلمين، الفروع والقاعات',
+                    'الهوية المخصصة بالكامل (White-label) وإشعارات واتساب لأولياء الأمور',
+                    'بوابة ولي الأمر الكاملة، سجل الرقابة والأمان (Audit Log) والتقرير التنفيذي',
+                    'ماسح الباركود، الجدول الشامل، الماليات والنسخ الاحتياطي السحابي',
+                    'باقة إدارية متكاملة بدون AI (متابعة تخزين الحصص فقط)',
                 ],
                 'features_en' => [
-                    'Everything in Center Plus with zero limits',
-                    'Unlimited users, students, teachers & staff',
-                    'Unlimited branches, classrooms & study cohorts',
-                    'Immutable Security Audit Logs',
-                    'Executive Performance Report across all branches',
-                    'WhatsApp parent alerts, White-Label & Cloud Backups',
+                    'Unlimited users, students, teachers, branches & classrooms',
+                    'Full White-Label branding & automated WhatsApp parent alerts',
+                    'Parent Portal, Security Audit Logs & Executive Reports',
+                    'QR scanner, master schedule, financials ERP & cloud backups',
+                    'Complete management suite — No AI (session storage tracking)',
                 ],
             ],
 
-            // ── 2. Teachers (المعلمون) ──
+            // ── 2. Teachers (المعلمون — بنظام الكريدت) ──
             [
                 'slug' => 'plan-teacher-free',
                 'target_role' => 'teacher',
@@ -2017,21 +2011,22 @@ class AdminFinancialService extends BaseService
                 'term_price_egp' => 0,
                 'annual_price_egp' => 0,
                 'commission_percent' => 15,
-                'badge_ar' => 'مجانية 100%',
-                'badge_en' => '100% Free',
+                'monthly_ai_credits' => 0,
+                'badge_ar' => 'مجانية 100% • 0 كريدت AI',
+                'badge_en' => '100% Free • 0 AI Credits',
                 'is_popular' => false,
                 'display_order' => 1,
                 'features_ar' => [
-                    'إنشاء كورس دراسي واحد (1 كورس فقط)',
-                    'رفع حتى 3 حصص دراسية (صوت أو فيديو أو PDF) بدون AI',
+                    'إنشاء كورس دراسي واحد (حتى 3 حصص بدون AI)',
                     'إنشاء مجموعة دراسية واحدة فقط بحد أقصى 50 طالب',
-                    'إدارة قائمة طلاب المجموعة وتسجيل الحضور والغياب بالباركود',
+                    'إدارة قائمة طلاب المجموعة وتسجيل الحضور بالباركود',
+                    '0 كريدت ذكاء اصطناعي (الترقية أو شحن كريدت يفتح أدوات AI فوراً)',
                 ],
                 'features_en' => [
-                    'Create 1 active course',
-                    'Upload up to 3 lessons (Audio, Video, or PDF) without AI',
+                    'Create 1 active course (up to 3 lessons without AI)',
                     'Create 1 study group with up to 50 students max',
                     'Student roster management and QR attendance tracking',
+                    '0 AI credits (upgrade or top up credits to unlock AI tools)',
                 ],
             ],
             [
@@ -2041,29 +2036,28 @@ class AdminFinancialService extends BaseService
                 'name_ar' => 'باقة المعلم بلس (Plus)',
                 'name_en' => 'Teacher Plus',
                 'billing_cycle' => 'monthly',
-                'price_egp' => 120,
-                'term_price_egp' => 480,
-                'annual_price_egp' => 900,
+                'price_egp' => 199,
+                'term_price_egp' => 995,
+                'annual_price_egp' => 1990,
                 'commission_percent' => 10,
-                'badge_ar' => 'الأكثر اختياراً للمعلمين',
-                'badge_en' => 'Most Popular',
+                'monthly_ai_credits' => 150,
+                'badge_ar' => '150 كريدت AI شهرياً',
+                'badge_en' => '150 AI Credits / mo',
                 'is_popular' => true,
                 'display_order' => 2,
                 'features_ar' => [
-                    'إنشاء حتى 12 مجموعة دراسية بعدد طلاب مفتوح في كل مجموعة',
-                    'إنشاء عدد غير محدود من الكورسات ورفع عدد غير محدود من الحصص',
-                    'الجدول الأسبوعي الكامل لتنظيم مواعيد المجموعات والملاحظات بدون تعارض',
-                    'الامتحانات الإلكترونية وبنك الأسئلة + الواجبات والتصحيح الكامل',
-                    'دوري الكورس التنافسي، الشهادات المعتمدة بكود QR، وإدارة المدفوعات والماليات',
-                    'العلامة المائية الديناميكية لحماية الحصص وتنبيهات ولي الأمر',
+                    '150 كريدت ذكاء اصطناعي شهرياً (التفريغ النصي، الملخصات، خرائط المفاهيم والفصول الذكية)',
+                    'إنشاء حتى 12 مجموعة دراسية بعدد طلاب مفتوح وكورسات وحصص غير محدودة',
+                    'الجدول الأسبوعي الكامل، الامتحانات الإلكترونية، الواجبات والتصحيح الكامل',
+                    'دوري الكورس التنافسي، الشهادات المعتمدة بكود QR، والماليات والتحصيل المباشر',
+                    'إمكانية شراء كريدت إضافي في أي وقت (150 كريدت بـ 69 ج.م أو 600 كريدت بـ 249 ج.م)',
                 ],
                 'features_en' => [
-                    'Create up to 12 study groups with unlimited students',
-                    'Unlimited courses and unlimited lesson uploads',
-                    'Full Weekly Schedule organizer with conflict detection & notes',
-                    'Online Exams, Question Bank & Homework grading workflows',
+                    '150 AI credits/month (AI Transcript, Summaries, Concept Maps & Smart Chapters)',
+                    'Up to 12 study groups with unlimited students, courses & lessons',
+                    'Full Weekly Schedule, Online Exams, Question Bank & Homework grading',
                     'Course Leagues, QR-verified Certificates & Direct Financials',
-                    'Dynamic DRM watermark protection & parent alerts',
+                    'Buy extra credit packs anytime (150 for 69 EGP or 600 for 249 EGP)',
                 ],
             ],
             [
@@ -2073,31 +2067,32 @@ class AdminFinancialService extends BaseService
                 'name_ar' => 'باقة المعلم برو (Pro)',
                 'name_en' => 'Teacher Pro',
                 'billing_cycle' => 'monthly',
-                'price_egp' => 150,
-                'term_price_egp' => 600,
-                'annual_price_egp' => 1125,
+                'price_egp' => 299,
+                'term_price_egp' => 1495,
+                'annual_price_egp' => 2990,
                 'commission_percent' => 5,
-                'badge_ar' => 'شاملة AI ومجموعات مفتوحة',
-                'badge_en' => 'All AI • Unlimited Groups',
+                'monthly_ai_credits' => 300,
+                'badge_ar' => '300 كريدت AI • مجموعات مفتوحة',
+                'badge_en' => '300 AI Credits • Unlimited Groups',
                 'is_popular' => false,
                 'display_order' => 3,
                 'features_ar' => [
-                    'كافة مزايا باقة المعلم بلس بدون أي قيود',
-                    'إنشاء عدد غير محدود من المجموعات الدراسية (أكثر من 12 مجموعة)',
-                    'التفريغ النصي الذكي المتزامن للحصص بالذكاء الاصطناعي (AI Speech-to-Text)',
-                    'توليد خرائط المفاهيم التفاعلية (NotebookLM Concept Graph) تلقائياً لكل حصة',
-                    'فهرسة الفصول والمفاهيم الذكية وشاشة معالجة الحصص بالذكاء الاصطناعي',
+                    '300 كريدت ذكاء اصطناعي شهرياً (ضعف رصيد بلس — مع إمكانية شراء كريدت زيادة)',
+                    'كافة مزايا باقة المعلم بلس بدون أي قيود + مجموعات دراسية غير محدودة',
+                    'التفريغ النصي المتزامن بالـ AI، خرائط المفاهيم التفاعلية، وفهرسة الفصول الذكية',
+                    'أقل عمولة منصة (5%) مع حماية العلامة المائية وتنبيهات أولياء الأمور',
+                    'إمكانية شحن كريدت إضافي في أي وقت (150 كريدت بـ 69 ج.م أو 600 كريدت بـ 249 ج.م)',
                 ],
                 'features_en' => [
-                    'Everything in Teacher Plus with zero limits',
-                    'Unlimited study groups (beyond 12 groups)',
-                    'AI Synchronized Lesson Transcript (Speech-to-Text)',
-                    'AI Interactive Concept Mind Maps (NotebookLM Concept Graph)',
-                    'AI Smart Chapter Indexing & AI Lesson Processing Studio',
+                    '300 AI credits/month (2x Plus allowance + extra credit top-ups)',
+                    'Everything in Teacher Plus with unlimited study groups',
+                    'AI Synchronized Transcripts, Interactive Concept Mind Maps & Smart Chapters',
+                    'Lowest platform commission (5%), dynamic DRM watermark & parent alerts',
+                    'Buy extra credit packs anytime (150 for 69 EGP or 600 for 249 EGP)',
                 ],
             ],
 
-            // ── 3. Students (الطلاب — Free with all Leagues/Certificates/Quizzes + Pro AI) ──
+            // ── 3. Students (الطلاب — Free 0 / Plus 75 (150 cr) / Pro 149 (300 cr)) ──
             [
                 'slug' => 'plan-student-free',
                 'target_role' => 'student',
@@ -2108,23 +2103,54 @@ class AdminFinancialService extends BaseService
                 'price_egp' => 0,
                 'term_price_egp' => 0,
                 'annual_price_egp' => 0,
-                'badge_ar' => 'مجانية 100% • شاملة الدوريات والشهادات',
-                'badge_en' => '100% Free • Leagues & Certificates',
+                'monthly_ai_credits' => 0,
+                'badge_ar' => 'مجانية 100% • 0 كريدت AI',
+                'badge_en' => '100% Free • 0 AI Credits',
                 'is_popular' => false,
                 'display_order' => 1,
                 'features_ar' => [
-                    'الوصول للحصص المنشورة في مجموعاتك، الجدول الأسبوعي، الحضور وحل الواجبات والاختبارات',
+                    'الوصول للحصص المنشورة في مجموعاتك، الجدول الأسبوعي، الحضور والواجبات والامتحانات',
                     'المنافسة الكاملة في دوري المعلمين ودوري أبطال الجمهورية ونظام النقاط والترتيب',
                     'لوحة إنجازاتي الكاملة: التحديات الأسبوعية، شارات التميز، وخريطة الالتزام اليومي',
                     'شهادات إتمام وتفوق رسمية موثّقة برقم تسلسلي وكود QR',
-                    'اختبارات تدريبية وبنوك أسئلة غير محدودة مع تحليلات الأداء وتقارير ولي الأمر',
+                    '0 كريدت ذكاء اصطناعي (يمكنك الترقية أو شراء باقة كريدت في أي وقت)',
                 ],
                 'features_en' => [
                     'Full access to published lessons, weekly schedule, attendance, homework & exams',
-                    'Full access to Teacher Course Leagues, Republic League & official rankings',
+                    'Full access to Teacher Course Leagues, Republic League & rankings',
                     'Achievements hub: weekly challenges, badges & 52-week activity heatmap',
                     'Official verified certificates with serial ID and QR verification',
-                    'Unlimited practice exams, performance analytics & weekly parent reports',
+                    '0 AI credits (upgrade or buy extra AI credits anytime)',
+                ],
+            ],
+            [
+                'slug' => 'plan-student-plus',
+                'target_role' => 'student',
+                'tier_key' => 'plus',
+                'name_ar' => 'باقة الطالب بلس (Plus)',
+                'name_en' => 'Student Plus',
+                'billing_cycle' => 'monthly',
+                'price_egp' => 75,
+                'term_price_egp' => 375,
+                'annual_price_egp' => 750,
+                'monthly_ai_credits' => 150,
+                'badge_ar' => '150 كريدت AI شهرياً',
+                'badge_en' => '150 AI Credits / mo',
+                'is_popular' => true,
+                'display_order' => 2,
+                'features_ar' => [
+                    '150 كريدت ذكاء اصطناعي شهرياً (1 كريدت = دقيقة صوت / 0.13 كريدت لكل 100 كلمة)',
+                    'تحويل المحاضرات الذكي بالـ AI (تفريغ صوت وفيديو وPDF إلى ملخصات وخرائط مفاهيم)',
+                    'توليد كويزات البابل شيت الفورية من أي محاضرة أو درس مع شرح الإجابات',
+                    'مركز تقوية نقاط الضعف بالـ AI وخطة المراجعة الذكية',
+                    'إمكانية شراء كريدت إضافي في أي وقت (150 كريدت بـ 69 ج.م أو 600 كريدت بـ 249 ج.م)',
+                ],
+                'features_en' => [
+                    '150 AI credits/month (1 credit = 1 audio min / 0.13 credit per 100 words)',
+                    'AI Smart Lecture Converter (Audio, Video & PDF to summaries & concept maps)',
+                    'Instant Bubble-Sheet quiz generator from lessons with explanations',
+                    'AI Weak-Areas Diagnostics Hub & Smart Revision Planner',
+                    'Buy extra credit packs anytime (150 for 69 EGP or 600 for 249 EGP)',
                 ],
             ],
             [
@@ -2134,26 +2160,27 @@ class AdminFinancialService extends BaseService
                 'name_ar' => 'باقة الطالب برو (Pro)',
                 'name_en' => 'Student Pro',
                 'billing_cycle' => 'monthly',
-                'price_egp' => 80,
-                'term_price_egp' => 320,
-                'annual_price_egp' => 560,
-                'badge_ar' => 'الأكثر طلباً • شاملة AI',
-                'badge_en' => 'Most Popular • AI',
-                'is_popular' => true,
-                'display_order' => 2,
+                'price_egp' => 149,
+                'term_price_egp' => 745,
+                'annual_price_egp' => 1490,
+                'monthly_ai_credits' => 300,
+                'badge_ar' => '300 كريدت AI شهرياً • الأقوى',
+                'badge_en' => '300 AI Credits / mo • Best Value',
+                'is_popular' => false,
+                'display_order' => 3,
                 'features_ar' => [
-                    'كل مزايا باقة الطالب المجانية (الدوريات والأوسمة والشهادات والكويزات) بلا حدود',
-                    'تحويل المحاضرات الذكي بالـ AI (تفريغ صوت وفيديو وPDF إلى ملخصات)',
-                    'توليد كويزات البابل شيت الفورية من أي محاضرة مع شرح كل إجابة',
-                    'مركز تقوية نقاط الضعف الذكي وخرائط المفاهيم وخطة المراجعة الشخصية',
-                    'أولوية كاملة في معسكرات المراجعة النهائية ودعم فني سريع',
+                    '300 كريدت ذكاء اصطناعي شهرياً (ضعف رصيد بلس — حتى 5 ساعات صوت كاملة شهرياً)',
+                    'كافة أدوات الذكاء الاصطناعي: تحويل المحاضرات، الملخصات، الكويزات وخرائط المفاهيم',
+                    'مركز تقوية نقاط الضعف بالـ AI وبنك الأخطاء التفاعلي وخطة المراجعة الشخصية',
+                    'كل مزايا الباقة المجانية (الدوريات والأوسمة والشهادات المعتمدة) بلا حدود',
+                    'أولوية في معالجة الـ AI والدعم الفني السريع + شحن كريدت إضافي في أي وقت',
                 ],
                 'features_en' => [
-                    'Everything in Student Free (Leagues, Badges, Certificates & Quizzes) unlimited',
-                    'AI Smart Lecture Converter (Audio, Video & PDF to smart summaries)',
-                    'Instant Bubble-Sheet quiz generator with step-by-step explanations',
-                    'AI Weak-Areas Hub, concept maps & personalized revision planner',
-                    'Priority access to final revision bootcamps & fast support',
+                    '300 AI credits/month (2x Plus allowance — up to 5 hours of audio processing)',
+                    'Full AI Study Suite: Smart Lectures, summaries, quizzes & concept maps',
+                    'AI Weak-Areas Hub, interactive mistake bank & personalized revision planner',
+                    'Everything in Student Free (Leagues, Badges & QR Certificates) unlimited',
+                    'Priority AI processing, fast support & extra credit top-ups anytime',
                 ],
             ],
         ];

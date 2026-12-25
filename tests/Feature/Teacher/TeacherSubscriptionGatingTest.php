@@ -81,12 +81,12 @@ class TeacherSubscriptionGatingTest extends TestCase
             ->assertJsonPath('data.activeSub.canCancel', false)
             ->assertJsonPath('data.activeSub.mustCancelToSwitch', false)
             ->assertJsonPath('data.pricingMatrix.free.monthly', 0)
-            ->assertJsonPath('data.pricingMatrix.plus.monthly', 120)
-            ->assertJsonPath('data.pricingMatrix.plus.term', 480)
-            ->assertJsonPath('data.pricingMatrix.plus.annual', 900)
-            ->assertJsonPath('data.pricingMatrix.pro.monthly', 150)
-            ->assertJsonPath('data.pricingMatrix.pro.term', 600)
-            ->assertJsonPath('data.pricingMatrix.pro.annual', 1125)
+            ->assertJsonPath('data.pricingMatrix.plus.monthly', 199)
+            ->assertJsonPath('data.pricingMatrix.plus.term', 995)
+            ->assertJsonPath('data.pricingMatrix.plus.annual', 1990)
+            ->assertJsonPath('data.pricingMatrix.pro.monthly', 299)
+            ->assertJsonPath('data.pricingMatrix.pro.term', 1495)
+            ->assertJsonPath('data.pricingMatrix.pro.annual', 2990)
             ->assertJsonCount(3, 'data.plans');
 
         $this->assertDatabaseCount('teacher_subscriptions', 0);
@@ -212,7 +212,7 @@ class TeacherSubscriptionGatingTest extends TestCase
                 ->assertJsonPath('required_plan_name_ar', TeacherPlanTier::PLUS->labelAr());
         }
 
-        // 5. Pro AI workspace mutations are locked (403 SUBSCRIPTION_REQUIRED -> Pro)
+        // 5. AI workspace mutations are locked on Free (403 SUBSCRIPTION_REQUIRED -> Plus)
         $this->putJson("/api/v1/teacher/workspace/lessons/{$firstLessonUuid}/transcript", [
             'transcript' => [
                 ['startSeconds' => 0, 'textAr' => 'مرحباً بكم'],
@@ -220,14 +220,14 @@ class TeacherSubscriptionGatingTest extends TestCase
         ])->assertForbidden()
             ->assertJsonPath('error_code', 'SUBSCRIPTION_REQUIRED')
             ->assertJsonPath('current_plan', 'free')
-            ->assertJsonPath('required_plan', 'pro');
+            ->assertJsonPath('required_plan', 'plus');
 
         $this->putJson("/api/v1/teacher/workspace/lessons/{$firstLessonUuid}/concept-graph", [
             'tree_data' => ['id' => 'root', 'label' => 'الأحياء', 'children' => []],
         ])->assertForbidden()
             ->assertJsonPath('error_code', 'SUBSCRIPTION_REQUIRED')
             ->assertJsonPath('current_plan', 'free')
-            ->assertJsonPath('required_plan', 'pro');
+            ->assertJsonPath('required_plan', 'plus');
     }
 
     public function test_plus_unlocks_12_groups_unlimited_courses_and_lessons_and_schedule_without_ai(): void
@@ -237,24 +237,24 @@ class TeacherSubscriptionGatingTest extends TestCase
         $admin = $this->createSuperAdmin('admin.plus.t@motafawweq.me');
         Sanctum::actingAs($teacher, [TokenType::ACCESS->value]);
 
-        // Submit paid Free -> Plus (120 EGP/mo) with receipt + transaction_ref -> enters pending_review first
+        // Submit paid Free -> Plus (199 EGP/mo, 150 AI credits) with receipt + transaction_ref -> enters pending_review first
         $subRes = $this->post('/api/v1/teacher/billing/subscribe', [
             'plan_tier' => TeacherPlanTier::PLUS->value,
             'billing_period' => BillingPeriod::MONTHLY->value,
             'payment_method' => PaymentMethod::VODAFONE->value,
             'sender_phone' => '01012345678',
-            'transaction_ref' => 'VF-T-PLUS-120',
+            'transaction_ref' => 'VF-T-PLUS-199',
             'receipt' => $this->fakeReceiptPng('teacher-plus.png'),
         ], ['Accept' => 'application/json'])->assertOk()
             ->assertJsonPath('data.requiresApproval', true)
             ->assertJsonPath('data.status', 'pending_review')
             ->assertJsonPath('data.activeSub.planTier', 'free')
-            ->assertJsonPath('data.invoice.finalAmount', 120);
+            ->assertJsonPath('data.invoice.finalAmount', 199);
 
         // Schedule remains locked until Super Admin approves!
         $this->getJson('/api/v1/teacher/schedule')->assertForbidden();
 
-        // Super Admin approves -> Plus unlocks immediately
+        // Super Admin approves -> Plus unlocks immediately with 150 monthly AI credits
         $pendingUuid = (string) $subRes->json('data.pendingRequest.id');
         Sanctum::actingAs($admin, [TokenType::ACCESS->value]);
         $this->postJson("/api/v1/admin/financials/subscription-requests/teacher/{$pendingUuid}/approve")
@@ -265,7 +265,8 @@ class TeacherSubscriptionGatingTest extends TestCase
         $this->getJson('/api/v1/teacher/billing')
             ->assertOk()
             ->assertJsonPath('data.activeSub.planTier', 'plus')
-            ->assertJsonPath('data.activeSub.amountEgp', 120)
+            ->assertJsonPath('data.activeSub.amountEgp', 199)
+            ->assertJsonPath('data.aiCredits.planCreditsTotal', 150)
             ->assertJsonPath('data.activeSub.canCancel', true)
             ->assertJsonPath('data.activeSub.mustCancelToSwitch', true);
 
@@ -297,16 +298,13 @@ class TeacherSubscriptionGatingTest extends TestCase
         ])->assertCreated();
         $lesson4Uuid = $lesson4Res->json('data.id');
 
-        // AI MUST still be disabled on Plus
-        $this->assertFalse($lesson4Res->json('data.aiFeatures.speechToText'));
-        $this->assertFalse($lesson4Res->json('data.aiFeatures.conceptGraph'));
+        // AI IS now enabled on Teacher Plus (150 AI credits/mo)!
+        $this->assertTrue($lesson4Res->json('data.aiFeatures.speechToText'));
+        $this->assertTrue($lesson4Res->json('data.aiFeatures.conceptGraph'));
 
         $this->putJson("/api/v1/teacher/workspace/lessons/{$lesson4Uuid}/transcript", [
             'transcript' => [['startSeconds' => 0, 'textAr' => 'اختبار']],
-        ])->assertForbidden()
-            ->assertJsonPath('error_code', 'SUBSCRIPTION_REQUIRED')
-            ->assertJsonPath('current_plan', 'plus')
-            ->assertJsonPath('required_plan', 'pro');
+        ])->assertOk();
 
         // Study groups: 12 allowed (with >50 students allowed), 13th blocked (required_plan: 'pro')
         for ($g = 1; $g <= 11; $g++) {
@@ -414,17 +412,17 @@ class TeacherSubscriptionGatingTest extends TestCase
             ->assertJsonPath('error_code', 'SUBSCRIPTION_REQUIRED')
             ->assertJsonPath('current_plan', 'free');
 
-        // 4. Now subscribing to Pro (150 EGP/mo) + Super Admin approval unlocks AI + unlimited groups
+        // 4. Now subscribing to Pro (299 EGP/mo, 300 AI credits) + Super Admin approval unlocks AI + unlimited groups
         $proRes = $this->post('/api/v1/teacher/billing/subscribe', [
             'plan_tier' => TeacherPlanTier::PRO->value,
             'billing_period' => BillingPeriod::MONTHLY->value,
             'payment_method' => PaymentMethod::VODAFONE->value,
             'sender_phone' => '01099887766',
-            'transaction_ref' => 'VF-T-PRO-150',
+            'transaction_ref' => 'VF-T-PRO-299',
             'receipt' => $this->fakeReceiptPng('t-pro.png'),
         ], ['Accept' => 'application/json'])->assertOk()
             ->assertJsonPath('data.requiresApproval', true)
-            ->assertJsonPath('data.invoice.finalAmount', 150);
+            ->assertJsonPath('data.invoice.finalAmount', 299);
 
         Sanctum::actingAs($admin, [TokenType::ACCESS->value]);
         $this->postJson('/api/v1/admin/financials/subscription-requests/teacher/'.$proRes->json('data.pendingRequest.id').'/approve')
@@ -434,7 +432,8 @@ class TeacherSubscriptionGatingTest extends TestCase
         $this->getJson('/api/v1/teacher/billing')
             ->assertOk()
             ->assertJsonPath('data.activeSub.planTier', 'pro')
-            ->assertJsonPath('data.activeSub.amountEgp', 150);
+            ->assertJsonPath('data.activeSub.amountEgp', 299)
+            ->assertJsonPath('data.aiCredits.planCreditsTotal', 300);
 
         $proCourse = Course::create([
             'teacher_id' => $teacher->id,
@@ -479,7 +478,7 @@ class TeacherSubscriptionGatingTest extends TestCase
         ])->assertForbidden()
             ->assertJsonPath('error_code', 'SUBSCRIPTION_REQUIRED')
             ->assertJsonPath('current_plan', 'free')
-            ->assertJsonPath('required_plan', 'pro');
+            ->assertJsonPath('required_plan', 'plus');
 
         $this->getJson('/api/v1/teacher/schedule')
             ->assertForbidden()
@@ -536,20 +535,23 @@ class TeacherSubscriptionGatingTest extends TestCase
     {
         $teacher = $this->createTeacher('promo.teacher@motafawweq.me');
 
-        PlatformSubscriptionPlan::create([
-            'slug' => 'plan-teacher-pro',
-            'target_role' => 'teacher',
-            'tier_key' => 'pro',
-            'name_ar' => 'باقة المعلم برو (Pro)',
-            'name_en' => 'Teacher Pro',
-            'billing_cycle' => 'monthly',
-            'price_egp' => 150,
-            'term_price_egp' => 600,
-            'annual_price_egp' => 1125,
-            'is_active' => true,
-            'free_promo_enabled' => true,
-            'free_promo_until' => now()->addDays(10),
-        ]);
+        PlatformSubscriptionPlan::updateOrCreate(
+            ['slug' => 'plan-teacher-pro'],
+            [
+                'target_role' => 'teacher',
+                'tier_key' => 'pro',
+                'name_ar' => 'باقة المعلم برو (Pro)',
+                'name_en' => 'Teacher Pro',
+                'billing_cycle' => 'monthly',
+                'price_egp' => 299,
+                'term_price_egp' => 1495,
+                'annual_price_egp' => 2990,
+                'monthly_ai_credits' => 300,
+                'is_active' => true,
+                'free_promo_enabled' => true,
+                'free_promo_until' => now()->addDays(10),
+            ]
+        );
 
         Sanctum::actingAs($teacher, [TokenType::ACCESS->value]);
 

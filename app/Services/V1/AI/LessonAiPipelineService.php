@@ -117,6 +117,7 @@ class LessonAiPipelineService extends BaseService
                     }
                 }
             } elseif ($hasAttachments) {
+                app(AiCreditService::class)->assertCanStartAi($teacher, AiCreditService::MIN_AI_ACTION_CREDITS, 'teacher_attachment_ai');
                 $extractedCount = $this->extractTranscriptFromAttachments($lesson, $teacher, $readableAttachments, true);
                 if ($extractedCount < 1) {
                     throw new RuntimeException(__('messages.ai.analysis_error'));
@@ -182,6 +183,7 @@ class LessonAiPipelineService extends BaseService
             }
 
             if ($hasAttachments) {
+                app(AiCreditService::class)->assertCanStartAi($teacher, AiCreditService::MIN_AI_ACTION_CREDITS, 'teacher_attachment_ai');
                 $extractedCount = $this->extractTranscriptFromAttachments($lesson, $teacher, $readableAttachments, true);
                 if ($extractedCount < 1) {
                     throw new RuntimeException(__('messages.ai.analysis_error'));
@@ -296,7 +298,8 @@ class LessonAiPipelineService extends BaseService
         Lesson $lesson,
         array $tasks,
         bool $force = false,
-        ?string $explanationLanguage = null
+        ?string $explanationLanguage = null,
+        ?int $bundledSttJobId = null
     ): AiProcessingJob {
         $cleanTasks = $this->normalizeTasks($tasks);
         if (empty($cleanTasks)) {
@@ -336,6 +339,12 @@ class LessonAiPipelineService extends BaseService
             throw ValidationException::withMessages([
                 'transcript' => [__('messages.ai.transcript_required_for_analysis')],
             ]);
+        }
+
+        $wordCount = AiCreditService::countWordsInSegments($segmentsPayload);
+        if ($bundledSttJobId === null) {
+            $estimatedCredits = AiCreditService::calculateTextCredits($wordCount);
+            app(AiCreditService::class)->assertCanStartAi($teacher, $estimatedCredits, 'teacher_lesson_analysis');
         }
 
         $latestStt = AiProcessingJob::where('lesson_id', $lesson->id)
@@ -383,9 +392,11 @@ class LessonAiPipelineService extends BaseService
             'remote_job_id' => $remoteResponse['job_id'] ?? null,
             'model_name' => (string) ($remoteResponse['model'] ?? config('ai.llm.default_model', 'Qwen/Qwen2.5-3B-Instruct')),
             'detected_language' => $latestStt?->detected_language,
+            'word_count' => $wordCount,
             'meta' => [
                 'tasks' => $cleanTasks,
                 'explanationLanguage' => $resolvedMode,
+                'bundledWithSttJobId' => $bundledSttJobId,
             ],
             'started_at' => now(),
         ]);
@@ -619,7 +630,7 @@ class LessonAiPipelineService extends BaseService
             $chainedMode = is_string($meta['explanationLanguage'] ?? null)
                 ? $meta['explanationLanguage']
                 : null;
-            $analysisJob = $this->dispatchAnalysisJob($teacher, $lesson, $tasksToDispatch, true, $chainedMode);
+            $analysisJob = $this->dispatchAnalysisJob($teacher, $lesson, $tasksToDispatch, true, $chainedMode, (int) $sttJob->id);
 
             $updatedMeta = is_array($sttJob->fresh()->meta) ? $sttJob->fresh()->meta : [];
             $updatedMeta['pendingAnalysisTasks'] = [];
@@ -823,6 +834,27 @@ class LessonAiPipelineService extends BaseService
             });
 
             $this->aiClient->deleteAnalysisJob($job->remote_job_id);
+
+            // Deduct text-based AI credits (0.13 credit per 100 words, min 0.13) unless bundled with STT audio job
+            $persistedMeta = is_array($persisted->meta) ? $persisted->meta : [];
+            if (empty($persistedMeta['bundledWithSttJobId'])) {
+                $words = max(1, (int) ($persisted->word_count ?: AiCreditService::countWordsInSegments(
+                    $lesson->transcriptSegments()->get(['text_ar', 'text_en'])->toArray()
+                )));
+                $creditsToCharge = AiCreditService::calculateTextCredits($words);
+                $deduction = app(AiCreditService::class)->deductCredits(
+                    $teacher,
+                    $creditsToCharge,
+                    'text_words',
+                    (float) $words,
+                    "تحليل نصي للحصة بالـ AI ({$words} كلمة): {$lesson->title_ar}",
+                    "Lesson AI text analysis ({$words} words): {$lesson->title_en}",
+                    'ai_processing_job',
+                    (string) $persisted->uuid,
+                    ['lessonUuid' => $lesson->uuid, 'wordCount' => $words]
+                );
+                $persisted->update(['credits_charged' => $deduction['charged'], 'word_count' => $words]);
+            }
 
             // T10: Notify teacher that AI lesson analysis (chapters/mind map/explanation) completed
             app(TeacherNotificationService::class)->notify((int) $teacher->id, TeacherNotificationType::LESSON_AI_PROCESSED, [

@@ -31,6 +31,7 @@ class PlatformSubscriptionPlan extends Model
         'original_annual_price_egp',
         'discount_percent',
         'commission_percent',
+        'monthly_ai_credits',
         'badge_ar',
         'badge_en',
         'is_popular',
@@ -55,6 +56,7 @@ class PlatformSubscriptionPlan extends Model
             'original_annual_price_egp' => 'float',
             'discount_percent' => 'float',
             'commission_percent' => 'float',
+            'monthly_ai_credits' => 'integer',
             'is_popular' => 'boolean',
             'is_active' => 'boolean',
             'free_promo_enabled' => 'boolean',
@@ -262,6 +264,7 @@ class PlatformSubscriptionPlan extends Model
             'effectiveTermPriceEgp' => $termCycle['priceEgp'],
             'effectiveAnnualPriceEgp' => $annualCycle['priceEgp'],
             'commissionPercent' => $this->commission_percent !== null ? (float) $this->commission_percent : null,
+            'monthlyAiCredits' => (int) ($this->monthly_ai_credits ?? 0),
             'badgeAr' => $this->badge_ar ?: '',
             'badgeEn' => $this->badge_en ?: ($this->badge_ar ?: ''),
             'isPopular' => (bool) $this->is_popular,
@@ -311,6 +314,7 @@ class PlatformSubscriptionPlan extends Model
             $card['nameAr'] = $live->name_ar ?: $card['nameAr'];
             $card['nameEn'] = $live->name_en ?: $card['nameEn'];
             $card['popular'] = (bool) $live->is_popular;
+            $card['monthlyAiCredits'] = (int) ($live->monthly_ai_credits ?? ($card['monthlyAiCredits'] ?? 0));
             $card['isFreePromo'] = $freePromoActive;
             $card['freePromoUntil'] = $freePromoActive ? $live->free_promo_until?->toIso8601String() : null;
             $card['freePromoLabelAr'] = $freePromoActive ? ($live->free_promo_label_ar ?: 'مجانية لفترة محدودة') : null;

@@ -154,14 +154,22 @@ enum TeacherPlanTier: string
 
     public function allowsAiFeatures(): bool
     {
-        return $this->meets(self::PRO);
+        return $this->meets(self::PLUS);
+    }
+
+    public function monthlyAiCredits(): int
+    {
+        return match ($this) {
+            self::FREE => 0,
+            self::PLUS => 150,
+            self::PRO => 300,
+        };
     }
 
     public static function requiredTierForFeature(string $feature): self
     {
         return match ($feature) {
-            'schedule', 'exams', 'homework', 'leagues', 'certificates', 'financials', 'watermark', 'whatsapp_alerts' => self::PLUS,
-            'ai', 'ai_processing', 'ai_studio', 'ai_transcript', 'ai_mindmap' => self::PRO,
+            'schedule', 'exams', 'homework', 'leagues', 'certificates', 'financials', 'watermark', 'whatsapp_alerts', 'ai', 'ai_processing', 'ai_studio', 'ai_transcript', 'ai_mindmap' => self::PLUS,
             default => self::FREE,
         };
     }
@@ -205,6 +213,7 @@ enum TeacherPlanTier: string
             'maxStudentsPerGroup' => $this->maxStudentsPerGroup(),
             'maxStudents' => $this->maxStudents(),
             'allowsAi' => $this->allowsAiFeatures(),
+            'monthlyAiCredits' => $this->monthlyAiCredits(),
         ];
     }
 

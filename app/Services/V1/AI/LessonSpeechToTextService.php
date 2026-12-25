@@ -79,6 +79,11 @@ class LessonSpeechToTextService extends BaseService
         }
 
         $speakerName = trim((string) ($teacher->name ?: 'المعلم'));
+        $estimatedCredits = (int) ($lesson->duration_seconds ?? 0) > 0
+            ? AiCreditService::calculateAudioCredits((int) $lesson->duration_seconds)
+            : AiCreditService::CREDITS_PER_AUDIO_MINUTE;
+        app(AiCreditService::class)->assertCanStartAi($teacher, $estimatedCredits, 'teacher_stt');
+
         $remoteResponse = $this->dispatchMediaToAi($lesson, $normalizedLang, $speakerName);
 
         $job = AiProcessingJob::create([
@@ -258,6 +263,22 @@ class LessonSpeechToTextService extends BaseService
             });
 
             $this->aiClient->deleteTranscriptionJob($job->remote_job_id);
+
+            // Meter & deduct exact AI credits based on actual audio duration (1 credit = 1 minute)
+            $effectiveDuration = max(0, (int) ($persistedJob->duration_seconds ?: $lesson->duration_seconds ?: 60));
+            $creditsToCharge = AiCreditService::calculateAudioCredits($effectiveDuration);
+            $deduction = app(AiCreditService::class)->deductCredits(
+                $teacher,
+                $creditsToCharge,
+                'audio_minute',
+                round($effectiveDuration / 60.0, 2),
+                "تفريغ وتحليل صوتي للحصة: {$lesson->title_ar}",
+                "Audio transcription & AI pipeline: {$lesson->title_en}",
+                'ai_processing_job',
+                (string) $persistedJob->uuid,
+                ['lessonUuid' => $lesson->uuid, 'durationSeconds' => $effectiveDuration]
+            );
+            $persistedJob->update(['credits_charged' => $deduction['charged']]);
 
             // T10: Notify teacher when standalone STT completes (if analysis is chained, pipeline notifies at final step)
             $jobMeta = is_array($persistedJob->meta) ? $persistedJob->meta : [];

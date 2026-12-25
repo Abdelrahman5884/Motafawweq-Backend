@@ -7,6 +7,8 @@ use App\Enums\LoginStatus;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Enums\VerificationStatus;
+use App\Models\AiCreditPurchase;
+use App\Models\AiCreditTransaction;
 use App\Models\CenterInvoice;
 use App\Models\Lesson;
 use App\Models\LoginHistory;
@@ -136,8 +138,14 @@ class AdminDashboardService extends BaseService
      */
     public function computeAiEconomics(): array
     {
-        $costPerMin = (float) $this->settingsService->get('ai_cost_per_minute_egp', 0.42);
-        $revPerMin = (float) $this->settingsService->get('ai_revenue_per_minute_egp', 1.60);
+        $costPerMin = (float) $this->settingsService->get('ai_cost_per_minute_egp', 0.31);
+        $revPerMin = (float) $this->settingsService->get('ai_revenue_per_minute_egp', 0.50);
+
+        // Prefer real metered credits from ai_credit_transactions; fall back to legacy duration estimate if empty
+        $meteredCredits = round((float) AiCreditTransaction::query()
+            ->where('type', AiCreditTransaction::TYPE_AI_DEDUCTION)
+            ->selectRaw('COALESCE(SUM(ABS(amount)), 0) as total')
+            ->value('total'), 2);
 
         $lessonSeconds = (int) Lesson::query()
             ->where(function ($q): void {
@@ -147,23 +155,27 @@ class AdminDashboardService extends BaseService
             ->sum('duration_seconds');
 
         $convertedCount = (int) StudentConvertedLecture::query()->count();
-        // Estimate average 25 mins per converted student lecture alongside exact lesson duration seconds
-        $totalAudioMinutes = (int) round($lessonSeconds / 60) + ($convertedCount * 25);
+        $totalAudioMinutes = $meteredCredits > 0
+            ? (int) round($meteredCredits)
+            : (int) round($lessonSeconds / 60) + ($convertedCount * 25);
 
-        $processingCostEgp = round($totalAudioMinutes * $costPerMin, 2);
+        $processingCostEgp = round(($meteredCredits > 0 ? $meteredCredits : $totalAudioMinutes) * $costPerMin, 2);
 
-        // Real AI revenue: Pro tier paid invoices (teachers + students) or unit revenue model
-        $proInvoicesRevenue = (float) TeacherInvoice::query()
+        // Real AI revenue: Plus & Pro paid invoices (teachers + students) + approved extra credit purchases
+        $paidAiPlansRevenue = (float) TeacherInvoice::query()
             ->where('status', InvoiceStatus::PAID->value)
-            ->whereHas('subscription', fn ($q) => $q->where('plan_tier', 'pro'))
+            ->whereHas('subscription', fn ($q) => $q->whereIn('plan_tier', ['plus', 'pro']))
             ->sum('final_amount_egp')
             + (float) StudentInvoice::query()
                 ->where('status', InvoiceStatus::PAID->value)
-                ->whereHas('subscription', fn ($q) => $q->where('plan_tier', 'pro'))
-                ->sum('final_amount_egp');
+                ->whereHas('subscription', fn ($q) => $q->whereIn('plan_tier', ['plus', 'pro']))
+                ->sum('final_amount_egp')
+            + (float) AiCreditPurchase::query()
+                ->where('status', AiCreditPurchase::STATUS_APPROVED)
+                ->sum('amount_egp');
 
-        $aiRevenueEgp = $proInvoicesRevenue > 0
-            ? round($proInvoicesRevenue, 2)
+        $aiRevenueEgp = $paidAiPlansRevenue > 0
+            ? round($paidAiPlansRevenue, 2)
             : round($totalAudioMinutes * $revPerMin, 2);
 
         $grossMarginPct = $aiRevenueEgp > 0
@@ -176,6 +188,7 @@ class AdminDashboardService extends BaseService
 
         return [
             'totalAudioMinutesProcessed' => $totalAudioMinutes,
+            'totalCreditsConsumed' => $meteredCredits > 0 ? $meteredCredits : (float) $totalAudioMinutes,
             'aiProcessingCostEgp' => $processingCostEgp,
             'costPerMinuteEgp' => $costPerMin,
             'aiRevenueEgp' => $aiRevenueEgp,

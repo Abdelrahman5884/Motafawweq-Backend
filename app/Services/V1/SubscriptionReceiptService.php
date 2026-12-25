@@ -2,6 +2,7 @@
 
 namespace App\Services\V1;
 
+use App\Models\AiCreditPurchase;
 use App\Models\CenterSubscription;
 use App\Models\StudentSubscription;
 use App\Models\TeacherSubscription;
@@ -108,6 +109,7 @@ class SubscriptionReceiptService
             'student' => StudentSubscription::where('uuid', $uuid)->first(),
             'teacher' => TeacherSubscription::where('uuid', $uuid)->first(),
             'center' => CenterSubscription::where('uuid', $uuid)->first(),
+            'credit' => AiCreditPurchase::where('uuid', $uuid)->first(),
             default => null,
         };
 

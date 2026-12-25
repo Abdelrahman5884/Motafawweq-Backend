@@ -51,7 +51,7 @@ enum CenterPlanTier: string
     public function maxUsers(): ?int
     {
         return match ($this) {
-            self::FREE => 20,
+            self::FREE => 100,
             self::PLUS => 500,
             self::PRO => null,
         };
@@ -75,7 +75,7 @@ enum CenterPlanTier: string
     public function maxTeachers(): ?int
     {
         return match ($this) {
-            self::FREE => 2,
+            self::FREE => 3,
             self::PLUS => 12,
             self::PRO => null,
         };
@@ -162,6 +162,16 @@ enum CenterPlanTier: string
         return $this->meets(self::PRO);
     }
 
+    public function allowsParentPortal(): bool
+    {
+        return $this->meets(self::PLUS);
+    }
+
+    public function allowsAiFeatures(): bool
+    {
+        return false;
+    }
+
     public static function requiredTierForFeature(string $feature): self
     {
         return match ($feature) {
@@ -193,6 +203,8 @@ enum CenterPlanTier: string
             'whatsapp_alerts' => $this->allowsWhatsappAlerts(),
             'white_label' => $this->allowsWhiteLabel(),
             'cloud_backup' => $this->allowsCloudBackup(),
+            'parent_portal' => $this->allowsParentPortal(),
+            'ai' => false,
         ];
     }
 
@@ -208,6 +220,8 @@ enum CenterPlanTier: string
             'maxRooms' => $this->maxRooms(),
             'maxBranches' => $this->maxBranches(),
             'maxStaff' => $this->maxStaff(),
+            'allowsAi' => false,
+            'storageCostPerLessonEgp' => 0.3,
         ];
     }
 

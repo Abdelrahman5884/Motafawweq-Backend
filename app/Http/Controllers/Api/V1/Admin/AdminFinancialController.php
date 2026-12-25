@@ -8,6 +8,7 @@ use App\Http\Requests\V1\Admin\SaveAdminCouponRequest;
 use App\Http\Requests\V1\Admin\SaveAdminSubscriptionPlanRequest;
 use App\Http\Requests\V1\Admin\StoreAdminPayoutRequest;
 use App\Services\V1\Admin\AdminFinancialService;
+use App\Services\V1\AI\AiCreditService;
 use App\Services\V1\SubscriptionReceiptService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -17,7 +18,8 @@ class AdminFinancialController extends BaseApiController
 {
     public function __construct(
         protected AdminFinancialService $financialService,
-        protected SubscriptionReceiptService $receiptService
+        protected SubscriptionReceiptService $receiptService,
+        protected AiCreditService $creditService
     ) {}
 
     /**
@@ -244,6 +246,60 @@ class AdminFinancialController extends BaseApiController
         );
 
         return $this->successResponse($result, 'تم رفض طلب الاشتراك وإبلاغ المستخدم بالسبب.');
+    }
+
+    /**
+     * GET /api/v1/admin/financials/credit-purchases
+     */
+    public function creditPurchases(Request $request): JsonResponse
+    {
+        $result = $this->creditService->listAdminCreditPurchases([
+            'status' => $request->query('status', 'pending_review'),
+            'role' => $request->query('role'),
+            'search' => $request->query('search'),
+            'per_page' => $request->query('per_page', 20),
+        ]);
+
+        return $this->successResponse(
+            $result['items'],
+            'تم جلب طلبات شحن كريدت الذكاء الاصطناعي بنجاح.',
+            200,
+            array_merge($result['meta'], ['summary' => $result['summary']])
+        );
+    }
+
+    /**
+     * POST /api/v1/admin/financials/credit-purchases/{uuid}/approve
+     */
+    public function approveCreditPurchase(string $uuid): JsonResponse
+    {
+        $result = $this->creditService->approveCreditPurchase(
+            $this->authenticatedUser(),
+            $uuid
+        );
+
+        return $this->successResponse($result, 'تم اعتماد طلب الشحن وإضافة الكريدت لرصيد المستخدم فوراً.');
+    }
+
+    /**
+     * POST /api/v1/admin/financials/credit-purchases/{uuid}/reject
+     */
+    public function rejectCreditPurchase(Request $request, string $uuid): JsonResponse
+    {
+        $validated = $request->validate([
+            'reason' => ['nullable', 'string', 'min:3', 'max:500'],
+            'rejection_reason' => ['nullable', 'string', 'min:3', 'max:500'],
+        ]);
+
+        $reason = (string) ($validated['reason'] ?? $validated['rejection_reason'] ?? '');
+
+        $result = $this->creditService->rejectCreditPurchase(
+            $this->authenticatedUser(),
+            $uuid,
+            $reason
+        );
+
+        return $this->successResponse($result, 'تم رفض طلب شحن الكريدت وإبلاغ المستخدم بالسبب.');
     }
 
     /**

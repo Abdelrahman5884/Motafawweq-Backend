@@ -10,6 +10,7 @@ use App\Models\StudentConvertedLecture;
 use App\Models\User;
 use App\Services\BaseService;
 use App\Services\StorageService;
+use App\Services\V1\AI\AiCreditService;
 use App\Services\V1\AI\AiMicroserviceClient;
 use App\Services\V1\AI\LessonAiPipelineService;
 use App\Services\V1\AI\LessonSpeechToTextService;
@@ -257,6 +258,9 @@ class StudentConvertedLectureService extends BaseService
             ]);
         }
 
+        $wordCount = AiCreditService::countWordsInSegments($segments);
+        app(AiCreditService::class)->assertCanStartAi($student, AiCreditService::calculateTextCredits($wordCount), 'student_lecture_quiz');
+
         $safeCount = max(2, min(10, $quizCount));
         $outputs = is_array($lecture->outputs) ? $lecture->outputs : [];
         if (! in_array('quiz', $outputs, true)) {
@@ -289,6 +293,9 @@ class StudentConvertedLectureService extends BaseService
             ]);
         }
 
+        $wordCount = AiCreditService::countWordsInSegments($segments);
+        app(AiCreditService::class)->assertCanStartAi($student, AiCreditService::calculateTextCredits($wordCount), 'student_lecture_explanation');
+
         $tasks = $polishTranscript ? ['polish_transcript', 'explanation'] : ['explanation'];
         $this->dispatchLectureAnalysisJob(
             $student,
@@ -309,6 +316,8 @@ class StudentConvertedLectureService extends BaseService
      */
     public function create(User $student, array $data, ?UploadedFile $file = null, array $extraFiles = []): array
     {
+        app(AiCreditService::class)->assertCanStartAi($student, AiCreditService::MIN_AI_ACTION_CREDITS, 'student_smart_lecture');
+
         $outputs = array_values(array_intersect(
             self::ALLOWED_OUTPUTS,
             array_map('strval', (array) ($data['outputs'] ?? ['graph', 'transcript', 'topics']))
@@ -715,6 +724,9 @@ class StudentConvertedLectureService extends BaseService
      */
     public function addAttachments(User $student, string $uuid, array $files, bool $reanalyze = false): array
     {
+        if ($reanalyze) {
+            app(AiCreditService::class)->assertCanStartAi($student, AiCreditService::MIN_AI_ACTION_CREDITS, 'student_lecture_reanalyze');
+        }
         $lecture = $this->findOwned($student, $uuid);
         $existing = is_array($lecture->attachments) ? $lecture->attachments : [];
 
@@ -1054,6 +1066,7 @@ class StudentConvertedLectureService extends BaseService
      */
     public function retry(User $student, string $uuid): array
     {
+        app(AiCreditService::class)->assertCanStartAi($student, AiCreditService::MIN_AI_ACTION_CREDITS, 'student_lecture_retry');
         $lecture = $this->findOwned($student, $uuid);
         $outputs = is_array($lecture->outputs) && ! empty($lecture->outputs)
             ? $lecture->outputs
@@ -1331,7 +1344,8 @@ class StudentConvertedLectureService extends BaseService
         StudentConvertedLecture $lecture,
         array $tasks,
         int $quizCount = 5,
-        ?string $explanationLanguage = null
+        ?string $explanationLanguage = null,
+        ?int $bundledSttJobId = null
     ): AiProcessingJob {
         $rawSegments = is_array($lecture->transcript) ? $lecture->transcript : [];
         $segmentsPayload = [];
@@ -1369,6 +1383,15 @@ class StudentConvertedLectureService extends BaseService
             ?? 'mix'
         );
 
+        $wordCount = AiCreditService::countWordsInSegments($segmentsPayload);
+        if ($bundledSttJobId === null) {
+            app(AiCreditService::class)->assertCanStartAi(
+                $student,
+                AiCreditService::calculateTextCredits($wordCount),
+                'student_lecture_analysis'
+            );
+        }
+
         $remote = $this->aiClient->startAnalysisJob([
             'title' => (string) $lecture->title_ar,
             'subject' => (string) ($lecture->subject_ar ?: ''),
@@ -1392,9 +1415,11 @@ class StudentConvertedLectureService extends BaseService
             'stage' => (string) ($remote['stage'] ?? 'queued'),
             'remote_job_id' => $remote['job_id'] ?? null,
             'model_name' => (string) ($remote['model'] ?? config('ai.llm.default_model', 'Qwen/Qwen2.5-3B-Instruct')),
+            'word_count' => $wordCount,
             'meta' => [
                 'tasks' => array_values(array_unique($tasks)),
                 'explanationLanguage' => $resolvedMode,
+                'bundledWithSttJobId' => $bundledSttJobId,
             ],
             'started_at' => now(),
         ]);
@@ -1453,7 +1478,8 @@ class StudentConvertedLectureService extends BaseService
                 $lecture,
                 $tasksToDispatch,
                 (int) config('ai.llm.default_quiz_count', 5),
-                $chainedMode
+                $chainedMode,
+                (int) $sttJob->id
             );
 
             $updatedMeta = is_array($sttJob->fresh()->meta) ? $sttJob->fresh()->meta : [];
@@ -1585,6 +1611,26 @@ class StudentConvertedLectureService extends BaseService
             });
 
             $this->aiClient->deleteTranscriptionJob($job->remote_job_id);
+
+            if ($newlyCompleted) {
+                $owner = User::find($lecture->student_id);
+                if ($owner) {
+                    $effectiveDuration = max(0, (int) ($persisted->duration_seconds ?: 60));
+                    $creditsToCharge = AiCreditService::calculateAudioCredits($effectiveDuration);
+                    $deduction = app(AiCreditService::class)->deductCredits(
+                        $owner,
+                        $creditsToCharge,
+                        'audio_minute',
+                        round($effectiveDuration / 60.0, 2),
+                        "تحويل محاضرة صوتية بالـ AI: {$lecture->title_ar}",
+                        "Smart Lecture audio conversion: {$lecture->title_ar}",
+                        'ai_processing_job',
+                        (string) $persisted->uuid,
+                        ['lectureUuid' => $lecture->uuid, 'durationSeconds' => $effectiveDuration]
+                    );
+                    $persisted->update(['credits_charged' => $deduction['charged']]);
+                }
+            }
 
             if ($newlyCompleted && ! $hasPendingAnalysis) {
                 app(StudentNotificationService::class)->notify((int) $lecture->student_id, StudentNotificationType::SMART_LECTURE_READY, [
@@ -1827,6 +1873,32 @@ class StudentConvertedLectureService extends BaseService
             });
 
             $this->aiClient->deleteAnalysisJob($job->remote_job_id);
+
+            if ($newlyCompleted) {
+                $persistedMeta = is_array($persisted->meta) ? $persisted->meta : [];
+                if (empty($persistedMeta['bundledWithSttJobId'])) {
+                    $owner = User::find($lecture->student_id);
+                    if ($owner) {
+                        $lectureFresh = $lecture->fresh();
+                        $words = max(1, (int) ($persisted->word_count ?: AiCreditService::countWordsInSegments(
+                            is_array($lectureFresh?->transcript) ? $lectureFresh->transcript : []
+                        )));
+                        $creditsToCharge = AiCreditService::calculateTextCredits($words);
+                        $deduction = app(AiCreditService::class)->deductCredits(
+                            $owner,
+                            $creditsToCharge,
+                            'text_words',
+                            (float) $words,
+                            "تحليل محاضرة نصية بالـ AI ({$words} كلمة): {$lecture->title_ar}",
+                            "Smart Lecture AI text analysis ({$words} words): {$lecture->title_ar}",
+                            'ai_processing_job',
+                            (string) $persisted->uuid,
+                            ['lectureUuid' => $lecture->uuid, 'wordCount' => $words]
+                        );
+                        $persisted->update(['credits_charged' => $deduction['charged'], 'word_count' => $words]);
+                    }
+                }
+            }
 
             if ($newlyCompleted) {
                 app(StudentNotificationService::class)->notify((int) $lecture->student_id, StudentNotificationType::SMART_LECTURE_READY, [

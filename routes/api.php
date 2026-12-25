@@ -347,12 +347,18 @@ Route::prefix('v1')->group(function () {
                 Route::post('/certificates/claim', [StudentGamificationController::class, 'claimCourseCertificate'])
                     ->middleware(['throttle:student-write', 'idempotent', 'student.plan:certificates']);
 
-                // Phase 9: Billing, Student Subscriptions, Coupon Validation & Direct Teacher Payments
+                // Phase 9: Billing, Student Subscriptions, AI Credits, Coupon Validation & Direct Teacher Payments
                 Route::get('/billing', [StudentBillingController::class, 'overview'])
                     ->middleware('throttle:student-read');
                 Route::post('/billing/subscribe', [StudentBillingController::class, 'subscribe'])
                     ->middleware(['throttle:student-checkout', 'idempotent']);
                 Route::post('/billing/cancel', [StudentBillingController::class, 'cancel'])
+                    ->middleware('throttle:student-checkout');
+                Route::get('/billing/credits', [StudentBillingController::class, 'credits'])
+                    ->middleware('throttle:student-read');
+                Route::post('/billing/credits/purchase', [StudentBillingController::class, 'purchaseCredits'])
+                    ->middleware(['throttle:student-checkout', 'idempotent']);
+                Route::post('/billing/credits/cancel', [StudentBillingController::class, 'cancelCreditPurchase'])
                     ->middleware('throttle:student-checkout');
                 Route::post('/billing/coupons/validate', [StudentBillingController::class, 'validateCoupon'])
                     ->middleware('throttle:student-checkout');
@@ -702,6 +708,17 @@ Route::prefix('v1')->group(function () {
                             ->middleware(['throttle:admin-financial', 'idempotent']);
                         Route::post('/{role}/{uuid}/reject', [AdminFinancialController::class, 'rejectSubscriptionRequest'])
                             ->where(['role' => 'student|teacher|center'])
+                            ->whereUuid('uuid')
+                            ->middleware(['throttle:admin-financial', 'idempotent']);
+                    });
+
+                    Route::prefix('credit-purchases')->group(function () {
+                        Route::get('/', [AdminFinancialController::class, 'creditPurchases'])
+                            ->middleware('throttle:admin-read');
+                        Route::post('/{uuid}/approve', [AdminFinancialController::class, 'approveCreditPurchase'])
+                            ->whereUuid('uuid')
+                            ->middleware(['throttle:admin-financial', 'idempotent']);
+                        Route::post('/{uuid}/reject', [AdminFinancialController::class, 'rejectCreditPurchase'])
                             ->whereUuid('uuid')
                             ->middleware(['throttle:admin-financial', 'idempotent']);
                     });
@@ -1175,6 +1192,11 @@ Route::prefix('v1')->group(function () {
                         ->middleware(['throttle:financial-mutation', 'idempotent']);
                     Route::post('/cancel', [TeacherBillingController::class, 'cancel'])
                         ->middleware('throttle:financial-mutation');
+                    Route::get('/credits', [TeacherBillingController::class, 'credits']);
+                    Route::post('/credits/purchase', [TeacherBillingController::class, 'purchaseCredits'])
+                        ->middleware(['throttle:financial-mutation', 'idempotent']);
+                    Route::post('/credits/cancel', [TeacherBillingController::class, 'cancelCreditPurchase'])
+                        ->middleware('throttle:financial-mutation');
                 });
             });
 
@@ -1581,7 +1603,7 @@ Route::prefix('v1')->group(function () {
 
         Route::prefix('media/admin/subscription-receipts')->group(function () {
             Route::get('/{role}/{uuid}', [AdminFinancialController::class, 'streamSubscriptionReceipt'])
-                ->where(['role' => 'student|teacher|center'])
+                ->where(['role' => 'student|teacher|center|credit'])
                 ->whereUuid('uuid')
                 ->name('api.v1.admin.subscriptions.receipt.stream');
         });

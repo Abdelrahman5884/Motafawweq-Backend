@@ -22,6 +22,7 @@ use App\Models\TeacherSubscription;
 use App\Models\User;
 use App\Repositories\Contracts\TeacherProfileRepositoryInterface;
 use App\Services\V1\Admin\AdminNotificationService;
+use App\Services\V1\AI\AiCreditService;
 use App\Services\V1\SubscriptionReceiptService;
 use App\Traits\HasSecurityAudit;
 use Carbon\Carbon;
@@ -37,7 +38,7 @@ class TeacherBillingService
 
     /**
      * Authoritative fallback pricing matrix (EGP) for the 3 teacher subscription tiers:
-     * Free (0 EGP), Plus (120 / 480 / 900 EGP), Pro (150 / 600 / 1,125 EGP).
+     * Free (0 EGP, 0 AI credits), Plus (199 EGP/mo, 150 AI credits), Pro (299 EGP/mo, 300 AI credits).
      * Live DB values (including Super Admin discounts & temporary free promos) always take precedence.
      */
     public const PRICING = [
@@ -47,14 +48,14 @@ class TeacherBillingService
             'annual' => 0.0,
         ],
         'plus' => [
-            'monthly' => 120.0,
-            'term' => 480.0,
-            'annual' => 900.0,
+            'monthly' => 199.0,
+            'term' => 995.0,
+            'annual' => 1990.0,
         ],
         'pro' => [
-            'monthly' => 150.0,
-            'term' => 600.0,
-            'annual' => 1125.0,
+            'monthly' => 299.0,
+            'term' => 1495.0,
+            'annual' => 2990.0,
         ],
     ];
 
@@ -76,8 +77,9 @@ class TeacherBillingService
                 'tier' => TeacherPlanTier::FREE->value,
                 'nameAr' => 'الباقة المجانية للمعلم',
                 'nameEn' => 'Teacher Free',
-                'subtitleAr' => 'ابدأ تجربتك على المنصة بإنشاء كورس واحد ومجموعة واحدة مجاناً.',
-                'subtitleEn' => 'Start on the platform with 1 course, up to 3 lessons, and 1 study group for free.',
+                'subtitleAr' => 'ابدأ تجربتك على المنصة بإنشاء كورس واحد ومجموعة واحدة مجاناً (0 كريدت AI).',
+                'subtitleEn' => 'Start on the platform with 1 course, up to 3 lessons, and 1 study group for free (0 AI credits).',
+                'monthlyAiCredits' => 0,
                 'popular' => false,
                 'pricing' => [
                     'monthly' => [
@@ -85,8 +87,8 @@ class TeacherBillingService
                         'originalPriceEgp' => null,
                         'periodAr' => 'مجاناً مدى الحياة',
                         'periodEn' => 'Forever Free',
-                        'badgeAr' => 'مجانية 100%',
-                        'badgeEn' => '100% Free',
+                        'badgeAr' => 'مجانية 100% • 0 كريدت AI',
+                        'badgeEn' => '100% Free • 0 AI Credits',
                     ],
                     'term' => [
                         'priceEgp' => 0,
@@ -106,26 +108,26 @@ class TeacherBillingService
                     ],
                 ],
                 'featuresAr' => [
-                    'إنشاء كورس دراسي واحد (1 كورس فقط)',
-                    'رفع حتى 3 حصص دراسية (صوت أو فيديو أو PDF) بدون AI',
+                    'إنشاء كورس دراسي واحد (حتى 3 حصص بدون AI)',
                     'إنشاء مجموعة دراسية واحدة فقط بحد أقصى 50 طالب',
                     'إدارة قائمة طلاب المجموعة وتسجيل الحضور والغياب بالباركود',
+                    '0 كريدت ذكاء اصطناعي (الترقية أو شحن كريدت يفتح أدوات AI فوراً)',
                 ],
                 'featuresEn' => [
-                    'Create 1 active course',
-                    'Upload up to 3 lessons (Audio, Video, or PDF) without AI',
+                    'Create 1 active course (up to 3 lessons without AI)',
                     'Create 1 study group with up to 50 students max',
                     'Student roster management and QR attendance tracking',
+                    '0 AI credits (upgrade or top up credits to unlock AI tools)',
                 ],
                 'limitationsAr' => [
                     'الجدول الأسبوعي المنظّم للمجموعات والحصص',
                     'الامتحانات الإلكترونية والواجبات ودوري الكورس والشهادات والماليات',
-                    'كافة أدوات الذكاء الاصطناعي (AI) على الحصص',
+                    'رصيد كريدت الذكاء الاصطناعي (AI) على الحصص',
                 ],
                 'limitationsEn' => [
                     'Weekly timetable organizer for groups & sessions',
                     'Exams, Homework grading, Course Leagues, Certificates & Financials',
-                    'All lesson AI capabilities (Transcript, Mind Map & Smart Chapters)',
+                    'AI credits allowance for lesson transcription & analysis',
                 ],
             ],
             [
@@ -133,56 +135,57 @@ class TeacherBillingService
                 'tier' => TeacherPlanTier::PLUS->value,
                 'nameAr' => 'باقة المعلم بلس (Plus)',
                 'nameEn' => 'Teacher Plus',
-                'subtitleAr' => 'كل أدوات إدارة الكورسات والمجموعات والجدول والامتحانات والماليات بلا قيود — ماعدا AI.',
-                'subtitleEn' => 'Full teaching suite: up to 12 groups, unlimited courses & lessons, weekly schedule, exams & financials (without AI).',
+                'subtitleAr' => '150 كريدت ذكاء اصطناعي شهرياً + كل أدوات التدريس والامتحانات والماليات (حتى 12 مجموعة).',
+                'subtitleEn' => '150 monthly AI credits + full teaching suite (up to 12 groups, unlimited courses & lessons, exams & financials).',
+                'monthlyAiCredits' => 150,
                 'popular' => true,
                 'pricing' => [
                     'monthly' => [
-                        'priceEgp' => 120,
+                        'priceEgp' => 199,
                         'originalPriceEgp' => null,
                         'periodAr' => 'اشتراك شهري (30 يوماً)',
                         'periodEn' => 'Monthly (30 days)',
-                        'badgeAr' => 'الأكثر اختياراً للمعلمين',
-                        'badgeEn' => 'Most Popular',
+                        'badgeAr' => '150 كريدت AI شهرياً',
+                        'badgeEn' => '150 AI Credits / mo',
                     ],
                     'term' => [
-                        'priceEgp' => 480,
-                        'originalPriceEgp' => 600,
+                        'priceEgp' => 995,
+                        'originalPriceEgp' => null,
                         'periodAr' => 'نصف سنة دراسية (5 شهور)',
                         'periodEn' => 'Semester Pass (5 Months)',
-                        'badgeAr' => 'وفر 20%',
-                        'badgeEn' => 'Save 20%',
+                        'badgeAr' => '150 كريدت / شهر × 5 شهور',
+                        'badgeEn' => '150 credits/mo × 5 mo',
                     ],
                     'annual' => [
-                        'priceEgp' => 900,
-                        'originalPriceEgp' => 1200,
+                        'priceEgp' => 1990,
+                        'originalPriceEgp' => null,
                         'periodAr' => 'سنة دراسية كاملة (10 شهور)',
-                        'periodEn' => 'Full Academic Year',
-                        'badgeAr' => 'وفر 25%',
-                        'badgeEn' => 'Save 25%',
+                        'periodEn' => 'Full Academic Year (10 Mo)',
+                        'badgeAr' => '150 كريدت / شهر × 10 شهور',
+                        'badgeEn' => '150 credits/mo × 10 mo',
                     ],
                 ],
                 'featuresAr' => [
-                    'إنشاء حتى 12 مجموعة دراسية بعدد طلاب مفتوح في كل مجموعة',
-                    'إنشاء عدد غير محدود من الكورسات ورفع عدد غير محدود من الحصص',
+                    '150 كريدت ذكاء اصطناعي شهرياً (التفريغ النصي، الملخصات، خرائط المفاهيم والفصول الذكية)',
+                    'إنشاء حتى 12 مجموعة دراسية بعدد طلاب مفتوح وكورسات وحصص غير محدودة',
                     'الجدول الأسبوعي الكامل لتنظيم مواعيد المجموعات والملاحظات بدون تعارض',
                     'الامتحانات الإلكترونية وبنك الأسئلة + الواجبات والتصحيح الكامل',
                     'دوري الكورس التنافسي، الشهادات المعتمدة بكود QR، وإدارة المدفوعات والماليات',
-                    'العلامة المائية الديناميكية لحماية الحصص وتنبيهات ولي الأمر',
+                    'إمكانية شراء كريدت إضافي في أي وقت (150 كريدت بـ 69 ج.م أو 600 كريدت بـ 249 ج.م)',
                 ],
                 'featuresEn' => [
-                    'Create up to 12 study groups with unlimited students',
-                    'Unlimited courses and unlimited lesson uploads',
+                    '150 AI credits/month (AI Transcript, Summaries, Concept Maps & Smart Chapters)',
+                    'Create up to 12 study groups with unlimited students, courses & lessons',
                     'Full Weekly Schedule organizer with conflict detection & notes',
                     'Online Exams, Question Bank & Homework grading workflows',
                     'Course Leagues, QR-verified Certificates & Direct Financials',
-                    'Dynamic DRM watermark protection & parent alerts',
+                    'Buy extra credit packs anytime (150 for 69 EGP or 600 for 249 EGP)',
                 ],
                 'limitationsAr' => [
-                    'أدوات الذكاء الاصطناعي (AI) على الحصص (التفريغ النصي، خريطة المفاهيم، والمعالجة الذكية)',
+                    'الحد الأقصى 12 مجموعة دراسية (أكثر من ذلك متاح في برو)',
                 ],
                 'limitationsEn' => [
-                    'Lesson AI capabilities (AI Transcript, Concept Mind Map & AI Processing)',
+                    'Up to 12 study groups (unlimited in Teacher Pro)',
                 ],
             ],
             [
@@ -190,48 +193,49 @@ class TeacherBillingService
                 'tier' => TeacherPlanTier::PRO->value,
                 'nameAr' => 'باقة المعلم برو (Pro)',
                 'nameEn' => 'Teacher Pro',
-                'subtitleAr' => 'كل مزايا بلس + مجموعات غير محدودة + كافة أدوات الذكاء الاصطناعي (AI) على الحصص.',
-                'subtitleEn' => 'Everything in Plus + unlimited study groups + the complete AI lesson studio & workspace.',
+                'subtitleAr' => '300 كريدت ذكاء اصطناعي شهرياً + مجموعات غير محدودة + كافة أدوات التدريس والـ AI.',
+                'subtitleEn' => '300 monthly AI credits + unlimited study groups + complete AI lesson studio & teaching workspace.',
+                'monthlyAiCredits' => 300,
                 'popular' => false,
                 'pricing' => [
                     'monthly' => [
-                        'priceEgp' => 150,
+                        'priceEgp' => 299,
                         'originalPriceEgp' => null,
                         'periodAr' => 'اشتراك شهري (30 يوماً)',
                         'periodEn' => 'Monthly (30 days)',
-                        'badgeAr' => 'شاملة AI ومجموعات مفتوحة',
-                        'badgeEn' => 'All AI • Unlimited Groups',
+                        'badgeAr' => '300 كريدت AI • مجموعات مفتوحة',
+                        'badgeEn' => '300 AI Credits • Unlimited Groups',
                     ],
                     'term' => [
-                        'priceEgp' => 600,
-                        'originalPriceEgp' => 750,
+                        'priceEgp' => 1495,
+                        'originalPriceEgp' => null,
                         'periodAr' => 'نصف سنة دراسية (5 شهور)',
                         'periodEn' => 'Semester Pass (5 Months)',
-                        'badgeAr' => 'شاملة AI • وفر 20%',
-                        'badgeEn' => 'AI Included • Save 20%',
+                        'badgeAr' => '300 كريدت / شهر × 5 شهور',
+                        'badgeEn' => '300 credits/mo × 5 mo',
                     ],
                     'annual' => [
-                        'priceEgp' => 1125,
-                        'originalPriceEgp' => 1500,
+                        'priceEgp' => 2990,
+                        'originalPriceEgp' => null,
                         'periodAr' => 'سنة دراسية كاملة (10 شهور)',
-                        'periodEn' => 'Full Academic Year',
-                        'badgeAr' => 'أقوى قيمة • وفر 25%',
-                        'badgeEn' => 'Best Value • Save 25%',
+                        'periodEn' => 'Full Academic Year (10 Mo)',
+                        'badgeAr' => '300 كريدت / شهر × 10 شهور',
+                        'badgeEn' => '300 credits/mo × 10 mo',
                     ],
                 ],
                 'featuresAr' => [
-                    'كافة مزايا باقة المعلم بلس بدون أي قيود',
-                    'إنشاء عدد غير محدود من المجموعات الدراسية (أكثر من 12 مجموعة)',
+                    '300 كريدت ذكاء اصطناعي شهرياً (ضعف رصيد بلس — مع إمكانية شراء كريدت زيادة)',
+                    'إنشاء عدد غير محدود من المجموعات الدراسية والكورسات والحصص',
                     'التفريغ النصي الذكي المتزامن للحصص بالذكاء الاصطناعي (AI Speech-to-Text)',
-                    'توليد خرائط المفاهيم التفاعلية (NotebookLM Concept Graph) تلقائياً لكل حصة',
-                    'فهرسة الفصول والمفاهيم الذكية وشاشة معالجة الحصص بالذكاء الاصطناعي',
+                    'توليد خرائط المفاهيم التفاعلية (NotebookLM Concept Graph) وفهرسة الفصول الذكية',
+                    'أقل عمولة منصة (5%) + حماية العلامة المائية وتنبيهات أولياء الأمور',
                 ],
                 'featuresEn' => [
-                    'Everything in Teacher Plus with zero limits',
-                    'Unlimited study groups (beyond 12 groups)',
+                    '300 AI credits/month (2x Plus allowance + extra credit packs anytime)',
+                    'Unlimited study groups, courses and lesson uploads',
                     'AI Synchronized Lesson Transcript (Speech-to-Text)',
-                    'AI Interactive Concept Mind Maps (NotebookLM Concept Graph)',
-                    'AI Smart Chapter Indexing & AI Lesson Processing Studio',
+                    'AI Interactive Concept Mind Maps & Smart Chapter Indexing',
+                    'Lowest platform commission (5%), dynamic DRM watermark & parent alerts',
                 ],
                 'limitationsAr' => [],
                 'limitationsEn' => [],
@@ -347,41 +351,41 @@ class TeacherBillingService
 
         $highlightsAr = match ($tier) {
             TeacherPlanTier::PRO => [
+                '300 كريدت ذكاء اصطناعي شهرياً + شحن كريدت إضافي',
                 'مجموعات وكورسات وحصص غير محدودة',
                 'الجدول الأسبوعي + الامتحانات والواجبات والماليات',
                 'كامل أدوات الذكاء الاصطناعي (AI) على الحصص',
-                'دوري الكورس والشهادات المعتمدة بكود QR',
             ],
             TeacherPlanTier::PLUS => [
-                'حتى 12 مجموعة دراسية بطلاب مفتوحين',
-                'كورسات وحصص غير محدودة (بدون AI)',
-                'الجدول الأسبوعي + الامتحانات والواجبات',
-                'دوري الكورس والشهادات والماليات',
+                '150 كريدت ذكاء اصطناعي شهرياً + شحن كريدت إضافي',
+                'حتى 12 مجموعة دراسية بطلاب مفتوحين وكورسات وحصص غير محدودة',
+                'كامل أدوات الذكاء الاصطناعي (AI) على الحصص',
+                'الجدول الأسبوعي + الامتحانات والواجبات والماليات',
             ],
             TeacherPlanTier::FREE => [
                 'كورس واحد (حتى 3 حصص بدون AI)',
                 'مجموعة دراسية واحدة (حتى 50 طالب)',
-                'الحضور والغياب وإدارة قائمة الطلاب',
+                'الحضور والغياب وإدارة قائمة الطلاب (0 كريدت AI)',
             ],
         };
 
         $highlightsEn = match ($tier) {
             TeacherPlanTier::PRO => [
+                '300 monthly AI credits + extra credit top-ups',
                 'Unlimited Groups, Courses & Lessons',
                 'Weekly Schedule, Exams, Homework & Financials',
                 'Full Lesson AI Suite (Transcript & Mind Maps)',
-                'Course Leagues & QR-Verified Certificates',
             ],
             TeacherPlanTier::PLUS => [
-                'Up to 12 Study Groups (Unlimited Students)',
-                'Unlimited Courses & Lessons (No AI)',
-                'Weekly Schedule, Exams & Homework',
-                'Course Leagues, Certificates & Financials',
+                '150 monthly AI credits + extra credit top-ups',
+                'Up to 12 Study Groups & Unlimited Courses/Lessons',
+                'Full Lesson AI Suite (Transcript & Mind Maps)',
+                'Weekly Schedule, Exams, Homework & Financials',
             ],
             TeacherPlanTier::FREE => [
                 '1 Course (Up to 3 Lessons, No AI)',
                 '1 Study Group (Up to 50 Students)',
-                'Student Roster & QR Attendance',
+                'Student Roster & QR Attendance (0 AI Credits)',
             ],
         };
 
@@ -526,6 +530,8 @@ class TeacherBillingService
             'activeSub' => $activeSub,
             'pendingRequest' => $requestState['pendingRequest'],
             'latestRejectedRequest' => $requestState['latestRejectedRequest'],
+            'aiCredits' => app(AiCreditService::class)->getFullWalletOverview($teacher),
+            'creditPacks' => AiCreditService::extraCreditPacksCatalog(),
             'plans' => $plans,
             'pricingMatrix' => self::PRICING,
             'usage' => $usage,
@@ -646,7 +652,7 @@ class TeacherBillingService
         $rawPeriod = strtolower(trim((string) ($data['billing_period'] ?? $data['billingPeriod'] ?? 'monthly')));
         $period = BillingPeriod::tryFrom($rawPeriod) ?? BillingPeriod::MONTHLY;
 
-        $fallbackPrice = (float) (self::PRICING[$tier->value][$period->value] ?? 120.0);
+        $fallbackPrice = (float) (self::PRICING[$tier->value][$period->value] ?? 199.0);
         $resolvedPricing = PlatformSubscriptionPlan::resolveAuthoritativePrice(
             'teacher',
             $tier->value,
@@ -771,6 +777,7 @@ class TeacherBillingService
 
             if (! $needsReview) {
                 $this->syncProfilePlanTier($teacher, $tier, true);
+                app(AiCreditService::class)->syncPlanCreditsOnSubscriptionChange($teacher, 'teacher', $tier->value, $startsAt);
             }
 
             $inv = TeacherInvoice::create([
@@ -919,6 +926,7 @@ class TeacherBillingService
                 ]);
 
             $this->syncProfilePlanTier($teacher, TeacherPlanTier::FREE, true);
+            app(AiCreditService::class)->syncPlanCreditsOnSubscriptionChange($teacher, 'teacher', TeacherPlanTier::FREE->value);
 
             return $active;
         });

@@ -1,0 +1,281 @@
+<?php
+
+namespace Tests\Feature\AI;
+
+use App\Enums\CenterPlanTier;
+use App\Enums\StudentPlanTier;
+use App\Enums\TeacherPlanTier;
+use App\Enums\UserRole;
+use App\Enums\UserStatus;
+use App\Models\AiCreditPurchase;
+use App\Models\AiCreditTransaction;
+use App\Models\PlatformSubscriptionPlan;
+use App\Models\StudentSubscription;
+use App\Models\TeacherSubscription;
+use App\Models\User;
+use App\Models\UserAiCreditWallet;
+use App\Services\V1\AI\AiCreditService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use Laravel\Sanctum\Sanctum;
+use Tests\TestCase;
+
+class AiCreditsSystemTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function createActiveUser(UserRole $role): User
+    {
+        return User::factory()->create([
+            'role' => $role,
+            'status' => UserStatus::ACTIVE,
+            'email_verified_at' => now(),
+        ]);
+    }
+
+    public function test_pricing_catalog_matches_dec_2026_credit_plans_for_all_roles(): void
+    {
+        $response = $this->getJson('/api/v1/public/pricing-plans');
+        $response->assertOk();
+
+        $plans = collect($response->json('data'));
+
+        // Student: Free 0/0, Plus 75/150, Pro 149/300
+        $studentFree = $plans->first(fn ($p) => $p['targetRole'] === 'student' && $p['tierKey'] === 'free');
+        $studentPlus = $plans->first(fn ($p) => $p['targetRole'] === 'student' && $p['tierKey'] === 'plus');
+        $studentPro = $plans->first(fn ($p) => $p['targetRole'] === 'student' && $p['tierKey'] === 'pro');
+
+        $this->assertNotNull($studentFree);
+        $this->assertNotNull($studentPlus);
+        $this->assertNotNull($studentPro);
+        $this->assertEquals(0, $studentFree['priceEgp']);
+        $this->assertEquals(0, $studentFree['monthlyAiCredits']);
+        $this->assertEquals(75, $studentPlus['priceEgp']);
+        $this->assertEquals(150, $studentPlus['monthlyAiCredits']);
+        $this->assertEquals(149, $studentPro['priceEgp']);
+        $this->assertEquals(300, $studentPro['monthlyAiCredits']);
+
+        // Teacher: Free 0/0, Plus 199/150, Pro 299/300
+        $teacherFree = $plans->first(fn ($p) => $p['targetRole'] === 'teacher' && $p['tierKey'] === 'free');
+        $teacherPlus = $plans->first(fn ($p) => $p['targetRole'] === 'teacher' && $p['tierKey'] === 'plus');
+        $teacherPro = $plans->first(fn ($p) => $p['targetRole'] === 'teacher' && $p['tierKey'] === 'pro');
+
+        $this->assertEquals(0, $teacherFree['priceEgp']);
+        $this->assertEquals(0, $teacherFree['monthlyAiCredits']);
+        $this->assertEquals(199, $teacherPlus['priceEgp']);
+        $this->assertEquals(150, $teacherPlus['monthlyAiCredits']);
+        $this->assertEquals(299, $teacherPro['priceEgp']);
+        $this->assertEquals(300, $teacherPro['monthlyAiCredits']);
+
+        // Center: Free 0 (100u/3t/No AI), Plus 200 (No AI), Pro 400 (No AI)
+        $centerFree = $plans->first(fn ($p) => $p['targetRole'] === 'center' && $p['tierKey'] === 'free');
+        $centerPlus = $plans->first(fn ($p) => $p['targetRole'] === 'center' && $p['tierKey'] === 'plus');
+        $centerPro = $plans->first(fn ($p) => $p['targetRole'] === 'center' && $p['tierKey'] === 'pro');
+
+        $this->assertEquals(0, $centerFree['priceEgp']);
+        $this->assertEquals(0, $centerFree['monthlyAiCredits']);
+        $this->assertEquals(200, $centerPlus['priceEgp']);
+        $this->assertEquals(0, $centerPlus['monthlyAiCredits']);
+        $this->assertEquals(400, $centerPro['priceEgp']);
+        $this->assertEquals(0, $centerPro['monthlyAiCredits']);
+
+        // Center quotas check
+        $this->assertSame(100, CenterPlanTier::FREE->maxUsers());
+        $this->assertSame(3, CenterPlanTier::FREE->maxTeachers());
+        $this->assertFalse(CenterPlanTier::PRO->allowsAiFeatures());
+    }
+
+    public function test_credit_calculation_rates_match_spec_audio_and_text(): void
+    {
+        // 1 credit = 1 audio minute = 0.31 EGP
+        $this->assertEquals(1.0, AiCreditService::calculateAudioCredits(60));
+        $this->assertEquals(50.0, AiCreditService::calculateAudioCredits(50 * 60));
+        $this->assertEquals(0.5, AiCreditService::calculateAudioCredits(30));
+
+        // 100-word page = 0.13 credit = 0.04 EGP; never zero
+        $this->assertEquals(0.13, AiCreditService::calculateTextCredits(100));
+        $this->assertEquals(0.13, AiCreditService::calculateTextCredits(5));
+        $this->assertEquals(1.3, AiCreditService::calculateTextCredits(1000));
+    }
+
+    public function test_80_percent_warning_and_100_percent_hard_stop(): void
+    {
+        $teacher = $this->createActiveUser(UserRole::TEACHER);
+        TeacherSubscription::create([
+            'teacher_id' => $teacher->id,
+            'plan_tier' => TeacherPlanTier::PLUS,
+            'plan_name_ar' => 'باقة المعلم بلس',
+            'plan_name_en' => 'Teacher Plus',
+            'billing_period' => 'monthly',
+            'amount_egp' => 199,
+            'starts_at' => now(),
+            'renews_at' => now()->addDays(30),
+            'status' => 'active',
+        ]);
+
+        /** @var AiCreditService $credits */
+        $credits = app(AiCreditService::class);
+        $initial = $credits->getFullWalletOverview($teacher);
+        $this->assertEquals(150.0, $initial['remainingCredits']);
+        $this->assertFalse($initial['isWarning80']);
+        $this->assertFalse($initial['isExhausted']);
+
+        // Deduct 120 credits -> 80% used -> warning flag triggered
+        $res80 = $credits->deductCredits(
+            $teacher,
+            120.0,
+            'audio_minute',
+            120.0,
+            'تفريغ حصص',
+            'Lesson STT',
+            'ai_processing_job',
+            'job-1'
+        );
+        $this->assertEquals(30.0, $res80['wallet']['remainingCredits']);
+        $this->assertEquals(80.0, $res80['wallet']['usagePercent']);
+        $this->assertTrue($res80['wallet']['isWarning80']);
+        $this->assertFalse($res80['wallet']['isExhausted']);
+
+        // Idempotent duplicate deduction does not double charge
+        $dup = $credits->deductCredits(
+            $teacher,
+            120.0,
+            'audio_minute',
+            120.0,
+            'تفريغ حصص',
+            'Lesson STT',
+            'ai_processing_job',
+            'job-1'
+        );
+        $this->assertTrue($dup['alreadyCharged']);
+        $this->assertEquals(30.0, $dup['wallet']['remainingCredits']);
+
+        // Deduct remaining 30 credits -> 100% exhausted -> hard stop
+        $res100 = $credits->deductCredits(
+            $teacher,
+            30.0,
+            'audio_minute',
+            30.0,
+            'تفريغ حصة أخيرة',
+            'Final STT',
+            'ai_processing_job',
+            'job-2'
+        );
+        $this->assertEquals(0.0, $res100['wallet']['remainingCredits']);
+        $this->assertTrue($res100['wallet']['isExhausted']);
+
+        // Attempting to start AI now must throw 402 INSUFFICIENT_AI_CREDITS
+        try {
+            $credits->assertCanStartAi($teacher, 1.0, 'test_action');
+            $this->fail('Expected hard stop HttpResponseException was not thrown.');
+        } catch (\Illuminate\Http\Exceptions\HttpResponseException $e) {
+            $this->assertSame(402, $e->getResponse()->getStatusCode());
+            $payload = json_decode((string) $e->getResponse()->getContent(), true);
+            $this->assertSame('INSUFFICIENT_AI_CREDITS', $payload['error_code']);
+        }
+    }
+
+    public function test_manual_extra_credit_pack_purchase_and_admin_approval_flow(): void
+    {
+        Storage::fake('local');
+
+        $student = $this->createActiveUser(UserRole::STUDENT);
+        $admin = $this->createActiveUser(UserRole::ADMIN);
+
+        Sanctum::actingAs($student, ['access']);
+
+        // Student starts on Free (0 credits)
+        $before = $this->getJson('/api/v1/student/billing/credits')->assertOk();
+        $this->assertEquals(0.0, $before->json('data.remainingCredits'));
+        $this->assertTrue($before->json('data.isExhausted'));
+
+        // Student submits 150-credit pack purchase (69 EGP) via InstaPay + receipt
+        $purchaseRes = $this->post('/api/v1/student/billing/credits/purchase', [
+            'pack_key' => 'pack_150',
+            'payment_method' => 'instapay',
+            'sender_ipa' => 'student@instapay',
+            'transaction_ref' => 'IPN-998877',
+            'receipt' => UploadedFile::fake()->create('receipt.pdf', 120, 'application/pdf'),
+        ], ['Accept' => 'application/json']);
+
+        $purchaseRes->assertCreated();
+        $purchaseUuid = $purchaseRes->json('data.purchase.id');
+        $this->assertNotEmpty($purchaseUuid);
+        $this->assertEquals(69.0, $purchaseRes->json('data.purchase.amountEgp'));
+        $this->assertSame('pending_review', $purchaseRes->json('data.status'));
+
+        // Admin views pending credit purchases & approves
+        Sanctum::actingAs($admin, ['access']);
+
+        $listRes = $this->getJson('/api/v1/admin/financials/credit-purchases?status=pending_review')
+            ->assertOk();
+        $this->assertCount(1, $listRes->json('data'));
+        $this->assertSame($purchaseUuid, $listRes->json('data.0.id'));
+
+        $approveRes = $this->postJson("/api/v1/admin/financials/credit-purchases/{$purchaseUuid}/approve")
+            ->assertOk();
+        $this->assertEquals(150, $approveRes->json('data.creditsAdded'));
+        $this->assertEquals(150.0, $approveRes->json('data.newRemainingCredits'));
+
+        // Student now has 150 extra credits and is no longer exhausted!
+        Sanctum::actingAs($student, ['access']);
+        $after = $this->getJson('/api/v1/student/billing/credits')->assertOk();
+        $this->assertEquals(150.0, $after->json('data.extraCreditsBalance'));
+        $this->assertEquals(150.0, $after->json('data.remainingCredits'));
+        $this->assertFalse($after->json('data.isExhausted'));
+    }
+
+    public function test_admin_can_reject_credit_purchase_and_student_can_subscribe_to_plus_75(): void
+    {
+        Storage::fake('local');
+
+        $student = $this->createActiveUser(UserRole::STUDENT);
+        $admin = $this->createActiveUser(UserRole::ADMIN);
+
+        Sanctum::actingAs($student, ['access']);
+
+        // 1. Purchase 600-credit pack (249 EGP) and admin rejects
+        $purchaseRes = $this->post('/api/v1/student/billing/credits/purchase', [
+            'pack_key' => 'pack_600',
+            'payment_method' => 'vodafone',
+            'sender_phone' => '01012345678',
+            'transaction_ref' => 'VF-112233',
+            'receipt' => UploadedFile::fake()->create('receipt.jpg', 100, 'image/jpeg'),
+        ], ['Accept' => 'application/json'])->assertCreated();
+
+        $purchaseUuid = $purchaseRes->json('data.purchase.id');
+        $this->assertEquals(249.0, $purchaseRes->json('data.purchase.amountEgp'));
+
+        Sanctum::actingAs($admin, ['access']);
+        $this->postJson("/api/v1/admin/financials/credit-purchases/{$purchaseUuid}/reject", [
+            'reason' => 'صورة الإيصال غير واضحة',
+        ])->assertOk();
+
+        $this->assertSame('rejected', AiCreditPurchase::where('uuid', $purchaseUuid)->value('status'));
+
+        // 2. Student subscribes to Student Plus (75 EGP / 150 credits) -> Admin approves -> Wallet gets 150 credits
+        Sanctum::actingAs($student, ['access']);
+        $subRes = $this->post('/api/v1/student/billing/subscribe', [
+            'plan_tier' => 'plus',
+            'billing_period' => 'monthly',
+            'payment_method' => 'vodafone',
+            'sender_phone' => '01099887766',
+            'transaction_ref' => 'VF-PLUS-75',
+            'receipt' => UploadedFile::fake()->create('plus.jpg', 100, 'image/jpeg'),
+        ], ['Accept' => 'application/json'])->assertCreated();
+
+        $subUuid = $subRes->json('data.pendingRequest.id');
+        $this->assertEquals(75.0, $subRes->json('data.pendingRequest.amountEgp'));
+
+        Sanctum::actingAs($admin, ['access']);
+        $this->postJson("/api/v1/admin/financials/subscription-requests/student/{$subUuid}/approve")
+            ->assertOk();
+
+        Sanctum::actingAs($student, ['access']);
+        $creditsAfter = $this->getJson('/api/v1/student/billing/credits')->assertOk();
+        $this->assertSame('plus', $creditsAfter->json('data.planTier'));
+        $this->assertEquals(150.0, $creditsAfter->json('data.planCreditsTotal'));
+        $this->assertEquals(150.0, $creditsAfter->json('data.remainingCredits'));
+    }
+}

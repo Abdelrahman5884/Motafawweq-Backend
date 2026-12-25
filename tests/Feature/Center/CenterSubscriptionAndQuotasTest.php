@@ -49,16 +49,17 @@ class CenterSubscriptionAndQuotasTest extends TestCase
             ->assertJsonPath('data.unlocked_features.audit_logs', false)
             ->assertJsonPath('data.unlocked_features.executive_reports', false)
             ->assertJsonPath('data.unlocked_features.cloud_backup', false)
-            ->assertJsonPath('data.plan_quotas.maxUsers', 20)
+            ->assertJsonPath('data.plan_quotas.maxUsers', 100)
             ->assertJsonPath('data.plan_quotas.maxGroups', 2)
             ->assertJsonPath('data.plan_quotas.maxBranches', 1)
             ->assertJsonPath('data.plan_quotas.maxRooms', 1)
-            ->assertJsonPath('data.plan_quotas.maxTeachers', 2)
+            ->assertJsonPath('data.plan_quotas.maxTeachers', 3)
             ->assertJsonPath('data.plan_quotas.maxStaff', 0);
     }
 
     public function test_free_tier_enforces_quotas_and_blocks_paid_features(): void
     {
+        $this->withoutMiddleware(\Illuminate\Routing\Middleware\ThrottleRequests::class);
         $center = $this->createFreeCenter();
         Sanctum::actingAs($center, ['access']);
 
@@ -80,8 +81,8 @@ class CenterSubscriptionAndQuotasTest extends TestCase
             ->assertJsonPath('error_code', 'PLAN_QUOTA_EXCEEDED')
             ->assertJsonPath('feature', 'rooms');
 
-        // 2 teachers allowed on Free; 3rd blocked
-        for ($i = 1; $i <= 2; $i++) {
+        // 3 teachers allowed on Free; 4th blocked
+        for ($i = 1; $i <= 3; $i++) {
             $this->postJson('/api/v1/center/teachers', [
                 'name_ar' => "مدرس {$i}",
                 'subject_ar' => 'رياضيات',
@@ -90,9 +91,9 @@ class CenterSubscriptionAndQuotasTest extends TestCase
             ])->assertStatus(201);
         }
         $this->postJson('/api/v1/center/teachers', [
-            'name_ar' => 'مدرس 3',
+            'name_ar' => 'مدرس 4',
             'subject_ar' => 'فيزياء',
-            'email' => 't3@center.test',
+            'email' => 't4@center.test',
             'branch_id' => $branchId,
         ])->assertStatus(403)->assertJsonPath('error_code', 'PLAN_QUOTA_EXCEEDED');
 
@@ -103,6 +104,7 @@ class CenterSubscriptionAndQuotasTest extends TestCase
             'grade_ar' => '3 ثانوي',
             'branch_id' => $branchId,
             'room_id' => $roomId,
+            'max_students' => 150,
             'slots' => [['day' => 'saturday', 'start_time' => '10:00', 'end_time' => '12:00']],
         ])->assertStatus(201)->json('data.id');
 
@@ -126,15 +128,15 @@ class CenterSubscriptionAndQuotasTest extends TestCase
             ->assertJsonPath('error_code', 'PLAN_QUOTA_EXCEEDED')
             ->assertJsonPath('feature', 'groups');
 
-        // 20 active users max on Free (2 teachers already exist => 18 students allowed, 19th blocked)
-        for ($s = 1; $s <= 18; $s++) {
+        // 100 active users max on Free (3 teachers already exist => 97 students allowed, 98th blocked)
+        for ($s = 1; $s <= 97; $s++) {
             $this->postJson("/api/v1/center/groups/{$g1}/students", [
                 'name_ar' => "طالب {$s}",
                 'phone' => '0109900'.str_pad((string) $s, 4, '0', STR_PAD_LEFT),
             ])->assertStatus(201);
         }
         $this->postJson("/api/v1/center/groups/{$g1}/students", [
-            'name_ar' => 'طالب 19 يتجاوز الحد',
+            'name_ar' => 'طالب 98 يتجاوز الحد',
             'phone' => '01099009999',
         ])->assertStatus(403)
             ->assertJsonPath('error_code', 'PLAN_QUOTA_EXCEEDED')
@@ -198,28 +200,28 @@ class CenterSubscriptionAndQuotasTest extends TestCase
             'used_count' => 0,
         ]);
 
-        // Validate active DB coupon (VIPCENTER30 -> 30% off 800 = 560 EGP) and ensure removed hardcoded backdoor is rejected
+        // Validate active DB coupon (VIPCENTER30 -> 30% off 1000 = 700 EGP) and ensure removed hardcoded backdoor is rejected
         $this->postJson('/api/v1/center/billing/validate-coupon', [
             'code' => 'VIPCENTER30',
-            'order_amount' => 800,
+            'order_amount' => 1000,
         ])->assertOk()
             ->assertJsonPath('data.isValid', true)
             ->assertJsonPath('data.discountPercent', 30)
-            ->assertJsonPath('data.finalAmountEgp', 560);
+            ->assertJsonPath('data.finalAmountEgp', 700);
 
         $this->postJson('/api/v1/center/billing/validate-coupon', [
             'code' => 'CENTER2026',
-            'order_amount' => 800,
+            'order_amount' => 1000,
         ])->assertStatus(422);
 
-        // Subscribe to Plus Term with receipt + transaction_ref (authoritative base = 800 EGP, 30% coupon => 560 EGP)
+        // Subscribe to Plus Term with receipt + transaction_ref (authoritative base = 1000 EGP, 30% coupon => 700 EGP)
         $subRes = $this->post('/api/v1/center/billing/subscribe', [
             'plan_tier' => 'plan-center-plus',
             'billing_period' => 'term',
             'payment_method' => 'instapay',
             'coupon_code' => 'VIPCENTER30',
             'sender_ipa' => 'center@instapay',
-            'transaction_ref' => 'IP-CTR-560',
+            'transaction_ref' => 'IP-CTR-700',
             'receipt' => $this->fakeReceiptPng('center-receipt.png'),
             'amount_egp' => 1, // Tampered client price MUST be ignored!
         ], ['Accept' => 'application/json'])->assertOk();
@@ -227,9 +229,9 @@ class CenterSubscriptionAndQuotasTest extends TestCase
         $subRes->assertJsonPath('data.requiresApproval', true)
             ->assertJsonPath('data.status', 'pending_review')
             ->assertJsonPath('data.activeSub.planTier', 'free')
-            ->assertJsonPath('data.invoice.baseAmountEgp', 800)
-            ->assertJsonPath('data.invoice.discountAmountEgp', 240)
-            ->assertJsonPath('data.invoice.finalAmountEgp', 560);
+            ->assertJsonPath('data.invoice.baseAmountEgp', 1000)
+            ->assertJsonPath('data.invoice.discountAmountEgp', 300)
+            ->assertJsonPath('data.invoice.finalAmountEgp', 700);
 
         $this->assertEquals(1, $dbCoupon->fresh()->used_count);
 
@@ -268,17 +270,17 @@ class CenterSubscriptionAndQuotasTest extends TestCase
             ->assertJsonPath('data.activeSub.planTier', 'free')
             ->assertJsonPath('data.previousPlan', 'plus');
 
-        // Subscribe to Pro Annual (3000 EGP) + Super Admin approval -> unlocks Pro Cloud Backup & White-Label
+        // Subscribe to Pro Annual (4000 EGP) + Super Admin approval -> unlocks Pro Cloud Backup & White-Label
         $proRes = $this->post('/api/v1/center/billing/subscribe', [
             'plan_tier' => 'pro',
             'billing_period' => 'annual',
             'payment_method' => 'vodafone',
             'sender_phone' => '01088776655',
-            'transaction_ref' => 'VF-CTR-3000',
+            'transaction_ref' => 'VF-CTR-4000',
             'receipt' => $this->fakeReceiptPng('center-pro.png'),
         ], ['Accept' => 'application/json'])->assertOk()
             ->assertJsonPath('data.requiresApproval', true)
-            ->assertJsonPath('data.invoice.finalAmountEgp', 3000);
+            ->assertJsonPath('data.invoice.finalAmountEgp', 4000);
 
         Sanctum::actingAs($admin, ['access']);
         $this->postJson('/api/v1/admin/financials/subscription-requests/center/'.$proRes->json('data.pendingRequest.id').'/approve')

@@ -40,7 +40,11 @@ class StudentSubscriptionGatingTest extends TestCase
             'plan_name_ar' => $tier->labelAr(),
             'plan_name_en' => $tier->labelEn(),
             'billing_period' => BillingPeriod::MONTHLY,
-            'amount_egp' => $tier === StudentPlanTier::PRO ? 80 : 0,
+            'amount_egp' => match ($tier) {
+                StudentPlanTier::PRO => 149,
+                StudentPlanTier::PLUS => 75,
+                StudentPlanTier::FREE => 0,
+            },
             'starts_at' => now()->subDay(),
             'renews_at' => $tier === StudentPlanTier::FREE ? null : now()->addDays($daysFromNow),
             'status' => 'active',
@@ -60,20 +64,20 @@ class StudentSubscriptionGatingTest extends TestCase
             ->assertJsonPath('data.unlocked_features.gamification', true)
             ->assertJsonPath('data.unlocked_features.certificates', true)
             ->assertJsonPath('data.unlocked_features.analytics', true)
-            ->assertJsonPath('data.unlocked_features.quizzes', true)
+            ->assertJsonPath('data.unlocked_features.quizzes', false)
             ->assertJsonPath('data.unlocked_features.smart_lecture', false)
             ->assertJsonPath('data.unlocked_features.converted_lectures', false);
 
-        // Billing catalog exposes ONLY 2 plans (free & pro — no plus)
+        // Billing catalog exposes all 3 plans (free, plus 150 credits, pro 300 credits)
         $billingRes = $this->getJson('/api/v1/student/billing')->assertOk();
         $tiers = collect($billingRes->json('data.plans'))->pluck('tier')->all();
-        $this->assertSame(['free', 'pro'], $tiers);
+        $this->assertSame(['free', 'plus', 'pro'], $tiers);
 
-        // Subscribing to retired 'plus' tier is rejected cleanly with 422
+        // Subscribing to paid 'plus' tier without manual receipt is rejected cleanly with 422
         $this->postJson('/api/v1/student/billing/subscribe', [
             'plan_tier' => 'plus',
             'billing_period' => 'monthly',
-        ], ['Idempotency-Key' => 'sub-plus-retired'])->assertStatus(422);
+        ], ['Idempotency-Key' => 'sub-plus-missing-receipt'])->assertStatus(422);
 
         // All core + former Plus endpoints are now accessible on Free
         foreach ([
@@ -100,7 +104,7 @@ class StudentSubscriptionGatingTest extends TestCase
             $this->getJson($endpoint)->assertOk();
         }
 
-        // Pro-gated AI endpoints remain strictly locked on Free
+        // Plus/Pro-gated AI endpoints remain strictly locked on Free when credits = 0
         foreach ([
             '/api/v1/student/converted-lectures',
             '/api/v1/student/revision',
@@ -110,36 +114,31 @@ class StudentSubscriptionGatingTest extends TestCase
                 ->assertForbidden()
                 ->assertJsonPath('error_code', 'SUBSCRIPTION_REQUIRED')
                 ->assertJsonPath('current_plan', 'free')
-                ->assertJsonPath('required_plan', 'pro')
-                ->assertJsonPath('required_plan_name_ar', StudentPlanTier::PRO->labelAr());
+                ->assertJsonPath('required_plan', 'plus')
+                ->assertJsonPath('required_plan_name_ar', StudentPlanTier::PLUS->labelAr());
         }
     }
 
-    public function test_legacy_plus_record_normalizes_cleanly_to_free_with_all_plus_features_unlocked(): void
+    public function test_plus_student_unlocks_ai_features_with_150_monthly_credits(): void
     {
-        $student = $this->createStudent('legacy.plus@motafawweq.me');
+        $student = $this->createStudent('plus.student@motafawweq.me');
         $this->activatePlan($student, StudentPlanTier::PLUS);
         Sanctum::actingAs($student, [TokenType::ACCESS->value]);
 
         $this->getJson('/api/v1/auth/me')
             ->assertOk()
-            ->assertJsonPath('data.plan_tier', 'free')
+            ->assertJsonPath('data.plan_tier', 'plus')
             ->assertJsonPath('data.unlocked_features.leagues', true)
             ->assertJsonPath('data.unlocked_features.gamification', true)
             ->assertJsonPath('data.unlocked_features.certificates', true)
-            ->assertJsonPath('data.unlocked_features.smart_lecture', false);
+            ->assertJsonPath('data.unlocked_features.smart_lecture', true)
+            ->assertJsonPath('data.ai_credits.planCreditsTotal', 150);
 
         $this->getJson('/api/v1/student/leagues')->assertOk();
         $this->getJson('/api/v1/student/gamification/workspace')->assertOk();
         $this->getJson('/api/v1/student/certificates/workspace')->assertOk();
         $this->getJson('/api/v1/student/analytics')->assertOk();
-
-        // Pro AI features stay locked
-        $this->getJson('/api/v1/student/converted-lectures')
-            ->assertForbidden()
-            ->assertJsonPath('error_code', 'SUBSCRIPTION_REQUIRED')
-            ->assertJsonPath('current_plan', 'free')
-            ->assertJsonPath('required_plan', 'pro');
+        $this->getJson('/api/v1/student/converted-lectures')->assertOk();
     }
 
     public function test_pro_student_unlocks_all_ai_features_and_expired_pro_relocks_ai_while_keeping_free_features(): void
@@ -156,14 +155,14 @@ class StudentSubscriptionGatingTest extends TestCase
         $this->getJson('/api/v1/student/revision')->assertOk();
         $this->getJson('/api/v1/student/mistake-bank')->assertOk();
 
-        // Expire Pro -> auto-downgrades to Free, locks Pro AI immediately, keeps Leagues/Certificates unlocked
+        // Expire Pro -> auto-downgrades to Free, locks AI immediately, keeps Leagues/Certificates unlocked
         $sub->update(['renews_at' => now()->subMinute()]);
 
         $this->getJson('/api/v1/student/converted-lectures')
             ->assertForbidden()
             ->assertJsonPath('error_code', 'SUBSCRIPTION_REQUIRED')
             ->assertJsonPath('current_plan', 'free')
-            ->assertJsonPath('required_plan', 'pro');
+            ->assertJsonPath('required_plan', 'plus');
 
         $this->getJson('/api/v1/student/leagues')->assertOk();
         $this->getJson('/api/v1/student/certificates/workspace')->assertOk();

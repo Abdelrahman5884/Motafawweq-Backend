@@ -22,6 +22,7 @@ use App\Models\TeacherPayoutAccount;
 use App\Models\User;
 use App\Services\BaseService;
 use App\Services\V1\Admin\AdminNotificationService;
+use App\Services\V1\AI\AiCreditService;
 use App\Services\V1\Center\CenterNotificationService;
 use App\Services\V1\SubscriptionReceiptService;
 use App\Services\V1\Teacher\TeacherNotificationService;
@@ -34,9 +35,8 @@ use Symfony\Component\HttpFoundation\Response;
 class StudentBillingService extends BaseService
 {
     /**
-     * Authoritative fallback pricing matrix (EGP) for the 2 student subscription tiers:
-     * Free (0 EGP — includes all Leagues, Gamification, Certificates, Quizzes & Analytics)
-     * and Pro (80 / 320 / 560 EGP — unlocks full AI study suite).
+     * Authoritative fallback pricing matrix (EGP) for the 3 student subscription tiers:
+     * Free (0 EGP, 0 AI credits), Plus (75 EGP/mo, 150 AI credits), Pro (149 EGP/mo, 300 AI credits).
      * Live DB values (including Super Admin discounts & temporary free promos) always take precedence.
      */
     public const PRICING = [
@@ -45,10 +45,15 @@ class StudentBillingService extends BaseService
             'term' => 0.0,
             'annual' => 0.0,
         ],
+        'plus' => [
+            'monthly' => 75.0,
+            'term' => 375.0,
+            'annual' => 750.0,
+        ],
         'pro' => [
-            'monthly' => 80.0,
-            'term' => 320.0,
-            'annual' => 560.0,
+            'monthly' => 149.0,
+            'term' => 745.0,
+            'annual' => 1490.0,
         ],
     ];
 
@@ -58,7 +63,7 @@ class StudentBillingService extends BaseService
     ) {}
 
     /**
-     * Authoritative 2-tier student subscription plans catalog (Free, Pro).
+     * Authoritative 3-tier student subscription plans catalog (Free, Plus, Pro) with AI Credits.
      *
      * @return array<int, array<string, mixed>>
      */
@@ -70,8 +75,9 @@ class StudentBillingService extends BaseService
                 'tier' => StudentPlanTier::FREE->value,
                 'nameAr' => 'باقة الطالب المجانية',
                 'nameEn' => 'Student Free',
-                'subtitleAr' => 'مجاناً بالكامل: المقررات، الواجبات، دوريات المتفوقين، التحديات والأوسمة، الشهادات المعتمدة والاختبارات التدريبية.',
-                'subtitleEn' => '100% Free: lessons, homework, Honors Leagues, badges, challenges, verified QR certificates & practice exams.',
+                'subtitleAr' => 'مجاناً بالكامل: المقررات، الواجبات، دوريات المتفوقين، التحديات والأوسمة، والشهادات المعتمدة — بدون كريدت AI.',
+                'subtitleEn' => '100% Free: lessons, homework, Honors Leagues, badges, challenges & verified QR certificates — 0 AI credits.',
+                'monthlyAiCredits' => 0,
                 'popular' => false,
                 'pricing' => [
                     'monthly' => [
@@ -79,8 +85,8 @@ class StudentBillingService extends BaseService
                         'originalPriceEgp' => null,
                         'periodAr' => 'مجاناً مدى الحياة',
                         'periodEn' => 'Forever Free',
-                        'badgeAr' => 'مجانية 100% • شاملة الدوريات والشهادات',
-                        'badgeEn' => '100% Free • Leagues & Certificates',
+                        'badgeAr' => 'مجانية 100% • 0 كريدت AI',
+                        'badgeEn' => '100% Free • 0 AI Credits',
                     ],
                     'term' => [
                         'priceEgp' => 0,
@@ -100,75 +106,128 @@ class StudentBillingService extends BaseService
                     ],
                 ],
                 'featuresAr' => [
-                    'الوصول للحصص المنشورة في مجموعاتك، الجدول الأسبوعي، الحضور وحل الواجبات والاختبارات',
+                    'الوصول للحصص المنشورة في مجموعاتك، الجدول الأسبوعي، الحضور والواجبات والامتحانات',
                     'المنافسة الكاملة في دوري المعلمين ودوري أبطال الجمهورية ونظام النقاط والترتيب',
                     'لوحة إنجازاتي الكاملة: التحديات الأسبوعية، شارات التميز، وخريطة الالتزام اليومي',
                     'شهادات إتمام وتفوق رسمية موثّقة برقم تسلسلي وكود QR',
-                    'اختبارات تدريبية وبنوك أسئلة غير محدودة مع تحليلات الأداء وتقارير ولي الأمر',
+                    '0 كريدت ذكاء اصطناعي (يمكنك الترقية أو شراء باقة كريدت في أي وقت)',
                 ],
                 'featuresEn' => [
                     'Full access to published lessons, weekly schedule, attendance, homework & exams',
-                    'Full access to Teacher Course Leagues, Republic League & official rankings',
+                    'Full access to Teacher Course Leagues, Republic League & rankings',
                     'Achievements hub: weekly challenges, badges & 52-week activity heatmap',
                     'Official verified certificates with serial ID and QR verification',
-                    'Unlimited practice exams, performance analytics & weekly parent reports',
+                    '0 AI credits (upgrade or buy extra AI credits anytime)',
                 ],
                 'limitationsAr' => [
-                    'تحويل المحاضرات الذكي بالـ AI (صوت وفيديو وPDF) وتوليد كويزات البابل شيت الفورية',
+                    'تحويل المحاضرات الذكي بالـ AI (صوت وفيديو وPDF) وتوليد كويزات البابل شيت بالـ AI',
                     'مركز تقوية نقاط الضعف بالـ AI وخطة المراجعة الذكية',
                 ],
                 'limitationsEn' => [
-                    'AI Smart Lecture Converter (Audio, Video & PDF) & instant Bubble-Sheet quiz generator',
+                    'AI Smart Lecture Converter (Audio, Video & PDF) & AI Bubble-Sheet quiz generator',
                     'AI Weak-Areas Diagnostics Hub & Smart Revision Planner',
                 ],
+            ],
+            [
+                'id' => 'plan-plus',
+                'tier' => StudentPlanTier::PLUS->value,
+                'nameAr' => 'باقة الطالب بلس (Plus)',
+                'nameEn' => 'Student Plus',
+                'subtitleAr' => '150 كريدت ذكاء اصطناعي شهرياً لتلخيص المحاضرات وتوليد الكويزات + كل مزايا الباقة المجانية.',
+                'subtitleEn' => '150 monthly AI credits for lecture conversion & quiz generation + everything in Student Free.',
+                'monthlyAiCredits' => 150,
+                'popular' => true,
+                'pricing' => [
+                    'monthly' => [
+                        'priceEgp' => 75,
+                        'originalPriceEgp' => null,
+                        'periodAr' => 'اشتراك شهري (30 يوماً)',
+                        'periodEn' => 'Monthly (30 days)',
+                        'badgeAr' => '150 كريدت AI شهرياً',
+                        'badgeEn' => '150 AI Credits / mo',
+                    ],
+                    'term' => [
+                        'priceEgp' => 375,
+                        'originalPriceEgp' => null,
+                        'periodAr' => 'نصف سنة دراسية (5 شهور)',
+                        'periodEn' => 'Semester Pass (5 Months)',
+                        'badgeAr' => '150 كريدت / شهر × 5 شهور',
+                        'badgeEn' => '150 credits/mo × 5 mo',
+                    ],
+                    'annual' => [
+                        'priceEgp' => 750,
+                        'originalPriceEgp' => null,
+                        'periodAr' => 'سنة دراسية كاملة (10 شهور)',
+                        'periodEn' => 'Full Academic Year (10 Mo)',
+                        'badgeAr' => '150 كريدت / شهر × 10 شهور',
+                        'badgeEn' => '150 credits/mo × 10 mo',
+                    ],
+                ],
+                'featuresAr' => [
+                    '150 كريدت ذكاء اصطناعي شهرياً (1 كريدت = دقيقة صوت / 0.13 كريدت لكل 100 كلمة)',
+                    'تحويل المحاضرات الذكي بالـ AI (تفريغ صوت وفيديو وPDF إلى ملخصات وخرائط مفاهيم)',
+                    'توليد كويزات البابل شيت الفورية من أي محاضرة أو درس مع شرح الإجابات',
+                    'مركز تقوية نقاط الضعف بالـ AI وخطة المراجعة الذكية',
+                    'إمكانية شراء كريدت إضافي في أي وقت (150 كريدت بـ 69 ج.م أو 600 كريدت بـ 249 ج.م)',
+                ],
+                'featuresEn' => [
+                    '150 AI credits/month (1 credit = 1 audio min / 0.13 credit per 100 words)',
+                    'AI Smart Lecture Converter (Audio, Video & PDF to summaries & concept maps)',
+                    'Instant Bubble-Sheet quiz generator from lessons with explanations',
+                    'AI Weak-Areas Diagnostics Hub & Smart Revision Planner',
+                    'Buy extra credit packs anytime (150 for 69 EGP or 600 for 249 EGP)',
+                ],
+                'limitationsAr' => [],
+                'limitationsEn' => [],
             ],
             [
                 'id' => 'plan-pro',
                 'tier' => StudentPlanTier::PRO->value,
                 'nameAr' => 'باقة الطالب برو (Pro)',
                 'nameEn' => 'Student Pro',
-                'subtitleAr' => 'كل مزايا الباقة المجانية والدوريات + كامل أدوات الذكاء الاصطناعي لتحويل المحاضرات وتفوق الثانوية العامة.',
-                'subtitleEn' => 'Everything in Student Free & Leagues + the complete AI study suite for top academic performance.',
-                'popular' => true,
+                'subtitleAr' => '300 كريدت ذكاء اصطناعي شهرياً (ضعف بلس) + كامل أدوات التفوق والمراجعة بالذكاء الاصطناعي.',
+                'subtitleEn' => '300 monthly AI credits (2x Plus) + the complete AI study suite for top academic performance.',
+                'monthlyAiCredits' => 300,
+                'popular' => false,
                 'pricing' => [
                     'monthly' => [
-                        'priceEgp' => 80,
+                        'priceEgp' => 149,
                         'originalPriceEgp' => null,
                         'periodAr' => 'اشتراك شهري (30 يوماً)',
                         'periodEn' => 'Monthly (30 days)',
-                        'badgeAr' => 'الأكثر طلباً • شاملة AI',
-                        'badgeEn' => 'Most Popular • AI',
+                        'badgeAr' => '300 كريدت AI شهرياً • الأقوى',
+                        'badgeEn' => '300 AI Credits / mo • Best Value',
                     ],
                     'term' => [
-                        'priceEgp' => 320,
-                        'originalPriceEgp' => 400,
+                        'priceEgp' => 745,
+                        'originalPriceEgp' => null,
                         'periodAr' => 'نصف سنة دراسية (5 شهور)',
                         'periodEn' => 'Semester Pass (5 Months)',
-                        'badgeAr' => 'الأكثر طلباً • وفر 20%',
-                        'badgeEn' => 'Best Seller • Save 20%',
+                        'badgeAr' => '300 كريدت / شهر × 5 شهور',
+                        'badgeEn' => '300 credits/mo × 5 mo',
                     ],
                     'annual' => [
-                        'priceEgp' => 560,
-                        'originalPriceEgp' => 800,
-                        'periodAr' => 'سنة دراسية كاملة (12 شهراً)',
-                        'periodEn' => 'Full Academic Year',
-                        'badgeAr' => 'الأقوى • وفر 30%',
-                        'badgeEn' => 'Best Value • Save 30%',
+                        'priceEgp' => 1490,
+                        'originalPriceEgp' => null,
+                        'periodAr' => 'سنة دراسية كاملة (10 شهور)',
+                        'periodEn' => 'Full Academic Year (10 Mo)',
+                        'badgeAr' => '300 كريدت / شهر × 10 شهور',
+                        'badgeEn' => '300 credits/mo × 10 mo',
                     ],
                 ],
                 'featuresAr' => [
-                    'كل مزايا باقة الطالب المجانية (الدوريات والأوسمة والشهادات والكويزات) بلا حدود',
-                    'تحويل المحاضرات الذكي بالـ AI (تفريغ صوت وفيديو وPDF إلى ملخصات)',
-                    'توليد كويزات البابل شيت الفورية من أي محاضرة مع شرح كل إجابة',
-                    'مركز تقوية نقاط الضعف الذكي وخرائط المفاهيم وخطة المراجعة الشخصية',
-                    'أولوية كاملة في معسكرات المراجعة النهائية ودعم فني سريع',
+                    '300 كريدت ذكاء اصطناعي شهرياً (ضعف رصيد بلس — حتى 5 ساعات صوت كاملة شهرياً)',
+                    'كافة أدوات الذكاء الاصطناعي: تحويل المحاضرات، الملخصات، الكويزات وخرائط المفاهيم',
+                    'مركز تقوية نقاط الضعف بالـ AI وبنك الأخطاء التفاعلي وخطة المراجعة الشخصية',
+                    'كل مزايا الباقة المجانية (الدوريات والأوسمة والشهادات المعتمدة) بلا حدود',
+                    'أولوية في معالجة الـ AI والدعم الفني السريع + شحن كريدت إضافي في أي وقت',
                 ],
                 'featuresEn' => [
-                    'Everything in Student Free (Leagues, Badges, Certificates & Quizzes) unlimited',
-                    'AI Smart Lecture Converter (Audio, Video & PDF to smart summaries)',
-                    'Instant Bubble-Sheet quiz generator with step-by-step explanations',
-                    'AI Weak-Areas Hub, concept maps & personalized revision planner',
-                    'Priority access to final revision bootcamps & fast support',
+                    '300 AI credits/month (2x Plus allowance — up to 5 hours of audio processing)',
+                    'Full AI Study Suite: Smart Lectures, summaries, quizzes & concept maps',
+                    'AI Weak-Areas Hub, interactive mistake bank & personalized revision planner',
+                    'Everything in Student Free (Leagues, Badges & QR Certificates) unlimited',
+                    'Priority AI processing, fast support & extra credit top-ups anytime',
                 ],
                 'limitationsAr' => [],
                 'limitationsEn' => [],
@@ -196,11 +255,6 @@ class StudentBillingService extends BaseService
             ? $active->plan_tier
             : (StudentPlanTier::tryFrom((string) $active->plan_tier) ?? StudentPlanTier::FREE);
 
-        // Retired Student Plus tier is merged into Student Free (all Plus features are now free)
-        if ($tier === StudentPlanTier::PLUS) {
-            return StudentPlanTier::FREE;
-        }
-
         if ($tier !== StudentPlanTier::FREE && $active->renews_at && $active->renews_at->isPast()) {
             $active->update(['status' => 'expired']);
 
@@ -223,10 +277,6 @@ class StudentBillingService extends BaseService
 
         if ($active && $active->plan_tier !== StudentPlanTier::FREE && $active->renews_at && $active->renews_at->isPast()) {
             $active->update(['status' => 'expired']);
-            $active = null;
-        }
-
-        if ($active && $active->plan_tier === StudentPlanTier::PLUS) {
             $active = null;
         }
 
@@ -275,29 +325,41 @@ class StudentBillingService extends BaseService
 
         $highlightsAr = match ($tier) {
             StudentPlanTier::PRO => [
-                'تحويل المحاضرات الذكي بالـ AI',
-                'توليد كويزات البابل شيت الفورية',
-                'دوري المتفوقين والشهادات الرسمية بكود QR',
-                'تقارير أسبوعية لولي الأمر',
+                '300 كريدت ذكاء اصطناعي شهرياً',
+                'تحويل المحاضرات الذكي بالـ AI وتوليد كويزات البابل شيت',
+                'مركز تقوية نقاط الضعف وخطة المراجعة الذكية',
+                'الدوريات والشهادات المعتمدة بكود QR',
+            ],
+            StudentPlanTier::PLUS => [
+                '150 كريدت ذكاء اصطناعي شهرياً',
+                'تحويل المحاضرات الذكي بالـ AI وتوليد الكويزات',
+                'مركز تقوية نقاط الضعف بالـ AI',
+                'الدوريات والشهادات المعتمدة بكود QR',
             ],
             default => [
                 'الحصص المسجلة ومجموعات المعلمين والواجبات والامتحانات',
                 'دوري المعلمين ودوري الجمهورية والأوسمة والتحديات الأسبوعية',
-                'الشهادات المعتمدة بكود QR والاختبارات التدريبية',
+                'الشهادات المعتمدة بكود QR (0 كريدت AI)',
             ],
         };
 
         $highlightsEn = match ($tier) {
             StudentPlanTier::PRO => [
-                'AI Smart Lecture Converter',
-                'Instant Bubble-Sheet Quizzes',
+                '300 monthly AI credits',
+                'AI Smart Lecture Converter & Bubble-Sheet Quizzes',
+                'AI Weak-Areas Hub & Smart Revision Planner',
                 'Honors Leagues & Official QR Certificates',
-                'Weekly Parent Reports',
+            ],
+            StudentPlanTier::PLUS => [
+                '150 monthly AI credits',
+                'AI Smart Lecture Converter & Instant Quizzes',
+                'AI Weak-Areas Diagnostics Hub',
+                'Honors Leagues & Official QR Certificates',
             ],
             default => [
                 'Recorded lessons, study groups, homework & exams',
                 'Course & Republic Leagues, badges & weekly challenges',
-                'Verified QR certificates & practice quizzes',
+                'Verified QR certificates (0 AI credits)',
             ],
         };
 
@@ -503,6 +565,8 @@ class StudentBillingService extends BaseService
             'activeSub' => $activeSub,
             'pendingRequest' => $requestState['pendingRequest'],
             'latestRejectedRequest' => $requestState['latestRejectedRequest'],
+            'aiCredits' => app(AiCreditService::class)->getFullWalletOverview($student),
+            'creditPacks' => AiCreditService::extraCreditPacksCatalog(),
             'plans' => $plans,
             'invoices' => $invoices,
             'payments' => $payments,
@@ -522,12 +586,6 @@ class StudentBillingService extends BaseService
         $tier = StudentPlanTier::tryFrom($rawTier);
         if (! $tier) {
             throw ValidationException::withMessages(['plan_tier' => ['الباقة المحددة غير صالحة.']]);
-        }
-
-        if ($tier === StudentPlanTier::PLUS) {
-            throw ValidationException::withMessages([
-                'plan_tier' => ['تم دمج كافة مزايا باقة بلس داخل باقة الطالب المجانية تلقائياً! يمكنك الاستمتاع بها مجاناً الآن أو الترقية لباقة الطالب برو (Pro) لأدوات الذكاء الاصطناعي.'],
-            ]);
         }
 
         if ($tier === StudentPlanTier::FREE) {
@@ -730,6 +788,10 @@ class StudentBillingService extends BaseService
                 'paidAt' => $invoice->paid_at?->toIso8601String(),
             ];
 
+            if (! $requiresApproval) {
+                app(AiCreditService::class)->syncPlanCreditsOnSubscriptionChange($student, 'student', $tier->value, $startsAt);
+            }
+
             $this->logSecurityEvent(
                 $requiresApproval ? 'student.subscription.submitted_for_review' : 'student.subscription.activated',
                 [
@@ -841,6 +903,8 @@ class StudentBillingService extends BaseService
                     'status' => 'cancelled',
                     'cancelled_at' => Carbon::now(),
                 ]);
+
+            app(AiCreditService::class)->syncPlanCreditsOnSubscriptionChange($student, 'student', StudentPlanTier::FREE->value);
 
             $this->logSecurityEvent('student.plan_cancelled', [
                 'student_id' => $student->id,

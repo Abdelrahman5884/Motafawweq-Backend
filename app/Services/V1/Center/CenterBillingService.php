@@ -17,6 +17,7 @@ use App\Models\CenterSubscription;
 use App\Models\CenterTeacher;
 use App\Models\DiscountCoupon;
 use App\Models\GroupEnrollment;
+use App\Models\Lesson;
 use App\Models\PlatformSubscriptionPlan;
 use App\Models\StudyGroup;
 use App\Models\User;
@@ -37,8 +38,8 @@ class CenterBillingService extends BaseService
     ) {}
 
     /**
-     * Authoritative fallback pricing matrix (EGP) for the 3 center subscription tiers:
-     * Free (0 EGP), Plus (200 / 800 / 1,500 EGP), Pro (400 / 1,600 / 3,000 EGP).
+     * Authoritative fallback pricing matrix (EGP) for the 3 center subscription tiers (No AI):
+     * Free (0 EGP), Plus (200 / 1,000 / 2,000 EGP), Pro (400 / 2,000 / 4,000 EGP).
      * Live DB values (including Super Admin discounts & temporary free promos) always take precedence.
      */
     public const PRICING = [
@@ -49,15 +50,17 @@ class CenterBillingService extends BaseService
         ],
         'plus' => [
             'monthly' => 200.0,
-            'term' => 800.0,
-            'annual' => 1500.0,
+            'term' => 1000.0,
+            'annual' => 2000.0,
         ],
         'pro' => [
             'monthly' => 400.0,
-            'term' => 1600.0,
-            'annual' => 3000.0,
+            'term' => 2000.0,
+            'annual' => 4000.0,
         ],
     ];
+
+    public const STORAGE_COST_PER_LESSON_EGP = 0.30;
 
     /**
      * Authoritative 3-tier center subscription plans catalog matching frontend centerData.js.
@@ -72,43 +75,40 @@ class CenterBillingService extends BaseService
                 'tier' => CenterPlanTier::FREE->value,
                 'nameAr' => 'باقة السنتر المجانية',
                 'nameEn' => 'Center Free',
-                'taglineAr' => 'لتجربة تنظيم السنتر الأساسي بسعة محدودة',
-                'taglineEn' => 'Try basic center management with starter limits',
-                'usersLimitAr' => 'حتى 20 مستخدم نشط فقط (طلاب ومعلمون)',
-                'usersLimitEn' => 'Up to 20 active users only (students & teachers)',
+                'taglineAr' => '100 مستخدم · 3 مدرسين · بدون AI',
+                'taglineEn' => '100 users · 3 teachers · No AI',
+                'usersLimitAr' => 'حتى 100 مستخدم نشط · 3 مدرسين · بدون AI',
+                'usersLimitEn' => 'Up to 100 active users · 3 teachers · No AI',
+                'monthlyAiCredits' => 0,
                 'popular' => false,
                 'pricing' => [
-                    'monthly' => ['priceEgp' => 0, 'originalPriceEgp' => null, 'periodAr' => 'دائم مجاناً', 'periodEn' => 'Free Forever', 'badgeAr' => 'باقة تجريبية مجانية', 'badgeEn' => 'Starter Free'],
-                    'term' => ['priceEgp' => 0, 'originalPriceEgp' => null, 'periodAr' => 'دائم مجاناً', 'periodEn' => 'Free Forever', 'badgeAr' => 'باقة تجريبية مجانية', 'badgeEn' => 'Starter Free'],
-                    'annual' => ['priceEgp' => 0, 'originalPriceEgp' => null, 'periodAr' => 'دائم مجاناً', 'periodEn' => 'Free Forever', 'badgeAr' => 'باقة تجريبية مجانية', 'badgeEn' => 'Starter Free'],
+                    'monthly' => ['priceEgp' => 0, 'originalPriceEgp' => null, 'periodAr' => 'دائم مجاناً', 'periodEn' => 'Free Forever', 'badgeAr' => '100 مستخدم • 3 مدرسين • بدون AI', 'badgeEn' => '100 Users • 3 Teachers • No AI'],
+                    'term' => ['priceEgp' => 0, 'originalPriceEgp' => null, 'periodAr' => 'دائم مجاناً', 'periodEn' => 'Free Forever', 'badgeAr' => 'مجانية 100%', 'badgeEn' => '100% Free'],
+                    'annual' => ['priceEgp' => 0, 'originalPriceEgp' => null, 'periodAr' => 'دائم مجاناً', 'periodEn' => 'Free Forever', 'badgeAr' => 'مجانية 100%', 'badgeEn' => '100% Free'],
                 ],
                 'featuresAr' => [
-                    'سعة استيعاب حتى 20 مستخدم نشط فقط (طلاب ومعلمون)',
-                    'فرع واحد رئيسي وقاعة دراسية واحدة فقط',
-                    'إدارة حتى معلمين (2) ومجموعتين دراسيتين (2)',
-                    'تسجيل الحضور اليدوي الأساسي وإدارة سجل الطلاب',
-                    'لوحة تحكم أساسية لمتابعة المجموعات',
+                    'سعة استيعاب حتى 100 مستخدم نشط (طلاب ومعلمون)',
+                    'إدارة حتى 3 مدرسين ومجموعاتهم الدراسية',
+                    'فرع واحد رئيسي وقاعة دراسية واحدة وتسجيل حضور يدوي',
+                    'لوحة تحكم أساسية لمتابعة المجموعات والامتحانات',
+                    'باقة إدارية بالكامل بدون أدوات ذكاء اصطناعي (AI)',
                 ],
                 'featuresEn' => [
-                    'Up to 20 active users max (students & teachers)',
-                    '1 main branch and 1 classroom only',
-                    'Manage up to 2 teachers and 2 study cohorts',
-                    'Basic manual student attendance and roster tracking',
+                    'Up to 100 active users (students & teachers)',
+                    'Manage up to 3 teachers and their study cohorts',
+                    '1 main branch, 1 classroom & manual attendance tracking',
                     'Essential center overview dashboard',
+                    'Management-focused plan — No AI tools included',
                 ],
                 'limitationsAr' => [
-                    'ماسح الباركود و QR للحضور الفوري (USB والكاميرا)',
-                    'الجدول الأسبوعي الشامل ومنع تعارض القاعات',
-                    'إدارة الموظفين الإداريين والصلاحيات',
-                    'سجل العمليات والرقابة والأمان والتقرير التنفيذي',
-                    'الماليات وتسويات المعلمين والنسخ الاحتياطي السحابي',
+                    'بوابة ولي الأمر وماسح الباركود والجدول الشامل',
+                    'إدارة الموظفين والماليات وتسويات المعلمين',
+                    'White-label وإشعارات واتساب (بدون AI على جميع باقات السنتر)',
                 ],
                 'limitationsEn' => [
-                    'Instant QR & Barcode attendance scanner (USB & Camera)',
-                    'Weekly master schedule & conflict detection',
-                    'Administrative staff accounts & permissions',
-                    'Security audit logs & executive performance reports',
-                    'Financials ERP, settlements & cloud backups',
+                    'Parent Portal, QR Scanner & Master Schedule',
+                    'Staff management, Financials ERP & settlements',
+                    'White-Label & WhatsApp alerts (No AI on Center plans)',
                 ],
             ],
             [
@@ -116,41 +116,38 @@ class CenterBillingService extends BaseService
                 'tier' => CenterPlanTier::PLUS->value,
                 'nameAr' => 'باقة السنتر بلس',
                 'nameEn' => 'Center Plus',
-                'taglineAr' => 'الأمثل للسناتر النامية: الباركود، الجدول الأسبوعي، والفروع المتعددة',
-                'taglineEn' => 'Ideal for growing centers: QR scanner, weekly schedule & multi-branch',
-                'usersLimitAr' => 'حتى 500 مستخدم نشط (طلاب ومعلمون وموظفون)',
-                'usersLimitEn' => 'Up to 500 active users (students, teachers & staff)',
+                'taglineAr' => '500 مستخدم · 12 مدرس · بوابة ولي الأمر · بدون AI',
+                'taglineEn' => '500 users · 12 teachers · Parent Portal · No AI',
+                'usersLimitAr' => 'حتى 500 مستخدم · 12 مدرس · بوابة ولي الأمر · بدون AI',
+                'usersLimitEn' => 'Up to 500 users · 12 teachers · Parent Portal · No AI',
+                'monthlyAiCredits' => 0,
                 'popular' => false,
                 'pricing' => [
-                    'monthly' => ['priceEgp' => 200, 'originalPriceEgp' => null, 'periodAr' => 'شهرياً (30 يوماً)', 'periodEn' => 'Monthly (30 days)', 'badgeAr' => 'الأنسب للسناتر النامية', 'badgeEn' => 'Best for Growing Centers'],
-                    'term' => ['priceEgp' => 800, 'originalPriceEgp' => 1000, 'periodAr' => 'للترم (5 شهور)', 'periodEn' => 'Semester (5 mo)', 'badgeAr' => 'وفر 20% (200 ج.م)', 'badgeEn' => 'Save 20% (200 EGP)'],
-                    'annual' => ['priceEgp' => 1500, 'originalPriceEgp' => 2000, 'periodAr' => 'سنة دراسية (10 شهور)', 'periodEn' => 'Full Year (10 mo)', 'badgeAr' => 'وفر 25% (500 ج.م)', 'badgeEn' => 'Save 25% (500 EGP)'],
+                    'monthly' => ['priceEgp' => 200, 'originalPriceEgp' => null, 'periodAr' => 'شهرياً (30 يوماً)', 'periodEn' => 'Monthly (30 days)', 'badgeAr' => '500 مستخدم • 12 مدرس • بدون AI', 'badgeEn' => '500 Users • 12 Teachers • No AI'],
+                    'term' => ['priceEgp' => 1000, 'originalPriceEgp' => null, 'periodAr' => 'للترم (5 شهور)', 'periodEn' => 'Semester (5 mo)', 'badgeAr' => '5 شهور متصلة', 'badgeEn' => '5 Months'],
+                    'annual' => ['priceEgp' => 2000, 'originalPriceEgp' => null, 'periodAr' => 'سنة دراسية (10 شهور)', 'periodEn' => 'Full Year (10 mo)', 'badgeAr' => '10 شهور متصلة', 'badgeEn' => '10 Months'],
                 ],
                 'featuresAr' => [
                     'سعة حتى 500 مستخدم نشط مسجل بالسنتر',
-                    'حتى 5 فروع، 8 قاعات دراسية، 12 معلماً، و 20 مجموعة',
-                    'إدارة حتى 15 موظفاً إدارياً بصلاحيات مخصصة',
-                    'ماسح الباركود و QR الفوري (USB + كاميرا) وبطاقات الطلاب',
-                    'الجدول الأسبوعي الشامل وكشف التعارض الزمني الذكي',
-                    'نظام الماليات وتسويات نسب الأرباح والمصروفات',
+                    'حتى 12 معلماً، 5 فروع، 8 قاعات دراسية، 15 موظفاً و 20 مجموعة',
+                    'بوابة ولي الأمر لمتابعة الحضور والدرجات والمدفوعات',
+                    'ماسح الباركود و QR الفوري (USB + كاميرا) والجدول الأسبوعي الشامل',
+                    'نظام الماليات وتسويات المعلمين (بدون AI • متابعة تخزين الحصص)',
                 ],
                 'featuresEn' => [
                     'Up to 500 active center users capacity',
-                    'Up to 5 branches, 8 classrooms, 12 teachers & 20 cohorts',
-                    'Manage up to 15 administrative staff with custom roles',
-                    'High-speed QR / Barcode scanner (USB & Camera) & ID cards',
-                    'Full weekly master schedule with smart clash detection',
-                    'Financials ERP, commission splits & expense tracking',
+                    'Up to 12 teachers, 5 branches, 8 classrooms, 15 staff & 20 cohorts',
+                    'Parent Portal access for attendance, grades & payment tracking',
+                    'High-speed QR / Barcode scanner & conflict-free master schedule',
+                    'Financials ERP & settlements (No AI • session storage tracking)',
                 ],
                 'limitationsAr' => [
-                    'سجل العمليات والرقابة والأمان (Audit Log)',
-                    'التقرير التنفيذي الشامل لأداء السنتر والفروع',
-                    'إشعارات واتساب، الهوية المستقلة، والنسخ الاحتياطي السحابي',
+                    'مستخدمون ومدرسون بلا حدود (متاح في برو)',
+                    'الهوية المخصصة (White-label) وإشعارات واتساب وسجل الرقابة',
                 ],
                 'limitationsEn' => [
-                    'Security Audit Log trail',
-                    'Executive Performance Report',
-                    'WhatsApp parent alerts, White-Label & Cloud Backups',
+                    'Unlimited users & teachers (Center Pro)',
+                    'White-Label branding, WhatsApp alerts & Audit Logs',
                 ],
             ],
             [
@@ -158,31 +155,30 @@ class CenterBillingService extends BaseService
                 'tier' => CenterPlanTier::PRO->value,
                 'nameAr' => 'باقة السنتر برو',
                 'nameEn' => 'Center Pro',
-                'taglineAr' => 'كل الأدوات بلا قيود: مستخدمون وفروع مفتوحة + الرقابة والتقرير التنفيذي',
-                'taglineEn' => 'Unlimited enterprise suite: unlimited capacity + audit logs & executive reports',
-                'usersLimitAr' => 'مستخدمون وطلاب وفروع غير محدودة',
-                'usersLimitEn' => 'Unlimited users, students & branches',
+                'taglineAr' => 'مستخدمون ومدرسون بلا حد · White-label وواتساب · بدون AI',
+                'taglineEn' => 'Unlimited users & teachers · White-label & WhatsApp · No AI',
+                'usersLimitAr' => 'مستخدمون ومدرسون بلا حد · White-label وواتساب · بدون AI',
+                'usersLimitEn' => 'Unlimited users & teachers · White-Label & WhatsApp · No AI',
+                'monthlyAiCredits' => 0,
                 'popular' => true,
                 'pricing' => [
-                    'monthly' => ['priceEgp' => 400, 'originalPriceEgp' => null, 'periodAr' => 'شهرياً (30 يوماً)', 'periodEn' => 'Monthly (30 days)', 'badgeAr' => 'الأكثر طلباً للسناتر الكبرى', 'badgeEn' => 'Most Popular'],
-                    'term' => ['priceEgp' => 1600, 'originalPriceEgp' => 2000, 'periodAr' => 'للترم (5 شهور)', 'periodEn' => 'Semester (5 mo)', 'badgeAr' => 'وفر 20% (400 ج.م)', 'badgeEn' => 'Save 20% (400 EGP)'],
-                    'annual' => ['priceEgp' => 3000, 'originalPriceEgp' => 4000, 'periodAr' => 'سنة دراسية (10 شهور)', 'periodEn' => 'Full Year (10 mo)', 'badgeAr' => 'أقوى قيمة • وفر 25%', 'badgeEn' => 'Best Value • Save 25%'],
+                    'monthly' => ['priceEgp' => 400, 'originalPriceEgp' => null, 'periodAr' => 'شهرياً (30 يوماً)', 'periodEn' => 'Monthly (30 days)', 'badgeAr' => 'مفتوح بالكامل • White-label وواتساب', 'badgeEn' => 'Unlimited • White-Label & WhatsApp'],
+                    'term' => ['priceEgp' => 2000, 'originalPriceEgp' => null, 'periodAr' => 'للترم (5 شهور)', 'periodEn' => 'Semester (5 mo)', 'badgeAr' => '5 شهور متصلة', 'badgeEn' => '5 Months'],
+                    'annual' => ['priceEgp' => 4000, 'originalPriceEgp' => null, 'periodAr' => 'سنة دراسية (10 شهور)', 'periodEn' => 'Full Year (10 mo)', 'badgeAr' => '10 شهور متصلة', 'badgeEn' => '10 Months'],
                 ],
                 'featuresAr' => [
-                    'جميع مزايا باقة السنتر بلس بالكامل بدون أي حدود',
-                    'عدد غير محدود من المستخدمين، الطلاب، المعلمين، والموظفين',
-                    'عدد غير محدود من الفروع، القاعات الدراسية، والمجموعات',
-                    'سجل العمليات والرقابة والأمان الكامل (Audit Log)',
-                    'التقرير التنفيذي الشامل لمقارنة أداء الفروع والقاعات',
-                    'تنبيهات واتساب، الهوية المخصصة، والنسخ الاحتياطي السحابي',
+                    'عدد غير محدود من المستخدمين، الطلاب، المعلمين، الفروع والقاعات',
+                    'الهوية المخصصة بالكامل (White-label) وإشعارات واتساب لأولياء الأمور',
+                    'بوابة ولي الأمر الكاملة، سجل الرقابة والأمان (Audit Log) والتقرير التنفيذي',
+                    'ماسح الباركود، الجدول الشامل، الماليات والنسخ الاحتياطي السحابي',
+                    'باقة إدارية متكاملة بدون AI (متابعة تخزين الحصص 0.3 ج.م/حصة فقط)',
                 ],
                 'featuresEn' => [
-                    'Everything in Center Plus with zero capacity limits',
-                    'Unlimited active users, students, teachers & staff',
-                    'Unlimited branches, classrooms & study cohorts',
-                    'Full immutable Security Audit Log trail',
-                    'Comprehensive Executive Performance Reports',
-                    'WhatsApp alerts, White-Label branding & Cloud Backups',
+                    'Unlimited active users, students, teachers, branches & classrooms',
+                    'Full White-Label branding & automated WhatsApp parent alerts',
+                    'Parent Portal, Security Audit Logs & Executive Performance Reports',
+                    'QR scanner, master schedule, financials ERP & cloud backups',
+                    'Complete management suite — No AI (0.3 EGP/session storage tracking)',
                 ],
                 'limitationsAr' => [],
                 'limitationsEn' => [],
@@ -255,6 +251,23 @@ class CenterBillingService extends BaseService
 
         $activeUsersCount = $studentsCount + $teachersCount + $staffCount;
 
+        // Track hosted sessions/lessons storage cost for Center (0.30 EGP per stored lesson; No AI on Center plans)
+        $centerTeacherIds = CenterTeacher::where('center_id', $center->id)
+            ->whereNotNull('teacher_user_id')
+            ->pluck('teacher_user_id')
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
+        $storedLessonsCount = ! empty($centerTeacherIds)
+            ? (int) Lesson::whereIn('teacher_id', $centerTeacherIds)
+                ->where(fn ($q) => $q->whereNotNull('media_path')->orWhereHas('attachments'))
+                ->count()
+            : 0;
+
+        $estimatedStorageCostEgp = round($storedLessonsCount * self::STORAGE_COST_PER_LESSON_EGP, 2);
+
         return [
             'branchesCount' => (int) $branchesCount,
             'roomsCount' => (int) $roomsCount,
@@ -263,6 +276,10 @@ class CenterBillingService extends BaseService
             'staffCount' => (int) $staffCount,
             'studentsCount' => $studentsCount,
             'activeUsersCount' => $activeUsersCount,
+            'storedLessonsCount' => $storedLessonsCount,
+            'storageCostPerLessonEgp' => self::STORAGE_COST_PER_LESSON_EGP,
+            'estimatedStorageCostEgp' => $estimatedStorageCostEgp,
+            'aiEnabled' => false,
         ];
     }
 
@@ -315,15 +332,15 @@ class CenterBillingService extends BaseService
             : null;
 
         $highlightsAr = match ($tier) {
-            CenterPlanTier::PRO => ['سعة غير محدودة بالكامل', 'سجل العمليات والتقرير التنفيذي', 'ماسح الباركود والجدول الشامل'],
-            CenterPlanTier::PLUS => ['حتى 500 مستخدم نشط', 'ماسح الباركود والجدول الشامل', 'إدارة الموظفين والفروع (5)'],
-            default => ['حتى 20 مستخدم نشط', 'فرع واحد وقاعة واحدة', 'حضور يدوي ومجموعتان'],
+            CenterPlanTier::PRO => ['مستخدمون ومدرسون بلا حدود', 'White-label وإشعارات واتساب', 'بوابة ولي الأمر والرقابة (بدون AI)'],
+            CenterPlanTier::PLUS => ['حتى 500 مستخدم و 12 مدرس', 'بوابة ولي الأمر وماسح الباركود', 'الماليات والجدول الشامل (بدون AI)'],
+            default => ['حتى 100 مستخدم نشط', 'حتى 3 مدرسين', 'بدون AI'],
         };
 
         $highlightsEn = match ($tier) {
-            CenterPlanTier::PRO => ['Unlimited Capacity', 'Audit Logs & Executive Report', 'QR Scanner & Master Schedule'],
-            CenterPlanTier::PLUS => ['Up to 500 Active Users', 'QR Scanner & Master Schedule', 'Staff & Multi-Branch (5)'],
-            default => ['Up to 20 Active Users', '1 Branch & 1 Room', 'Manual Attendance & 2 Cohorts'],
+            CenterPlanTier::PRO => ['Unlimited Users & Teachers', 'White-Label & WhatsApp Alerts', 'Parent Portal & Audit Logs (No AI)'],
+            CenterPlanTier::PLUS => ['Up to 500 Users & 12 Teachers', 'Parent Portal & QR Scanner', 'Financials & Master Schedule (No AI)'],
+            default => ['Up to 100 Active Users', 'Up to 3 Teachers', 'No AI'],
         };
 
         return [

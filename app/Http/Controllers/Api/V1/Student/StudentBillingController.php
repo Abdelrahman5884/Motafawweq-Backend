@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api\V1\Student;
 
 use App\Http\Controllers\Api\BaseApiController;
+use App\Services\V1\AI\AiCreditService;
 use App\Services\V1\Student\StudentBillingService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -10,7 +11,8 @@ use Illuminate\Http\Request;
 class StudentBillingController extends BaseApiController
 {
     public function __construct(
-        protected StudentBillingService $billingService
+        protected StudentBillingService $billingService,
+        protected AiCreditService $creditService
     ) {}
 
     public function overview(): JsonResponse
@@ -38,7 +40,7 @@ class StudentBillingController extends BaseApiController
     public function subscribe(Request $request): JsonResponse
     {
         $validated = $request->validate([
-            'plan_tier' => ['required', 'string', 'in:free,pro'],
+            'plan_tier' => ['required', 'string', 'in:free,plus,pro'],
             'billing_period' => ['nullable', 'string', 'in:monthly,term,annual'],
             'payment_method' => ['nullable', 'string', 'max:30'],
             'coupon_code' => ['nullable', 'string', 'max:50'],
@@ -65,6 +67,42 @@ class StudentBillingController extends BaseApiController
     public function cancel(): JsonResponse
     {
         $result = $this->billingService->cancelSubscription($this->authenticatedUser());
+
+        return $this->successResponse($result, $result['messageAr']);
+    }
+
+    public function credits(): JsonResponse
+    {
+        return $this->successResponse(
+            $this->creditService->getFullWalletOverview($this->authenticatedUser())
+        );
+    }
+
+    public function purchaseCredits(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'pack_key' => ['required', 'string', 'in:pack_150,pack_600'],
+            'payment_method' => ['nullable', 'string', 'max:30'],
+            'coupon_code' => ['nullable', 'string', 'max:50'],
+            'sender_phone' => ['nullable', 'string', 'max:30'],
+            'sender_ipa' => ['nullable', 'string', 'max:120'],
+            'transaction_ref' => ['nullable', 'string', 'max:120'],
+            'transaction_reference' => ['nullable', 'string', 'max:120'],
+            'receipt' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp,pdf', 'max:8192'],
+        ]);
+
+        if ($request->hasFile('receipt')) {
+            $validated['receipt_file'] = $request->file('receipt');
+        }
+
+        $result = $this->creditService->submitCreditPurchase($this->authenticatedUser(), $validated);
+
+        return $this->createdResponse($result, $result['messageAr']);
+    }
+
+    public function cancelCreditPurchase(): JsonResponse
+    {
+        $result = $this->creditService->cancelPendingCreditPurchase($this->authenticatedUser());
 
         return $this->successResponse($result, $result['messageAr']);
     }

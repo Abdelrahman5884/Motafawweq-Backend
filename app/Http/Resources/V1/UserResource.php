@@ -7,6 +7,7 @@ use App\Enums\StudentPlanTier;
 use App\Enums\TeacherPlanTier;
 use App\Enums\UserRole;
 use App\Http\Resources\BaseJsonResource;
+use App\Services\V1\AI\AiCreditService;
 use App\Services\V1\Center\CenterBillingService;
 use App\Services\V1\Student\StudentBillingService;
 use App\Services\V1\Teacher\TeacherBillingService;
@@ -43,6 +44,10 @@ class UserResource extends BaseJsonResource
 
         $activePlan = $studentPlan ?? $teacherPlan ?? $centerPlan;
 
+        $aiCredits = ($this->role === UserRole::STUDENT || $this->role === UserRole::TEACHER)
+            ? app(AiCreditService::class)->getCompactSummaryForUser($this->resource)
+            : null;
+
         return [
             'id' => $this->id,
             'name' => $this->name,
@@ -70,6 +75,10 @@ class UserResource extends BaseJsonResource
             'plan_quotas' => $this->when(
                 $teacherPlan instanceof TeacherPlanTier || $centerPlan instanceof CenterPlanTier,
                 fn () => ($teacherPlan ?? $centerPlan)->quotas()
+            ),
+            'ai_credits' => $this->when(
+                $aiCredits !== null,
+                fn () => $aiCredits
             ),
             'linked_children' => $this->when(
                 $this->role === UserRole::PARENT,

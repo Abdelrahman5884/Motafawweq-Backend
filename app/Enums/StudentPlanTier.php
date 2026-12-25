@@ -62,14 +62,23 @@ enum StudentPlanTier: string
 
     public function allowsAiFeatures(): bool
     {
-        return $this->meets(self::PRO);
+        return $this->meets(self::PLUS);
+    }
+
+    public function monthlyAiCredits(): int
+    {
+        return match ($this) {
+            self::FREE => 0,
+            self::PLUS => 150,
+            self::PRO => 300,
+        };
     }
 
     public static function requiredTierForFeature(string $feature): self
     {
         return match ($feature) {
-            'leagues', 'gamification', 'certificates', 'analytics', 'quizzes' => self::FREE,
-            'smart_lecture', 'converted_lectures', 'revision', 'weak_areas', 'ai' => self::PRO,
+            'leagues', 'gamification', 'certificates', 'analytics' => self::FREE,
+            'quizzes', 'smart_lecture', 'converted_lectures', 'revision', 'weak_areas', 'ai' => self::PLUS,
             default => self::FREE,
         };
     }
@@ -89,7 +98,7 @@ enum StudentPlanTier: string
             'gamification' => $this->allowsGamification(),
             'certificates' => $this->allowsCertificates(),
             'analytics' => $this->allowsAnalytics(),
-            'quizzes' => $this->meets(self::FREE),
+            'quizzes' => $this->allowsAiFeatures(),
             'smart_lecture' => $this->allowsAiFeatures(),
             'converted_lectures' => $this->allowsAiFeatures(),
             'revision' => $this->allowsAiFeatures(),

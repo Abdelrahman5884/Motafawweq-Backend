@@ -136,19 +136,23 @@ class AdminFinancialsPricingPayoutsAndCouponsTest extends TestCase
         $admin = User::factory()->admin()->create();
         Sanctum::actingAs($admin, ['access']);
 
-        // First read auto-seeds 9 default plans (3 center, 3 teacher, 3 student) with full features & 3-cycle prices
+        // First read returns 9 canonical default plans (3 center, 3 teacher, 3 student) with full features, credits & 3-cycle prices
         $listRes = $this->getJson('/api/v1/admin/financials/plans')->assertOk();
-        $this->assertCount(8, $listRes->json('data'));
-        $this->assertNull(collect($listRes->json('data'))->firstWhere('slug', 'plan-student-plus'));
+        $this->assertCount(9, $listRes->json('data'));
+        $studentPlus = collect($listRes->json('data'))->firstWhere('slug', 'plan-student-plus');
+        $this->assertNotNull($studentPlus);
+        $this->assertEquals(75.0, (float) $studentPlus['priceEgp']);
+        $this->assertEquals(150, (int) $studentPlus['monthlyAiCredits']);
         $studentFree = collect($listRes->json('data'))->firstWhere('slug', 'plan-student-free');
         $this->assertNotNull($studentFree);
         $this->assertEquals(0.0, (float) $studentFree['priceEgp']);
         $this->assertGreaterThanOrEqual(5, count($studentFree['featuresAr']));
         $studentPro = collect($listRes->json('data'))->firstWhere('slug', 'plan-student-pro');
         $this->assertNotNull($studentPro);
-        $this->assertEquals(80.0, (float) $studentPro['priceEgp']);
-        $this->assertEquals(320.0, (float) $studentPro['termPriceEgp']);
-        $this->assertEquals(560.0, (float) $studentPro['annualPriceEgp']);
+        $this->assertEquals(149.0, (float) $studentPro['priceEgp']);
+        $this->assertEquals(745.0, (float) $studentPro['termPriceEgp']);
+        $this->assertEquals(1490.0, (float) $studentPro['annualPriceEgp']);
+        $this->assertEquals(300, (int) $studentPro['monthlyAiCredits']);
         $this->assertGreaterThanOrEqual(5, count($studentPro['featuresAr']));
 
         // Create custom VIP plan
@@ -183,7 +187,7 @@ class AdminFinancialsPricingPayoutsAndCouponsTest extends TestCase
         // Delete & Reset defaults
         $this->deleteJson("/api/v1/admin/financials/plans/{$planUuid}")->assertOk();
         $resetRes = $this->postJson('/api/v1/admin/financials/plans/reset-defaults')->assertOk();
-        $this->assertCount(8, $resetRes->json('data'));
+        $this->assertCount(9, $resetRes->json('data'));
     }
 
     public function test_payout_encryption_atomic_approval_prevents_double_payout_and_supports_idempotency(): void

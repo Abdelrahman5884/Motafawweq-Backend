@@ -9,6 +9,7 @@ use App\Models\Course;
 use App\Models\Lesson;
 use App\Models\User;
 use App\Services\BaseService;
+use App\Services\V1\AI\AiCreditService;
 use App\Services\V1\AI\AiMicroserviceClient;
 use App\Services\V1\AI\LessonSpeechToTextService;
 use Illuminate\Auth\Access\AuthorizationException;
@@ -120,6 +121,10 @@ class StudentAiService extends BaseService
             ];
         }
 
+        $wordCount = AiCreditService::countWordsInSegments($segmentsPayload);
+        $estimatedCredits = AiCreditService::calculateTextCredits($wordCount);
+        app(AiCreditService::class)->assertCanStartAi($student, $estimatedCredits, 'student_lesson_quiz');
+
         $remote = $this->aiClient->startAnalysisJob([
             'title' => (string) $lesson->title_ar,
             'language' => 'auto',
@@ -138,6 +143,7 @@ class StudentAiService extends BaseService
             'stage' => (string) ($remote['stage'] ?? 'queued'),
             'remote_job_id' => $remote['job_id'] ?? null,
             'model_name' => (string) ($remote['model'] ?? config('ai.llm.default_model', 'Qwen/Qwen2.5-3B-Instruct')),
+            'word_count' => $wordCount,
             'meta' => [
                 'source' => 'student_lesson_quiz',
                 'lessonUuid' => $lesson->uuid,
@@ -203,6 +209,10 @@ class StudentAiService extends BaseService
         $tasks = $includeQuiz ? ['student_coach', 'quiz'] : ['student_coach'];
         $safeQuizCount = max(3, min(10, $quizCount));
 
+        $wordCount = AiCreditService::countWordsInSegments($mistakesPayload);
+        $estimatedCredits = AiCreditService::calculateTextCredits($wordCount);
+        app(AiCreditService::class)->assertCanStartAi($student, $estimatedCredits, 'student_weak_areas_coach');
+
         $remote = $this->aiClient->startAnalysisJob([
             'title' => 'تشخيص نقاط الضعف والمراجعة العلاجية',
             'language' => 'auto',
@@ -219,6 +229,7 @@ class StudentAiService extends BaseService
             'stage' => (string) ($remote['stage'] ?? 'queued'),
             'remote_job_id' => $remote['job_id'] ?? null,
             'model_name' => (string) ($remote['model'] ?? config('ai.llm.default_model', 'Qwen/Qwen2.5-3B-Instruct')),
+            'word_count' => $wordCount,
             'meta' => [
                 'source' => 'student_weak_areas_coach',
                 'mistakesCount' => count($mistakesPayload),
@@ -339,6 +350,25 @@ class StudentAiService extends BaseService
             });
 
             $this->aiClient->deleteAnalysisJob($job->remote_job_id);
+
+            $owner = User::find($persisted->user_id);
+            if ($owner) {
+                $words = max(1, (int) ($persisted->word_count ?: 100));
+                $creditsToCharge = AiCreditService::calculateTextCredits($words);
+                $isCoach = $persisted->task_type === AiProcessingJob::TASK_STUDENT_COACH;
+                $deduction = app(AiCreditService::class)->deductCredits(
+                    $owner,
+                    $creditsToCharge,
+                    'text_words',
+                    (float) $words,
+                    $isCoach ? "تشخيص نقاط الضعف بالـ AI ({$words} كلمة)" : "توليد كويز ذكي بالـ AI ({$words} كلمة)",
+                    $isCoach ? "AI Weak-Areas diagnosis ({$words} words)" : "AI Lesson Quiz generation ({$words} words)",
+                    'ai_processing_job',
+                    (string) $persisted->uuid,
+                    ['taskType' => $persisted->task_type, 'wordCount' => $words]
+                );
+                $persisted->update(['credits_charged' => $deduction['charged'], 'word_count' => $words]);
+            }
 
             return $persisted;
         }
