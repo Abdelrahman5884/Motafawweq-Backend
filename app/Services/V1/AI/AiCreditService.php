@@ -1313,8 +1313,8 @@ class AiCreditService extends BaseService
         if ($targetUser instanceof User) {
             if ($targetUser->isTeacher()) {
                 app(TeacherNotificationService::class)->notify($targetUser->id, TeacherNotificationType::SUBSCRIPTION_STATUS_UPDATED, [
-                    'title_ar' => "تم شحن {$creditsAdded} كريدت ذكاء اصطناعي بنجاح ⚡",
-                    'title_en' => "{$creditsAdded} Extra AI Credits Added ⚡",
+                    'title_ar' => "تم شحن {$creditsAdded} كريدت ذكاء اصطناعي بنجاح",
+                    'title_en' => "{$creditsAdded} Extra AI Credits Added",
                     'body_ar' => "تمت الموافقة على طلب شحن الكريدت وإضافة {$creditsAdded} كريدت إضافي إلى رصيدك الآن.",
                     'body_en' => "Your extra credits purchase was approved and {$creditsAdded} credits are now in your balance.",
                     'action_url' => '/teacher/billing',
@@ -1324,8 +1324,8 @@ class AiCreditService extends BaseService
                 ]);
             } elseif ($targetUser->isStudent()) {
                 app(StudentNotificationService::class)->notify($targetUser->id, StudentNotificationType::SUBSCRIPTION_STATUS, [
-                    'title_ar' => "تم شحن {$creditsAdded} كريدت ذكاء اصطناعي بنجاح ⚡",
-                    'title_en' => "{$creditsAdded} Extra AI Credits Added ⚡",
+                    'title_ar' => "تم شحن {$creditsAdded} كريدت ذكاء اصطناعي بنجاح",
+                    'title_en' => "{$creditsAdded} Extra AI Credits Added",
                     'body_ar' => "تمت الموافقة على طلب شحن الكريدت وإضافة {$creditsAdded} كريدت إضافي إلى رصيدك الآن.",
                     'body_en' => "Your extra credits purchase was approved and {$creditsAdded} credits are now in your balance.",
                     'action_url' => '/student/billing',
