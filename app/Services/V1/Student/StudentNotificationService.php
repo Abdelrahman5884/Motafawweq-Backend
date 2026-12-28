@@ -8,6 +8,7 @@ use App\Enums\ExamStatus;
 use App\Enums\StudentNotificationType;
 use App\Enums\StudentPlanTier;
 use App\Http\Resources\V1\Student\StudentNotificationResource;
+use App\Jobs\FanOutNotificationCacheJob;
 use App\Models\Exam;
 use App\Models\ExamSubmission;
 use App\Models\GroupEnrollment;
@@ -188,9 +189,14 @@ class StudentNotificationService extends BaseService
                 $inserted += $chunkInserted;
 
                 if ($chunkInserted > 0) {
-                    foreach ($chunk as $sid) {
-                        $this->forgetUnreadCache($sid);
-                        $this->realtimeBroker->publish('student', $sid);
+                    if (count($chunk) > 25) {
+                        FanOutNotificationCacheJob::dispatch('student', array_values(array_map('intval', $chunk)))
+                            ->afterCommit();
+                    } else {
+                        foreach ($chunk as $sid) {
+                            $this->forgetUnreadCache($sid);
+                            $this->realtimeBroker->publish('student', $sid);
+                        }
                     }
                 }
             }

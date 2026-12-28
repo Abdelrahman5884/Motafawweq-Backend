@@ -29,8 +29,43 @@ class PersonalAccessToken extends SanctumPersonalAccessToken
         ]);
     }
 
+    /**
+     * Minimum seconds between persisted `last_used_at` heartbeats per token.
+     * Avoids turning every authenticated GET/polling request into an UPDATE lock on `personal_access_tokens`.
+     */
+    public const LAST_USED_TOUCH_INTERVAL_SECONDS = 300;
+
     public function isRefresh(): bool
     {
         return $this->type === TokenType::REFRESH;
+    }
+
+    /**
+     * Throttle Sanctum's per-request `last_used_at` updates to reduce write amplification
+     * and row-lock contention under high concurrent traffic.
+     *
+     * @param  array<string, mixed>  $options
+     */
+    public function save(array $options = []): bool
+    {
+        if ($this->exists && ! empty($this->getDirty())) {
+            $dirtyKeys = array_keys($this->getDirty());
+            $nonTouchKeys = array_diff($dirtyKeys, ['last_used_at', 'updated_at']);
+
+            if ($nonTouchKeys === [] && in_array('last_used_at', $dirtyKeys, true)) {
+                $originalLastUsed = $this->getRawOriginal('last_used_at');
+                if ($originalLastUsed !== null) {
+                    $previousTimestamp = is_numeric($originalLastUsed)
+                        ? (int) $originalLastUsed
+                        : strtotime((string) $originalLastUsed);
+
+                    if ($previousTimestamp !== false && (time() - $previousTimestamp) < self::LAST_USED_TOUCH_INTERVAL_SECONDS) {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return parent::save($options);
     }
 }

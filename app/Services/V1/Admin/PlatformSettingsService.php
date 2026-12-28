@@ -275,8 +275,13 @@ class PlatformSettingsService extends BaseService
 
     public function bumpCacheEpoch(): int
     {
-        $next = $this->cacheEpoch() + 1;
-        Cache::forever(self::CACHE_EPOCH_KEY, $next);
+        Cache::add(self::CACHE_EPOCH_KEY, 1, now()->addYears(10));
+        $next = (int) Cache::increment(self::CACHE_EPOCH_KEY);
+
+        if ($next <= 0) {
+            $next = $this->cacheEpoch() + 1;
+            Cache::forever(self::CACHE_EPOCH_KEY, $next);
+        }
 
         return $next;
     }

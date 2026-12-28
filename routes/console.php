@@ -21,6 +21,6 @@ Artisan::command('students:expire-streaks', function (StudentActivityService $ac
 })->purpose('Reset current_streak_days to 0 for students who missed a full calendar day');
 
 // Security & activity housekeeping (run `php artisan schedule:work` locally or a cron in production)
-Schedule::command('sanctum:prune-expired --hours=24')->daily();
-Schedule::command('auth:prune-codes')->hourly();
-Schedule::command('students:expire-streaks')->hourly();
+Schedule::command('sanctum:prune-expired --hours=24')->daily()->withoutOverlapping();
+Schedule::command('auth:prune-codes')->hourly()->withoutOverlapping();
+Schedule::command('students:expire-streaks')->hourly()->withoutOverlapping();

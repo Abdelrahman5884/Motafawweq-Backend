@@ -9,6 +9,7 @@ use App\Enums\ParentNotificationType;
 use App\Enums\RiskLevel;
 use App\Enums\RiskSignalStatus;
 use App\Enums\TeacherNotificationType;
+use App\Jobs\RecalculateExamPerformanceJob;
 use App\Models\Exam;
 use App\Models\ExamQuestion;
 use App\Models\ExamSubmission;
@@ -516,8 +517,9 @@ class StudentExamTakingService extends BaseService
                 'graded_at' => $hasEssayQuestions ? null : Carbon::now(),
             ]);
 
-            $exam->recalculateMetrics();
-            $exam->recalculatePerformanceMetrics();
+            // Offload shared `exams` row performance aggregation to a unique queued job
+            // after commit so concurrent exam submissions never contend on the same `exams` lock.
+            RecalculateExamPerformanceJob::dispatch((int) $exam->id)->afterCommit();
 
             // 1. Achievement points: Awarded (+5 pts) only when the student passes the exam (never on 0% / failed score)
             $isPassedNow = ! $hasEssayQuestions && $totalScore >= $passScore;

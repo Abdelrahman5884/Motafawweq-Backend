@@ -22,6 +22,7 @@ use App\Services\V1\Parent\ParentNotificationService;
 use App\Services\V1\Student\StudentNotificationService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 
 class CenterAttendanceService extends BaseService
@@ -211,14 +212,8 @@ class CenterAttendanceService extends BaseService
             ]);
         }
 
-        // Find all enrollments of this student across this center's active groups
-        $matchedEnrollments = [];
-        foreach ($centerGroups as $grp) {
-            $enr = $this->resolveEnrollmentInGroup($grp, $rawPayload);
-            if ($enr) {
-                $matchedEnrollments[] = ['group' => $grp, 'enrollment' => $enr];
-            }
-        }
+        // Find all enrollments of this student across this center's active groups in a single batched lookup
+        $matchedEnrollments = $this->resolveEnrollmentsAcrossGroups($centerGroups, $rawPayload);
 
         if (empty($matchedEnrollments)) {
             throw ValidationException::withMessages([
@@ -851,6 +846,157 @@ class CenterAttendanceService extends BaseService
     /**
      * Resolve an enrolled student in a center group from Barcode, Passcode, Signed HMAC QR, JSON payload, Student Code, or Phone.
      */
+    /**
+     * Batched single-query variant of resolveEnrollmentInGroup across all active center groups,
+     * eliminating the N+1 per-group query loop during rush-hour Smart Gate QR scanning.
+     *
+     * @param  Collection<int, StudyGroup>  $centerGroups
+     * @return list<array{group: StudyGroup, enrollment: GroupEnrollment}>
+     */
+    protected function resolveEnrollmentsAcrossGroups($centerGroups, string $rawCode): array
+    {
+        $trimmed = trim($rawCode);
+        if ($trimmed === '' || $centerGroups->isEmpty()) {
+            return [];
+        }
+
+        // JSON QR payload support
+        if (str_starts_with($trimmed, '{') && str_ends_with($trimmed, '}')) {
+            $decoded = json_decode($trimmed, true);
+            if (is_array($decoded)) {
+                foreach (['barcode', 'passcode', 'studentCode', 'phone', 'id'] as $key) {
+                    if (! empty($decoded[$key]) && is_scalar($decoded[$key])) {
+                        $hits = $this->resolveEnrollmentsAcrossGroups($centerGroups, (string) $decoded[$key]);
+                        if (! empty($hits)) {
+                            return $hits;
+                        }
+                    }
+                }
+            }
+        }
+
+        $clean = strtoupper($trimmed);
+        $groupsById = $centerGroups->keyBy('id');
+        $groupIds = $groupsById->keys()->all();
+
+        $mapResults = static function ($enrollments) use ($groupsById): array {
+            $matched = [];
+            foreach ($enrollments as $enr) {
+                $grp = $groupsById->get($enr->study_group_id);
+                if ($grp) {
+                    $matched[] = ['group' => $grp, 'enrollment' => $enr];
+                }
+            }
+
+            return $matched;
+        };
+
+        // 1. Direct Barcode or Passcode match across all active groups in ONE query
+        $direct = GroupEnrollment::whereIn('study_group_id', $groupIds)
+            ->where('status', EnrollmentStatus::ENROLLED->value)
+            ->where(function ($q) use ($clean) {
+                $q->where('student_barcode', $clean)
+                    ->orWhere('student_passcode', $clean);
+            })
+            ->with('student:id,name,phone,student_code,avatar')
+            ->get();
+
+        if ($direct->isNotEmpty()) {
+            return $mapResults($direct);
+        }
+
+        // 2. HMAC-signed group attendance QR: MOTAFAWWEQ:ATTEND:{groupId}:{enrollmentUuid}:{timestamp}:{hmac}
+        if (str_starts_with($clean, 'MOTAFAWWEQ:ATTEND:')) {
+            $parts = explode(':', $trimmed);
+            if (count($parts) >= 6) {
+                $tokenGroupId = (int) $parts[2];
+                $tokenEnrollmentUuid = strtolower($parts[3]);
+                $tokenTimestamp = (int) $parts[4];
+                $tokenHmac = $parts[5];
+
+                if ($groupsById->has($tokenGroupId) && abs(time() - $tokenTimestamp) < 86400) {
+                    $secret = (string) config('app.key');
+                    if ($secret !== '') {
+                        $expectedHmac = hash_hmac('sha256', "{$tokenGroupId}:{$tokenEnrollmentUuid}:{$tokenTimestamp}", $secret);
+                        if (hash_equals(strtolower($expectedHmac), strtolower($tokenHmac))) {
+                            $enr = GroupEnrollment::where('study_group_id', $tokenGroupId)
+                                ->where('status', EnrollmentStatus::ENROLLED->value)
+                                ->where('uuid', $tokenEnrollmentUuid)
+                                ->with('student:id,name,phone,student_code,avatar')
+                                ->first();
+
+                            return $enr ? [['group' => $groupsById->get($tokenGroupId), 'enrollment' => $enr]] : [];
+                        }
+                    }
+                }
+            }
+
+            return [];
+        }
+
+        // 3. HMAC-signed Student Center Pass QR: MOTAFAWWEQ:ATT:{studentId}:{barcode}:{timestamp}:{hmac16}
+        if (str_starts_with($clean, 'MOTAFAWWEQ:ATT:')) {
+            $parts = explode(':', $trimmed);
+            $secret = (string) config('app.key');
+            if ($secret !== '' && count($parts) === 6 && is_numeric($parts[2])) {
+                $tokenStudentId = (int) $parts[2];
+                $tokenBarcode = strtoupper(trim($parts[3]));
+                $tokenTimestamp = (int) $parts[4];
+                $tokenHmac = strtolower(trim($parts[5]));
+
+                if (abs(time() - $tokenTimestamp) < 86400) {
+                    $expectedHmac = strtolower(substr(hash_hmac('sha256', "{$tokenStudentId}|{$tokenBarcode}|{$tokenTimestamp}", $secret), 0, 16));
+                    if (hash_equals($expectedHmac, $tokenHmac)) {
+                        $enrollments = GroupEnrollment::whereIn('study_group_id', $groupIds)
+                            ->where('status', EnrollmentStatus::ENROLLED->value)
+                            ->where('student_id', $tokenStudentId)
+                            ->with('student:id,name,phone,student_code,avatar')
+                            ->get();
+
+                        return $mapResults($enrollments);
+                    }
+                }
+            }
+
+            return [];
+        }
+
+        // 4. Permanent Student Card QR: MOTAFAWWEQ:STUDENT:{code}
+        if (str_starts_with($clean, 'MOTAFAWWEQ:STUDENT:')) {
+            $subCode = trim(substr($trimmed, strlen('MOTAFAWWEQ:STUDENT:')));
+            if (str_contains($subCode, ':')) {
+                $segments = array_reverse(array_values(array_filter(array_map('trim', explode(':', $subCode)))));
+                foreach ($segments as $segment) {
+                    $hits = $this->resolveEnrollmentsAcrossGroups($centerGroups, $segment);
+                    if (! empty($hits)) {
+                        return $hits;
+                    }
+                }
+
+                return [];
+            }
+
+            return $this->resolveEnrollmentsAcrossGroups($centerGroups, $subCode);
+        }
+
+        // 5. Fallback: match by phone override, enrollment uuid, student_code, or User phone across all groups in ONE query
+        $fallback = GroupEnrollment::whereIn('study_group_id', $groupIds)
+            ->where('status', EnrollmentStatus::ENROLLED->value)
+            ->where(function ($q) use ($clean, $trimmed) {
+                $q->where('student_phone_override', $trimmed)
+                    ->orWhere('uuid', strtolower($trimmed))
+                    ->orWhereHas('student', function ($sq) use ($clean, $trimmed) {
+                        $sq->where('student_code', $clean)
+                            ->orWhereRaw('UPPER(student_code) = ?', [$clean])
+                            ->orWhere('phone', $trimmed);
+                    });
+            })
+            ->with('student:id,name,phone,student_code,avatar')
+            ->get();
+
+        return $mapResults($fallback);
+    }
+
     protected function resolveEnrollmentInGroup(StudyGroup $group, string $rawCode): ?GroupEnrollment
     {
         $trimmed = trim($rawCode);

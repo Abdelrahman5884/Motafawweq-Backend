@@ -112,6 +112,29 @@ class AiCreditService extends BaseService
     /**
      * @return list<array<string, mixed>>
      */
+    /** @var array<string, bool> */
+    private static array $schemaMemo = [];
+
+    private static function hasTableCached(string $table): bool
+    {
+        $key = DB::getDefaultConnection().':table:'.$table;
+        if (! array_key_exists($key, self::$schemaMemo)) {
+            self::$schemaMemo[$key] = Schema::hasTable($table);
+        }
+
+        return self::$schemaMemo[$key];
+    }
+
+    private static function hasColumnCached(string $table, string $column): bool
+    {
+        $key = DB::getDefaultConnection().':col:'.$table.':'.$column;
+        if (! array_key_exists($key, self::$schemaMemo)) {
+            self::$schemaMemo[$key] = Schema::hasColumn($table, $column);
+        }
+
+        return self::$schemaMemo[$key];
+    }
+
     public static function extraCreditPacksCatalog(): array
     {
         return array_values(self::EXTRA_CREDIT_PACKS);
@@ -131,7 +154,7 @@ class AiCreditService extends BaseService
 
         $fallback = (int) (self::PLAN_MONTHLY_CREDITS[$role][$tier] ?? 0);
 
-        if (Schema::hasTable('platform_subscription_plans') && Schema::hasColumn('platform_subscription_plans', 'monthly_ai_credits')) {
+        if (self::hasTableCached('platform_subscription_plans') && self::hasColumnCached('platform_subscription_plans', 'monthly_ai_credits')) {
             $dbCredits = PlatformSubscriptionPlan::query()
                 ->where('target_role', $role)
                 ->where('tier_key', $tier)
@@ -361,7 +384,7 @@ class AiCreditService extends BaseService
     {
         $role = strtolower(trim($role));
         $tier = strtolower(trim($tier));
-        if (! in_array($role, ['student', 'teacher'], true) || ! Schema::hasTable('user_ai_credit_wallets')) {
+        if (! in_array($role, ['student', 'teacher'], true) || ! self::hasTableCached('user_ai_credit_wallets')) {
             return 0;
         }
 
@@ -463,7 +486,7 @@ class AiCreditService extends BaseService
             return false;
         }
 
-        if (! Schema::hasTable('user_ai_credit_wallets')) {
+        if (! self::hasTableCached('user_ai_credit_wallets')) {
             return false;
         }
 
@@ -502,7 +525,7 @@ class AiCreditService extends BaseService
         }
 
         // Fail closed if credits migration hasn't been applied
-        if (! Schema::hasTable('user_ai_credit_wallets')) {
+        if (! self::hasTableCached('user_ai_credit_wallets')) {
             throw new HttpResponseException(response()->json([
                 'success' => false,
                 'message' => 'نظام كريدت الذكاء الاصطناعي غير مهيأ على الخادم حالياً.',
@@ -534,7 +557,7 @@ class AiCreditService extends BaseService
         // Account for in-flight AI jobs to close concurrent multi-tab credit-drain attacks
         $activeJobsCount = 0;
         $reservedCredits = 0.0;
-        if (Schema::hasTable('ai_processing_jobs')) {
+        if (self::hasTableCached('ai_processing_jobs')) {
             $inFlightJobs = AiProcessingJob::query()
                 ->where('user_id', $user->id)
                 ->whereIn('status', [AiProcessingJob::STATUS_QUEUED, AiProcessingJob::STATUS_PROCESSING])
@@ -750,7 +773,7 @@ class AiCreditService extends BaseService
             return null;
         }
 
-        if (! Schema::hasTable('user_ai_credit_wallets')) {
+        if (! self::hasTableCached('user_ai_credit_wallets')) {
             return null;
         }
 
@@ -807,7 +830,7 @@ class AiCreditService extends BaseService
             return null;
         }
 
-        if (! Schema::hasTable('user_ai_credit_wallets')) {
+        if (! self::hasTableCached('user_ai_credit_wallets')) {
             return null;
         }
 

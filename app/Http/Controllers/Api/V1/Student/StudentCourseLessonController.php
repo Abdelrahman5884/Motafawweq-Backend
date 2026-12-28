@@ -163,7 +163,21 @@ class StudentCourseLessonController extends BaseApiController
         }
         $disk = $lesson->media_disk ?? 'local';
 
-        if (! $lesson->media_path || ! Storage::disk($disk)->exists($lesson->media_path)) {
+        if (! $lesson->media_path) {
+            return $this->notFoundResponse(__('messages.not_found'));
+        }
+
+        // Fast-path for cloud object storage (R2/S3/B2/Supabase): redirect directly to a short-lived signed URL
+        // without issuing a blocking S3 HEAD `exists()` round-trip on every HTML5 Range request.
+        if (! in_array($disk, ['local', 'public'], true) && method_exists(Storage::disk($disk), 'temporaryUrl')) {
+            try {
+                return redirect()->away(Storage::disk($disk)->temporaryUrl($lesson->media_path, now()->addMinutes(60)));
+            } catch (\Throwable) {
+                // Fall back to existence check + direct stream below
+            }
+        }
+
+        if (! Storage::disk($disk)->exists($lesson->media_path)) {
             return $this->notFoundResponse(__('messages.not_found'));
         }
 
@@ -255,7 +269,19 @@ class StudentCourseLessonController extends BaseApiController
             ->firstOrFail();
 
         $disk = $attachment->storage_disk ?? 'local';
-        if (! $attachment->storage_path || ! Storage::disk($disk)->exists($attachment->storage_path)) {
+        if (! $attachment->storage_path) {
+            return $this->notFoundResponse(__('messages.not_found'));
+        }
+
+        if (! in_array($disk, ['local', 'public'], true) && method_exists(Storage::disk($disk), 'temporaryUrl')) {
+            try {
+                return redirect()->away(Storage::disk($disk)->temporaryUrl($attachment->storage_path, now()->addMinutes(60)));
+            } catch (\Throwable) {
+                // Fall back to existence check + direct stream below
+            }
+        }
+
+        if (! Storage::disk($disk)->exists($attachment->storage_path)) {
             return $this->notFoundResponse(__('messages.not_found'));
         }
 

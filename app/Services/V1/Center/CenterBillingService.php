@@ -228,6 +228,31 @@ class CenterBillingService extends BaseService
     }
 
     /**
+     * Fast single-resource usage count for quota middleware (avoids running all 8 getUsageStats queries).
+     */
+    public function getResourceUsageCount(User $center, string $resource): int
+    {
+        return match ($resource) {
+            'branches' => (int) CenterBranch::where('center_id', $center->id)->count(),
+            'rooms' => (int) CenterRoom::where('center_id', $center->id)->count(),
+            'groups' => (int) StudyGroup::where('center_id', $center->id)->where('status', 'active')->count(),
+            'teachers' => (int) CenterTeacher::where('center_id', $center->id)->count(),
+            'staff' => (int) CenterStaff::where('center_id', $center->id)->count(),
+            'users' => (int) GroupEnrollment::query()
+                ->join('study_groups', 'study_groups.id', '=', 'group_enrollments.study_group_id')
+                ->where('study_groups.center_id', $center->id)
+                ->whereNull('study_groups.deleted_at')
+                ->whereNull('group_enrollments.deleted_at')
+                ->where('group_enrollments.status', EnrollmentStatus::ENROLLED->value)
+                ->distinct('group_enrollments.student_id')
+                ->count('group_enrollments.student_id')
+                + (int) CenterTeacher::where('center_id', $center->id)->count()
+                + (int) CenterStaff::where('center_id', $center->id)->count(),
+            default => 0,
+        };
+    }
+
+    /**
      * Return live quota consumption counts for the center.
      *
      * @return array<string, int>

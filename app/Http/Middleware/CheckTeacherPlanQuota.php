@@ -9,7 +9,6 @@ use App\Traits\HasSecurityAudit;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Schema;
 use Symfony\Component\HttpFoundation\Response;
 
 class CheckTeacherPlanQuota
@@ -45,7 +44,7 @@ class CheckTeacherPlanQuota
         switch ($feature) {
             case 'courses':
                 $maxCourses = $tier->maxCourses();
-                if ($maxCourses !== null && Schema::hasTable('courses')) {
+                if ($maxCourses !== null) {
                     $activeCoursesCount = DB::table('courses')
                         ->where('teacher_id', $user->id)
                         ->whereNull('deleted_at')
@@ -70,7 +69,7 @@ class CheckTeacherPlanQuota
 
             case 'lessons':
                 $maxLessons = $tier->maxLessons();
-                if ($maxLessons !== null && Schema::hasTable('lessons')) {
+                if ($maxLessons !== null) {
                     $activeLessonsCount = DB::table('lessons')
                         ->where('teacher_id', $user->id)
                         ->whereNull('deleted_at')
@@ -95,7 +94,7 @@ class CheckTeacherPlanQuota
 
             case 'groups':
                 $maxGroups = $tier->maxGroups();
-                if ($maxGroups !== null && Schema::hasTable('study_groups')) {
+                if ($maxGroups !== null) {
                     $activeGroupsCount = DB::table('study_groups')
                         ->where('teacher_id', $user->id)
                         ->whereNull('deleted_at')
@@ -122,7 +121,7 @@ class CheckTeacherPlanQuota
 
             case 'students':
                 $maxStudents = $tier->maxStudents();
-                if ($maxStudents !== null && Schema::hasTable('group_enrollments') && Schema::hasTable('study_groups')) {
+                if ($maxStudents !== null) {
                     $enrolledCount = DB::table('group_enrollments')
                         ->join('study_groups', 'study_groups.id', '=', 'group_enrollments.study_group_id')
                         ->where('study_groups.teacher_id', $user->id)

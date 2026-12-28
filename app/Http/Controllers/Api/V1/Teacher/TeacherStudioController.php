@@ -232,6 +232,23 @@ class TeacherStudioController extends BaseApiController
                 ->firstOrFail();
         }
 
+        $declaredDisk = $attachment->storage_disk ?: 'local';
+        $isRemoteDisk = ! in_array($declaredDisk, ['local', 'public'], true);
+
+        if (
+            $isRemoteDisk
+            && ! app()->runningUnitTests()
+            && $attachment->storage_path
+            && $request->query('stream_type') !== 'proxy'
+            && method_exists(Storage::disk($declaredDisk), 'temporaryUrl')
+        ) {
+            try {
+                return redirect()->away(Storage::disk($declaredDisk)->temporaryUrl($attachment->storage_path, now()->addMinutes(60)));
+            } catch (\Throwable) {
+                // Fall back to verified disk resolution below
+            }
+        }
+
         $disk = $this->resolveExistingDisk($attachment->storage_disk, $attachment->storage_path);
         if (! $disk) {
             return $this->notFoundResponse(__('messages.not_found'));
@@ -265,6 +282,23 @@ class TeacherStudioController extends BaseApiController
             $lesson = $this->lessonRepository->findByUuidForTeacher($uuid, $teacher);
         } else {
             $lesson = Lesson::where('uuid', $uuid)->firstOrFail();
+        }
+
+        $declaredDisk = $lesson->media_disk ?: 'local';
+        $isRemoteDisk = ! in_array($declaredDisk, ['local', 'public'], true);
+
+        if (
+            $isRemoteDisk
+            && ! app()->runningUnitTests()
+            && $lesson->media_path
+            && $request->query('stream_type') !== 'proxy'
+            && method_exists(Storage::disk($declaredDisk), 'temporaryUrl')
+        ) {
+            try {
+                return redirect()->away(Storage::disk($declaredDisk)->temporaryUrl($lesson->media_path, now()->addMinutes(60)));
+            } catch (\Throwable) {
+                // Fall back to verified disk resolution below
+            }
         }
 
         $disk = $this->resolveExistingDisk($lesson->media_disk, $lesson->media_path);

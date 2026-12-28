@@ -7,6 +7,7 @@ use App\Enums\ExamQuestionType;
 use App\Enums\ExamSubmissionStatus;
 use App\Enums\LeagueDuration;
 use App\Enums\LeagueTier;
+use App\Jobs\RecalculateCourseLeagueJob;
 use App\Models\CourseLeague;
 use App\Models\ExamSubmission;
 use App\Models\ExamSubmissionAnswer;
@@ -785,7 +786,7 @@ class LeagueRulesService
                 ]);
             }
 
-            $league->recalculateRanksAndMetrics();
+            RecalculateCourseLeagueJob::dispatch((int) $league->id)->afterCommit();
             $creditedTitles[] = (string) ($league->title_ar ?: $league->course_name_ar ?: 'دوري المادة');
         }
 
@@ -845,7 +846,7 @@ class LeagueRulesService
             $participant->update($updates);
 
             if ($isLeagueActive && isset($updates['xp_points'])) {
-                $league->recalculateRanksAndMetrics();
+                RecalculateCourseLeagueJob::dispatch((int) $league->id)->afterCommit();
             }
         }
     }

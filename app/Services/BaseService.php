@@ -24,17 +24,11 @@ abstract class BaseService
      *
      * @throws Throwable
      */
-    protected function transaction(Closure $callback): mixed
+    protected function transaction(Closure $callback, int $attempts = 3): mixed
     {
-        DB::beginTransaction();
-
         try {
-            $result = $callback();
-            DB::commit();
-
-            return $result;
+            return DB::transaction($callback, $attempts);
         } catch (Throwable $e) {
-            DB::rollBack();
             Log::error('[SERVICE-TRANSACTION-FAILED] '.$e->getMessage(), [
                 'exception' => get_class($e),
                 'file' => $e->getFile(),

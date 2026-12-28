@@ -9,11 +9,10 @@ use App\Enums\LessonStatus;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Models\Course;
-use App\Models\GroupEnrollment;
 use App\Models\Lesson;
-use App\Models\StudentDirectPayment;
 use App\Models\StudyGroup;
 use App\Models\User;
+use App\Services\V1\Admin\PlatformSettingsService;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
@@ -37,12 +36,12 @@ class PublicMarketplaceService
         $page = max(1, (int) ($filters['page'] ?? 1));
         $perPage = min(50, max(1, (int) ($filters['per_page'] ?? 12)));
 
-        $cacheKey = app(\App\Services\V1\Admin\PlatformSettingsService::class)->cacheKey(self::SNAPSHOT_CACHE_KEY);
+        $cacheKey = app(PlatformSettingsService::class)->cacheKey(self::SNAPSHOT_CACHE_KEY);
         $snapshot = app()->runningUnitTests()
             ? $this->buildSnapshot()
-            : Cache::remember(
+            : Cache::flexible(
                 $cacheKey,
-                now()->addSeconds(self::SNAPSHOT_TTL_SECONDS),
+                [self::SNAPSHOT_TTL_SECONDS, self::SNAPSHOT_TTL_SECONDS * 2],
                 fn (): array => $this->buildSnapshot()
             );
 

@@ -41,6 +41,18 @@ class StudentActivityService extends BaseService
      * Authoritative helper for any read path (Profile, Parent, Teacher, Leagues):
      * returns 0 immediately if the student missed yesterday (last_active_date < yesterday in their timezone).
      */
+    /** @var array<string, true>|null */
+    private static ?array $validTimezoneSet = null;
+
+    protected static function hasValidTimezone(string $tz): bool
+    {
+        if (self::$validTimezoneSet === null) {
+            self::$validTimezoneSet = array_fill_keys(DateTimeZone::listIdentifiers(), true);
+        }
+
+        return isset(self::$validTimezoneSet[$tz]);
+    }
+
     public static function resolveEffectiveStreak(?StudentProfile $profile, ?Carbon $now = null): int
     {
         if (! $profile) {
@@ -57,7 +69,7 @@ class StudentActivityService extends BaseService
             return 0;
         }
 
-        $tz = ($profile->timezone && in_array($profile->timezone, DateTimeZone::listIdentifiers(), true))
+        $tz = ($profile->timezone && self::hasValidTimezone($profile->timezone))
             ? $profile->timezone
             : self::DEFAULT_TIMEZONE;
 

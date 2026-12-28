@@ -552,7 +552,7 @@ class StudentCourseLessonService extends BaseService
     public function recordProgressHeartbeat(User $student, string $lessonUuid, array $data): array
     {
         /** @var Lesson|null $lesson */
-        $lesson = Lesson::where('uuid', $lessonUuid)->first();
+        $lesson = Lesson::with('course:id,status')->where('uuid', $lessonUuid)->first();
         if (
             ! $lesson
             || $lesson->status !== LessonStatus::PUBLISHED
@@ -640,7 +640,7 @@ class StudentCourseLessonService extends BaseService
     public function toggleComplete(User $student, string $lessonUuid, ?bool $targetCompleted = null): array
     {
         /** @var Lesson|null $lesson */
-        $lesson = Lesson::where('uuid', $lessonUuid)->first();
+        $lesson = Lesson::with('course:id,status')->where('uuid', $lessonUuid)->first();
         if (
             ! $lesson
             || $lesson->status !== LessonStatus::PUBLISHED
@@ -701,7 +701,7 @@ class StudentCourseLessonService extends BaseService
     public function toggleBookmark(User $student, string $lessonUuid): array
     {
         /** @var Lesson|null $lesson */
-        $lesson = Lesson::where('uuid', $lessonUuid)->first();
+        $lesson = Lesson::with('course:id,status')->where('uuid', $lessonUuid)->first();
         if (
             ! $lesson
             || $lesson->status !== LessonStatus::PUBLISHED
@@ -734,7 +734,7 @@ class StudentCourseLessonService extends BaseService
     public function createLessonNote(User $student, string $lessonUuid, array $data): array
     {
         /** @var Lesson|null $lesson */
-        $lesson = Lesson::where('uuid', $lessonUuid)->first();
+        $lesson = Lesson::with('course:id,status')->where('uuid', $lessonUuid)->first();
         if (
             ! $lesson
             || $lesson->status !== LessonStatus::PUBLISHED
@@ -1040,7 +1040,7 @@ class StudentCourseLessonService extends BaseService
     public function uploadStudentAttachment(User $student, string $lessonUuid, UploadedFile $file, array $meta = []): array
     {
         /** @var Lesson|null $lesson */
-        $lesson = Lesson::where('uuid', $lessonUuid)->first();
+        $lesson = Lesson::with('course:id,status')->where('uuid', $lessonUuid)->first();
 
         if (
             ! $lesson
@@ -1170,7 +1170,7 @@ class StudentCourseLessonService extends BaseService
     public function deleteStudentAttachment(User $student, string $lessonUuid, string $attachmentUuid): void
     {
         /** @var Lesson|null $lesson */
-        $lesson = Lesson::where('uuid', $lessonUuid)->first();
+        $lesson = Lesson::with('course:id,status')->where('uuid', $lessonUuid)->first();
 
         if (
             ! $lesson

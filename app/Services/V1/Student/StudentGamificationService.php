@@ -1568,13 +1568,21 @@ class StudentGamificationService extends BaseService
             ? StudentProfile::whereIn('student_id', $topStudentIds)->get()->keyBy('student_id')
             : collect();
 
-        $metricsMap = $this->leagueRulesService->computeMetricsForStudents(
+        $computeTopMetrics = fn (): array => $this->leagueRulesService->computeMetricsForStudents(
             $topStudentIds,
             null,
             null,
             $republicLeague->starts_at,
             $republicLeague->ends_at
         );
+
+        $metricsMap = (app()->runningUnitTests() || empty($topStudentIds))
+            ? $computeTopMetrics()
+            : Cache::flexible(
+                "republic_league:top100_metrics:v1:{$republicLeague->id}:".md5(implode(',', $topStudentIds)),
+                [60, 180],
+                $computeTopMetrics
+            );
 
         $leaderboard = [];
         foreach ($topRows as $row) {
@@ -1935,9 +1943,9 @@ class StudentGamificationService extends BaseService
         $cacheTtl = $republicLeague->isConcluded() ? 86400 : 120;
         $rows = app()->runningUnitTests()
             ? $computeScorers()
-            : Cache::remember(
+            : Cache::flexible(
                 "republic_league:standings:v1:{$republicLeague->id}",
-                now()->addSeconds($cacheTtl),
+                [$cacheTtl, $cacheTtl * 3],
                 $computeScorers
             );
 
