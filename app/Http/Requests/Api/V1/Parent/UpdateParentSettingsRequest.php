@@ -20,10 +20,12 @@ class UpdateParentSettingsRequest extends FormRequest
             $payload['name'] = trim(strip_tags((string) $this->input('name')));
         }
         if ($this->has('phone')) {
-            $payload['phone'] = trim((string) $this->input('phone'));
+            $rawPhone = trim((string) ($this->input('phone') ?? ''));
+            $payload['phone'] = $rawPhone !== '' ? $rawPhone : null;
         }
         if ($this->has('email')) {
-            $payload['email'] = strtolower(trim((string) $this->input('email')));
+            $rawEmail = strtolower(trim((string) ($this->input('email') ?? '')));
+            $payload['email'] = $rawEmail !== '' ? $rawEmail : null;
         }
         if ($this->has('emergency_phone') || $this->has('emergencyPhone')) {
             $raw = $this->input('emergency_phone', $this->input('emergencyPhone'));
@@ -61,12 +63,12 @@ class UpdateParentSettingsRequest extends FormRequest
 
         return [
             'name' => ['sometimes', 'required', 'string', 'min:2', 'max:120'],
-            'phone' => ['sometimes', 'nullable', 'string', 'max:30'],
+            'phone' => ['sometimes', 'nullable', 'string', 'max:30', Rule::unique('users', 'phone')->ignore($userId)],
             'email' => [
                 'sometimes',
-                'required',
+                'nullable',
                 'string',
-                'email:rfc',
+                'email:rfc,filter',
                 'max:150',
                 Rule::unique('users', 'email')->ignore($userId),
             ],
@@ -75,6 +77,34 @@ class UpdateParentSettingsRequest extends FormRequest
             'notify_achievements_certificates' => ['sometimes', 'boolean'],
             'preferred_lang' => ['sometimes', 'string', 'in:ar,en'],
             'preferred_theme' => ['sometimes', 'string', 'in:light,dark,system'],
+        ];
+    }
+
+    public function withValidator($validator): void
+    {
+        $validator->after(function ($validator): void {
+            if (! $this->has('email') && ! $this->has('phone')) {
+                return;
+            }
+
+            $user = $this->user();
+            $resultingEmail = $this->has('email') ? $this->input('email') : $user?->email;
+            $resultingPhone = $this->has('phone') ? $this->input('phone') : $user?->phone;
+
+            if (blank($resultingEmail) && blank($resultingPhone)) {
+                $message = __('messages.validation_friendly.contact_method_required');
+                $validator->errors()->add('email', $message);
+                $validator->errors()->add('phone', $message);
+            }
+        });
+    }
+
+    public function messages(): array
+    {
+        return [
+            'email.unique' => __('messages.validation_friendly.email_cannot_be_used'),
+            'email.email' => __('messages.validation_friendly.email_invalid_format'),
+            'phone.unique' => __('messages.validation_friendly.phone_cannot_be_used'),
         ];
     }
 }

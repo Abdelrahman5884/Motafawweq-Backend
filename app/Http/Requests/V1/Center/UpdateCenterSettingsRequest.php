@@ -10,11 +10,21 @@ class UpdateCenterSettingsRequest extends BaseApiRequest
 {
     public function rules(): array
     {
+        $userId = $this->user()?->id;
+
         return [
             'name_ar' => ['sometimes', 'string', 'min:2', 'max:180'],
             'name_en' => ['nullable', 'string', 'max:180'],
             'manager_name' => ['sometimes', 'nullable', 'string', 'min:2', 'max:150'],
-            'phone' => ['nullable', 'string', 'max:40'],
+            'email' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'email:rfc,filter',
+                'max:255',
+                Rule::unique('users', 'email')->ignore($userId),
+            ],
+            'phone' => ['nullable', 'string', 'max:40', Rule::unique('users', 'phone')->ignore($userId)],
             'address_ar' => ['nullable', 'string', 'max:255'],
             'address_en' => ['nullable', 'string', 'max:255'],
             'working_hours' => ['nullable', 'string', 'max:120'],
@@ -68,8 +78,44 @@ class UpdateCenterSettingsRequest extends BaseApiRequest
                 $merged[$snake] = $this->input($camel);
             }
         }
+        if ($this->has('email')) {
+            $rawEmail = strtolower(trim((string) ($this->input('email') ?? '')));
+            $merged['email'] = $rawEmail !== '' ? $rawEmail : null;
+        }
+        if ($this->has('phone') || isset($merged['phone'])) {
+            $rawPhone = trim((string) (($merged['phone'] ?? $this->input('phone')) ?? ''));
+            $merged['phone'] = $rawPhone !== '' ? $rawPhone : null;
+        }
         if (! empty($merged)) {
             $this->merge($merged);
         }
+    }
+
+    public function withValidator($validator): void
+    {
+        $validator->after(function ($validator): void {
+            if (! $this->has('email') && ! $this->has('phone')) {
+                return;
+            }
+
+            $user = $this->user();
+            $resultingEmail = $this->has('email') ? $this->input('email') : $user?->email;
+            $resultingPhone = $this->has('phone') ? $this->input('phone') : $user?->phone;
+
+            if (blank($resultingEmail) && blank($resultingPhone)) {
+                $message = __('messages.validation_friendly.contact_method_required');
+                $validator->errors()->add('email', $message);
+                $validator->errors()->add('phone', $message);
+            }
+        });
+    }
+
+    public function messages(): array
+    {
+        return [
+            'email.unique' => __('messages.validation_friendly.email_cannot_be_used'),
+            'email.email' => __('messages.validation_friendly.email_invalid_format'),
+            'phone.unique' => __('messages.validation_friendly.phone_cannot_be_used'),
+        ];
     }
 }

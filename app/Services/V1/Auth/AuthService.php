@@ -518,7 +518,12 @@ class AuthService extends BaseService
      */
     public function updateProfile(User $user, array $data): User
     {
-        $allowed = array_intersect_key($data, array_flip(['name', 'phone', 'avatar']));
+        $allowed = array_intersect_key($data, array_flip(['name', 'email', 'phone', 'avatar']));
+
+        if (array_key_exists('email', $allowed)) {
+            $cleanEmail = is_string($allowed['email']) ? strtolower(trim($allowed['email'])) : '';
+            $allowed['email'] = $cleanEmail !== '' ? $cleanEmail : null;
+        }
 
         // SECURITY (M-1): Prevent users from assigning another user's local /storage/avatars/ path
         if (isset($allowed['avatar']) && is_string($allowed['avatar'])) {

@@ -502,5 +502,8 @@ return [
         'join_code_regex' => 'The join code may only contain English letters, numbers, hyphens, or underscores (e.g. GRP-7492).',
         'phone_cannot_be_used' => 'Unable to save the provided phone number. Please verify it or try another number.',
         'phone_invalid_format' => 'The phone number format is invalid.',
+        'email_cannot_be_used' => 'This email address is already registered to another account.',
+        'email_invalid_format' => 'Please enter a valid email address.',
+        'contact_method_required' => 'You must keep at least a phone number or an email address on your account.',
     ],
 ];

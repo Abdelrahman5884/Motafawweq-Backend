@@ -584,26 +584,34 @@ class ParentPortalService extends BaseService
                     $userUpdates['phone'] = $normalizedPhone;
                 }
             }
-            if (array_key_exists('email', $data) && $data['email'] !== $parent->email) {
-                $userUpdates['email'] = $data['email'];
-                $emailChanged = true;
+            if (array_key_exists('email', $data)) {
+                $cleanEmail = is_string($data['email']) ? strtolower(trim($data['email'])) : '';
+                $normalizedEmail = $cleanEmail !== '' ? $cleanEmail : null;
+                if ($normalizedEmail !== $parent->email) {
+                    $userUpdates['email'] = $normalizedEmail;
+                    $emailChanged = true;
+                }
             }
             if ($userUpdates !== []) {
                 $parent->fill($userUpdates)->save();
-                if ($emailChanged && config('auth_security.require_email_verification', false)) {
-                    $parent->forceFill(['email_verified_at' => null])->save();
-                    try {
-                        $code = app(OtpService::class)->generate(
-                            $parent,
-                            VerificationCodeType::EMAIL_VERIFICATION,
-                            request()?->ip()
-                        );
-                        $parent->notify(new VerifyEmailOtpNotification(
-                            $code,
-                            (int) config('auth_security.otp.ttl_minutes', 10)
-                        ));
-                    } catch (\Throwable) {
-                        // Mail delivery failure must not roll back the settings update
+                if ($emailChanged && filled($parent->email)) {
+                    if (config('auth_security.require_email_verification', false)) {
+                        $parent->forceFill(['email_verified_at' => null])->save();
+                        try {
+                            $code = app(OtpService::class)->generate(
+                                $parent,
+                                VerificationCodeType::EMAIL_VERIFICATION,
+                                request()?->ip()
+                            );
+                            $parent->notify(new VerifyEmailOtpNotification(
+                                $code,
+                                (int) config('auth_security.otp.ttl_minutes', 10)
+                            ));
+                        } catch (\Throwable) {
+                            // Mail delivery failure must not roll back the settings update
+                        }
+                    } elseif ($parent->email_verified_at === null) {
+                        $parent->forceFill(['email_verified_at' => now()])->save();
                     }
                 }
                 $changedFields = array_merge($changedFields, array_keys($userUpdates));

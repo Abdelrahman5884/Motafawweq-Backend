@@ -13,6 +13,28 @@ class UpdateTeacherSettingsRequest extends BaseApiRequest
         return (bool) $this->user()?->isTeacher();
     }
 
+    protected function prepareForValidation(): void
+    {
+        parent::prepareForValidation();
+
+        $merged = [];
+        if ($this->has('email')) {
+            $rawEmail = strtolower(trim((string) ($this->input('email') ?? '')));
+            $merged['email'] = $rawEmail !== '' ? $rawEmail : null;
+        }
+        if ($this->has('phone')) {
+            $rawPhone = trim((string) ($this->input('phone') ?? ''));
+            $merged['phone'] = $rawPhone !== '' ? $rawPhone : null;
+        }
+        if ($this->has('whatsapp_phone')) {
+            $rawWhatsapp = trim((string) ($this->input('whatsapp_phone') ?? ''));
+            $merged['whatsapp_phone'] = $rawWhatsapp !== '' ? $rawWhatsapp : null;
+        }
+        if (! empty($merged)) {
+            $this->merge($merged);
+        }
+    }
+
     public function rules(): array
     {
         $userId = $this->user()?->id;
@@ -38,13 +60,13 @@ class UpdateTeacherSettingsRequest extends BaseApiRequest
             'bio_en' => ['sometimes', 'nullable', 'string', 'max:3000'],
             'email' => [
                 'sometimes',
-                'required',
+                'nullable',
                 'string',
-                'email:rfc',
+                'email:rfc,filter',
                 'max:255',
                 Rule::unique('users', 'email')->ignore($userId),
             ],
-            'phone' => ['sometimes', 'nullable', 'string', 'max:30', 'regex:/^[0-9+\-\s()]{7,30}$/'],
+            'phone' => ['sometimes', 'nullable', 'string', 'max:30', 'regex:/^[0-9+\-\s()]{7,30}$/', Rule::unique('users', 'phone')->ignore($userId)],
             'whatsapp_phone' => ['sometimes', 'nullable', 'string', 'max:30', 'regex:/^[0-9+\-\s()]{7,30}$/'],
             'avatar' => ['sometimes', 'nullable', 'string', 'max:3000000'], // URL or base64 data URI up to ~2MB
 
@@ -69,6 +91,37 @@ class UpdateTeacherSettingsRequest extends BaseApiRequest
             'preferred_theme' => ['sometimes', 'string', Rule::in(['light', 'dark'])],
             'preferredLang' => ['sometimes', 'string', Rule::in(['ar', 'en'])],
             'preferred_lang' => ['sometimes', 'string', Rule::in(['ar', 'en'])],
+        ];
+    }
+
+    public function withValidator($validator): void
+    {
+        $validator->after(function ($validator): void {
+            if (! $this->has('email') && ! $this->has('phone') && ! $this->has('whatsapp_phone')) {
+                return;
+            }
+
+            $user = $this->user();
+            $resultingEmail = $this->has('email') ? $this->input('email') : $user?->email;
+            $resultingPhone = ($this->has('phone') || $this->has('whatsapp_phone'))
+                ? ($this->input('phone') ?? $this->input('whatsapp_phone'))
+                : $user?->phone;
+
+            if (blank($resultingEmail) && blank($resultingPhone)) {
+                $message = __('messages.validation_friendly.contact_method_required');
+                $validator->errors()->add('email', $message);
+                $validator->errors()->add('phone', $message);
+            }
+        });
+    }
+
+    public function messages(): array
+    {
+        return [
+            'email.unique' => __('messages.validation_friendly.email_cannot_be_used'),
+            'email.email' => __('messages.validation_friendly.email_invalid_format'),
+            'phone.unique' => __('messages.validation_friendly.phone_cannot_be_used'),
+            'phone.regex' => __('messages.validation_friendly.phone_invalid_format'),
         ];
     }
 }

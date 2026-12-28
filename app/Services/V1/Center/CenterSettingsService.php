@@ -4,6 +4,7 @@ namespace App\Services\V1\Center;
 
 use App\Enums\CenterPlanTier;
 use App\Enums\CenterRefundPolicy;
+use App\Enums\VerificationCodeType;
 use App\Models\CenterAnnouncement;
 use App\Models\CenterBackup;
 use App\Models\CenterBranch;
@@ -19,8 +20,10 @@ use App\Models\GroupEnrollment;
 use App\Models\StoredFile;
 use App\Models\StudyGroup;
 use App\Models\User;
+use App\Notifications\Auth\VerifyEmailOtpNotification;
 use App\Services\BaseService;
 use App\Services\StorageService;
+use App\Services\V1\Auth\OtpService;
 use finfo;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\UploadedFile;
@@ -74,6 +77,15 @@ class CenterSettingsService extends BaseService
                 $managerName = trim(strip_tags((string) ($data['manager_name'] ?? $data['managerName'] ?? '')));
                 if ($managerName !== '') {
                     $userUpdates['name'] = $managerName;
+                }
+            }
+            $emailChanged = false;
+            if (array_key_exists('email', $data)) {
+                $cleanEmail = is_string($data['email']) ? strtolower(trim($data['email'])) : '';
+                $normalizedEmail = $cleanEmail !== '' ? $cleanEmail : null;
+                if ($normalizedEmail !== $center->email) {
+                    $userUpdates['email'] = $normalizedEmail;
+                    $emailChanged = true;
                 }
             }
             if (array_key_exists('phone', $data) || array_key_exists('centerPhone', $data)) {
@@ -139,6 +151,23 @@ class CenterSettingsService extends BaseService
 
             if (! empty($userUpdates)) {
                 $center->update($userUpdates);
+                if ($emailChanged && filled($center->email)) {
+                    if (config('auth_security.require_email_verification', false)) {
+                        $center->forceFill(['email_verified_at' => null])->save();
+                        try {
+                            $code = app(OtpService::class)->generate(
+                                $center,
+                                VerificationCodeType::EMAIL_VERIFICATION,
+                                request()?->ip()
+                            );
+                            $center->notify(new VerifyEmailOtpNotification($code, (int) config('auth_security.otp.ttl_minutes', 10)));
+                        } catch (Throwable) {
+                            // Mail delivery failure must not roll back the profile update
+                        }
+                    } elseif ($center->email_verified_at === null) {
+                        $center->forceFill(['email_verified_at' => now()])->save();
+                    }
+                }
             }
 
             if (! empty($payload)) {
@@ -756,7 +785,7 @@ class CenterSettingsService extends BaseService
             'centerNameEn' => $p->name_en ?: $p->name_ar,
             'managerName' => $owner?->name ?? '',
             'email' => $owner?->email ?? '',
-            'emailVerified' => ! config('auth_security.require_email_verification', false) || (bool) ($owner?->email_verified_at !== null),
+            'emailVerified' => filled($owner?->email) && (! config('auth_security.require_email_verification', false) || (bool) ($owner?->email_verified_at !== null)),
             'phone' => $p->phone ?? $owner?->phone ?? '',
             'centerPhone' => $p->phone ?? $owner?->phone ?? '',
             'addressAr' => $p->address_ar ?? '',

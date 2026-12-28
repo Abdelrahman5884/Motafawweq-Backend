@@ -3,12 +3,15 @@
 namespace App\Services\V1\Student;
 
 use App\Enums\StageType;
+use App\Enums\VerificationCodeType;
 use App\Models\StoredFile;
 use App\Models\StudentProfile;
 use App\Models\User;
+use App\Notifications\Auth\VerifyEmailOtpNotification;
 use App\Repositories\Contracts\UserRepositoryInterface;
 use App\Services\BaseService;
 use App\Services\StorageService;
+use App\Services\V1\Auth\OtpService;
 use finfo;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -90,6 +93,16 @@ class StudentProfileService extends BaseService
                 }
             }
 
+            $emailChanged = false;
+            if (array_key_exists('email', $data)) {
+                $cleanEmail = is_string($data['email']) ? strtolower(trim($data['email'])) : '';
+                $normalizedEmail = $cleanEmail !== '' ? $cleanEmail : null;
+                if ($normalizedEmail !== $student->email) {
+                    $userUpdates['email'] = $normalizedEmail;
+                    $emailChanged = true;
+                }
+            }
+
             if (array_key_exists('phone', $data)) {
                 $cleanPhone = is_string($data['phone']) ? trim(strip_tags($data['phone'])) : '';
                 $userUpdates['phone'] = $cleanPhone !== '' ? $cleanPhone : null;
@@ -116,6 +129,24 @@ class StudentProfileService extends BaseService
 
             if (! empty($userUpdates)) {
                 $student->update($userUpdates);
+
+                if ($emailChanged && filled($student->email)) {
+                    if (config('auth_security.require_email_verification', false)) {
+                        $student->forceFill(['email_verified_at' => null])->save();
+                        try {
+                            $code = app(OtpService::class)->generate(
+                                $student,
+                                VerificationCodeType::EMAIL_VERIFICATION,
+                                request()?->ip()
+                            );
+                            $student->notify(new VerifyEmailOtpNotification($code, (int) config('auth_security.otp.ttl_minutes', 10)));
+                        } catch (Throwable) {
+                            // Mail delivery failure must not roll back the profile update
+                        }
+                    } elseif ($student->email_verified_at === null) {
+                        $student->forceFill(['email_verified_at' => now()])->save();
+                    }
+                }
             }
 
             $profile = StudentProfile::firstOrCreate(
@@ -368,7 +399,7 @@ class StudentProfileService extends BaseService
             'id' => $student->id,
             'name' => $student->name,
             'email' => $student->email,
-            'emailVerified' => ! config('auth_security.require_email_verification', false) || $student->email_verified_at !== null,
+            'emailVerified' => filled($student->email) && (! config('auth_security.require_email_verification', false) || $student->email_verified_at !== null),
             'phone' => $student->phone,
             'avatar' => $student->avatar ?: null,
             'studentCode' => $student->student_code,

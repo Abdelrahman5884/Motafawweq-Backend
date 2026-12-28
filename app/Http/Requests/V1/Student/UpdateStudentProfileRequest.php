@@ -19,6 +19,11 @@ class UpdateStudentProfileRequest extends BaseApiRequest
 
         $merged = [];
 
+        if ($this->has('email')) {
+            $rawEmail = strtolower(trim((string) ($this->input('email') ?? '')));
+            $merged['email'] = $rawEmail !== '' ? $rawEmail : null;
+        }
+
         if ($this->has('phone')) {
             $rawPhone = trim((string) ($this->input('phone') ?? ''));
             $merged['phone'] = $rawPhone !== '' ? $rawPhone : null;
@@ -112,6 +117,14 @@ class UpdateStudentProfileRequest extends BaseApiRequest
 
         return [
             'name' => ['sometimes', 'required', 'string', 'min:2', 'max:120'],
+            'email' => [
+                'sometimes',
+                'nullable',
+                'string',
+                'email:rfc,filter',
+                'max:255',
+                Rule::unique('users', 'email')->ignore($userId),
+            ],
             'phone' => [
                 'nullable',
                 'string',
@@ -152,6 +165,25 @@ class UpdateStudentProfileRequest extends BaseApiRequest
         ];
     }
 
+    public function withValidator($validator): void
+    {
+        $validator->after(function ($validator): void {
+            if (! $this->has('email') && ! $this->has('phone')) {
+                return;
+            }
+
+            $user = $this->user();
+            $resultingEmail = $this->has('email') ? $this->input('email') : $user?->email;
+            $resultingPhone = $this->has('phone') ? $this->input('phone') : $user?->phone;
+
+            if (blank($resultingEmail) && blank($resultingPhone)) {
+                $message = __('messages.validation_friendly.contact_method_required');
+                $validator->errors()->add('email', $message);
+                $validator->errors()->add('phone', $message);
+            }
+        });
+    }
+
     /**
      * Use a generic non-enumerating error for phone uniqueness so authenticated users
      * cannot probe whether another account owns a phone number.
@@ -161,6 +193,8 @@ class UpdateStudentProfileRequest extends BaseApiRequest
     public function messages(): array
     {
         return [
+            'email.unique' => __('messages.validation_friendly.email_cannot_be_used'),
+            'email.email' => __('messages.validation_friendly.email_invalid_format'),
             'phone.unique' => __('messages.validation_friendly.phone_cannot_be_used'),
             'phone.regex' => __('messages.validation_friendly.phone_invalid_format'),
             'parent_phone.regex' => __('messages.validation_friendly.phone_invalid_format'),

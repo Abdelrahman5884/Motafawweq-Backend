@@ -82,9 +82,10 @@ class TeacherSettingsService extends BaseService
 
             $emailChanged = false;
             if (array_key_exists('email', $data)) {
-                $email = strtolower(trim((string) $data['email']));
-                if ($email !== '' && $email !== $teacher->email) {
-                    $userUpdates['email'] = $email;
+                $cleanEmail = is_string($data['email']) ? strtolower(trim($data['email'])) : '';
+                $normalizedEmail = $cleanEmail !== '' ? $cleanEmail : null;
+                if ($normalizedEmail !== $teacher->email) {
+                    $userUpdates['email'] = $normalizedEmail;
                     $emailChanged = true;
                 }
             }
@@ -133,18 +134,22 @@ class TeacherSettingsService extends BaseService
 
             if (! empty($userUpdates)) {
                 $teacher->update($userUpdates);
-                if ($emailChanged && config('auth_security.require_email_verification', false)) {
-                    // Security: changing email invalidates previous verification only when OTP verification is active
-                    $teacher->forceFill(['email_verified_at' => null])->save();
-                    try {
-                        $code = app(OtpService::class)->generate(
-                            $teacher,
-                            VerificationCodeType::EMAIL_VERIFICATION,
-                            request()?->ip()
-                        );
-                        $teacher->notify(new VerifyEmailOtpNotification($code, (int) config('auth_security.otp.ttl_minutes', 10)));
-                    } catch (Throwable) {
-                        // Mail delivery failure must not roll back the profile update
+                if ($emailChanged && filled($teacher->email)) {
+                    if (config('auth_security.require_email_verification', false)) {
+                        // Security: changing email invalidates previous verification only when OTP verification is active
+                        $teacher->forceFill(['email_verified_at' => null])->save();
+                        try {
+                            $code = app(OtpService::class)->generate(
+                                $teacher,
+                                VerificationCodeType::EMAIL_VERIFICATION,
+                                request()?->ip()
+                            );
+                            $teacher->notify(new VerifyEmailOtpNotification($code, (int) config('auth_security.otp.ttl_minutes', 10)));
+                        } catch (Throwable) {
+                            // Mail delivery failure must not roll back the profile update
+                        }
+                    } elseif ($teacher->email_verified_at === null) {
+                        $teacher->forceFill(['email_verified_at' => now()])->save();
                     }
                 }
             }

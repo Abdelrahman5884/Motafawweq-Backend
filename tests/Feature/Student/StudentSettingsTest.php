@@ -144,6 +144,58 @@ class StudentSettingsTest extends TestCase
             ->assertJsonPath('data.phone', null);
     }
 
+    public function test_phone_only_student_can_add_change_and_clear_email_while_requiring_one_contact(): void
+    {
+        $other = $this->createStudent([
+            'email' => 'taken@motafawweq.me',
+            'phone' => '01055556666',
+        ]);
+        $student = $this->createStudent([
+            'email' => null,
+            'phone' => '01004732940',
+        ]);
+
+        Sanctum::actingAs($student, [TokenType::ACCESS->value]);
+
+        // Phone-only student sees null email and emailVerified=false
+        $this->getJson('/api/v1/student/profile')
+            ->assertOk()
+            ->assertJsonPath('data.email', null)
+            ->assertJsonPath('data.emailVerified', false);
+
+        // Cannot clear phone when email is empty (must keep at least one contact)
+        $this->putJson('/api/v1/student/profile', [
+            'phone' => '',
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['email', 'phone']);
+
+        // Cannot claim another user's email
+        $this->putJson('/api/v1/student/profile', [
+            'email' => $other->email,
+        ])->assertStatus(422)
+            ->assertJsonValidationErrors(['email']);
+
+        // Can add a brand new email
+        $this->putJson('/api/v1/student/profile', [
+            'email' => '  Abdelrahman@Example.COM  ',
+        ])->assertOk()
+            ->assertJsonPath('data.email', 'abdelrahman@example.com')
+            ->assertJsonPath('data.emailVerified', true);
+
+        // Can change to another email
+        $this->putJson('/api/v1/student/profile', [
+            'email' => 'new.email@example.com',
+        ])->assertOk()
+            ->assertJsonPath('data.email', 'new.email@example.com');
+
+        // Can clear email back to null because phone is still set
+        $this->putJson('/api/v1/student/profile', [
+            'email' => '',
+        ])->assertOk()
+            ->assertJsonPath('data.email', null)
+            ->assertJsonPath('data.emailVerified', false);
+    }
+
     public function test_upload_and_delete_avatar_workflow_with_magic_byte_validation(): void
     {
         Storage::fake('public');
