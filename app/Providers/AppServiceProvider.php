@@ -79,13 +79,13 @@ class AppServiceProvider extends ServiceProvider
                 ->response($tooMany('messages.rate_limit_api'));
         });
 
-        // Login / register: 5 per minute per (email + IP), and 80 per minute per IP overall (school/center NAT friendly)
+        // Login / register: 5 per minute per (identifier + IP), and 80 per minute per IP overall (school/center NAT friendly)
         RateLimiter::for('auth', function (Request $request) use ($tooMany) {
-            $email = strtolower((string) $request->input('email'));
+            $identifier = strtolower(trim((string) ($request->input('email') ?: $request->input('phone'))));
             $response = $tooMany('messages.rate_limit_auth');
 
             return [
-                Limit::perMinute(5)->by('auth:'.$email.'|'.$request->ip())->response($response),
+                Limit::perMinute(5)->by('auth:'.$identifier.'|'.$request->ip())->response($response),
                 Limit::perMinute(80)->by('auth-ip:'.$request->ip())->response($response),
             ];
         });

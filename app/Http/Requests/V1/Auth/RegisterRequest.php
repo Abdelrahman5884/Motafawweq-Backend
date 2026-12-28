@@ -12,11 +12,11 @@ class RegisterRequest extends BaseApiRequest
     {
         return [
             'name' => ['required', 'string', 'min:3', 'max:100', 'regex:/^[\p{Arabic}\p{L}\s\'.-]+$/u'],
-            'email' => ['required', 'string', 'email:rfc,filter', 'max:255', 'unique:users,email'],
+            'email' => ['required_without:phone', 'nullable', 'string', 'email:rfc,filter', 'max:255', 'unique:users,email'],
             'password' => ['required', 'string', 'confirmed', 'max:128', Password::defaults()],
             // SECURITY: admin can never be self-assigned
             'role' => ['nullable', 'string', Rule::in(config('auth_security.self_registration_roles'))],
-            'phone' => ['nullable', 'string', 'regex:/^\+?[0-9]{8,15}$/', 'unique:users,phone'],
+            'phone' => ['required_without:email', 'nullable', 'string', 'regex:/^\+?[0-9]{8,15}$/', 'unique:users,phone'],
             'student_code' => ['required_if:role,parent', 'nullable', 'string', 'max:20'],
             'center_name' => ['nullable', 'string', 'min:2', 'max:180'],
             'governorate' => ['nullable', 'string', 'max:120'],
@@ -44,8 +44,9 @@ class RegisterRequest extends BaseApiRequest
             return $cleaned !== '' ? $cleaned : null;
         };
 
-        if ($this->filled('email')) {
-            $this->merge(['email' => strtolower(trim((string) $this->input('email')))]);
+        if ($this->has('email')) {
+            $cleanEmail = strtolower(trim((string) $this->input('email')));
+            $this->merge(['email' => $cleanEmail !== '' ? $cleanEmail : null]);
         }
 
         if ($this->has('phone')) {

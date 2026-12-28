@@ -90,16 +90,20 @@ class AuthService extends BaseService
                 ? $this->userRepository->generateUniqueStudentCode()
                 : null;
 
+            $rawEmail = isset($data['email']) ? strtolower(trim((string) $data['email'])) : '';
+            $resolvedEmail = $rawEmail !== '' ? $rawEmail : null;
+            $requiresEmailVerification = config('auth_security.require_email_verification', false) && $resolvedEmail !== null;
+
             /** @var User $user */
             $user = $this->userRepository->forceCreate([
                 'name' => $data['name'],
-                'email' => strtolower(trim($data['email'])),
+                'email' => $resolvedEmail,
                 'password' => $data['password'], // hashed by the model cast
                 'phone' => $data['phone'] ?? null,
                 'role' => $role->value,
                 'student_code' => $studentCode,
                 'status' => $status->value,
-                'email_verified_at' => config('auth_security.require_email_verification', false) ? null : now(),
+                'email_verified_at' => $requiresEmailVerification ? null : now(),
                 'password_changed_at' => now(),
             ]);
 
@@ -216,13 +220,13 @@ class AuthService extends BaseService
             }
 
             $tokens = $this->tokenService->issuePair($user, $ip, $userAgent);
-            $this->loginHistory->record($user, $user->email, LoginStatus::SUCCESS, $ip, $userAgent);
+            $this->loginHistory->record($user, $user->email ?: $user->phone, LoginStatus::SUCCESS, $ip, $userAgent);
 
             return [$user, $tokens];
         });
 
-        // Outside the transaction: only dispatch email OTP if email verification is enabled
-        if (config('auth_security.require_email_verification', false)) {
+        // Outside the transaction: only dispatch email OTP if email verification is enabled and user provided an email
+        if (config('auth_security.require_email_verification', false) && filled($user->email)) {
             $code = $this->otpService->generate($user, VerificationCodeType::EMAIL_VERIFICATION, $ip);
             $this->safeNotify($user, new VerifyEmailOtpNotification($code, (int) config('auth_security.otp.ttl_minutes')));
         }
@@ -237,11 +241,12 @@ class AuthService extends BaseService
         if (in_array($role, [UserRole::TEACHER, UserRole::CENTER], true)) {
             $roleLabelAr = $role === UserRole::CENTER ? 'سنتر تعليمي جديد' : 'معلم جديد';
             $roleLabelEn = $role === UserRole::CENTER ? 'New Educational Center' : 'New Teacher';
+            $contactInfo = $user->email ?: ($user->phone ?: '—');
             app(AdminNotificationService::class)->notifyAllAdmins(AdminNotificationType::NEW_USER_REGISTERED, [
                 'title_ar' => "تسجيل {$roleLabelAr}: {$user->name}",
                 'title_en' => "{$roleLabelEn} Registered: {$user->name}",
-                'body_ar' => "انضم {$roleLabelAr} «{$user->name}» ({$user->email}) إلى المنصة — يمكنك مراجعة الحساب والتوثيق من إدارة المستخدمين.",
-                'body_en' => "{$roleLabelEn} \"{$user->name}\" ({$user->email}) joined the platform — review account & KYC from Users Management.",
+                'body_ar' => "انضم {$roleLabelAr} «{$user->name}» ({$contactInfo}) إلى المنصة — يمكنك مراجعة الحساب والتوثيق من إدارة المستخدمين.",
+                'body_en' => "{$roleLabelEn} \"{$user->name}\" ({$contactInfo}) joined the platform — review account & KYC from Users Management.",
                 'action_url' => '/admin/dashboard?tab=users',
                 'actor_name' => $user->name,
                 'metadata' => ['userId' => $user->id, 'role' => $role->value, 'status' => $status->value],
@@ -261,21 +266,21 @@ class AuthService extends BaseService
      */
     public function login(string $email, string $password, ?string $ip, ?string $userAgent): array
     {
-        $email = strtolower(trim($email));
-        $user = $this->userRepository->findByEmail($email);
+        $identifier = str_contains($email, '@') ? strtolower(trim($email)) : trim($email);
+        $user = $this->userRepository->findByIdentifier($identifier);
 
-        // 1) Unknown email: burn the same CPU time as a real check, answer generically
+        // 1) Unknown identifier: burn the same CPU time as a real check, answer generically
         if (! $user) {
             Hash::check($password, self::dummyHash());
-            $this->loginHistory->record(null, $email, LoginStatus::FAILED, $ip, $userAgent);
-            $this->logSecurityEvent('FAILED_LOGIN_UNKNOWN_EMAIL', ['email' => $email], 'warning');
+            $this->loginHistory->record(null, $identifier, LoginStatus::FAILED, $ip, $userAgent);
+            $this->logSecurityEvent('FAILED_LOGIN_UNKNOWN_IDENTIFIER', ['identifier' => $identifier], 'warning');
 
             throw AuthSecurityException::invalidCredentials();
         }
 
         // 2) Temporarily locked account
         if ($user->isLocked()) {
-            $this->loginHistory->record($user, $email, LoginStatus::LOCKED, $ip, $userAgent);
+            $this->loginHistory->record($user, $identifier, LoginStatus::LOCKED, $ip, $userAgent);
             throw AuthSecurityException::accountLocked((int) now()->diffInSeconds($user->locked_until));
         }
 
@@ -287,7 +292,7 @@ class AuthService extends BaseService
                 (int) config('auth_security.lockout.decay_minutes')
             );
 
-            $this->loginHistory->record($user, $email, LoginStatus::FAILED, $ip, $userAgent);
+            $this->loginHistory->record($user, $identifier, LoginStatus::FAILED, $ip, $userAgent);
             $this->logSecurityEvent($lockedNow ? 'ACCOUNT_LOCKED' : 'FAILED_LOGIN_ATTEMPT', [
                 'user_id' => $user->id,
             ], 'warning');
@@ -301,7 +306,7 @@ class AuthService extends BaseService
 
         // 4) Correct password but account suspended (checked AFTER password to avoid enumeration)
         if ($user->status === UserStatus::SUSPENDED) {
-            $this->loginHistory->record($user, $email, LoginStatus::BLOCKED, $ip, $userAgent);
+            $this->loginHistory->record($user, $identifier, LoginStatus::BLOCKED, $ip, $userAgent);
             $this->logSecurityEvent('BLOCKED_LOGIN_SUSPENDED_ACCOUNT', ['user_id' => $user->id], 'warning');
 
             throw AuthSecurityException::accountSuspended();
@@ -321,7 +326,7 @@ class AuthService extends BaseService
         }
 
         $this->userRepository->recordSuccessfulLogin($user, (string) $ip);
-        $this->loginHistory->record($user, $email, LoginStatus::SUCCESS, $ip, $userAgent);
+        $this->loginHistory->record($user, $identifier, LoginStatus::SUCCESS, $ip, $userAgent);
         $tokens = $this->tokenService->issuePair($user, $ip, $userAgent);
 
         if ($hadPreviousLogins && ! $knownDevice) {

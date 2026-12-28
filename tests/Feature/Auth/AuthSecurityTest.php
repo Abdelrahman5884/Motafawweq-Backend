@@ -154,6 +154,51 @@ class AuthSecurityTest extends TestCase
         $this->login('html@motafawweq.test', 'Ab1!xyz')->assertStatus(401);
     }
 
+    public function test_student_can_register_with_phone_only_and_login_with_phone(): void
+    {
+        $res = $this->postJson('/api/v1/auth/register', [
+            'name' => 'يوسف خالد',
+            'phone' => '010 9876 5432',
+            'password' => self::STRONG_PASSWORD,
+            'password_confirmation' => self::STRONG_PASSWORD,
+            'role' => 'student',
+            'grade' => '3rd Secondary (Thanawya Amma)',
+            'track' => 'علمي علوم',
+        ]);
+
+        $res->assertCreated()
+            ->assertJsonPath('data.user.phone', '01098765432')
+            ->assertJsonPath('data.user.email', null)
+            ->assertJsonPath('data.user.role', 'student')
+            ->assertJsonPath('data.user.email_verified', true);
+
+        // Second phone-only user also succeeds (multiple NULL emails allowed)
+        $this->postJson('/api/v1/auth/register', [
+            'name' => 'مريم سامي',
+            'phone' => '01122334455',
+            'password' => self::STRONG_PASSWORD,
+            'password_confirmation' => self::STRONG_PASSWORD,
+            'role' => 'student',
+        ])->assertCreated();
+
+        // Can log in with plain phone, spaced phone, Arabic digits, or +20 format
+        $this->login('01098765432', self::STRONG_PASSWORD)->assertOk();
+        $this->login('010 9876 5432', self::STRONG_PASSWORD)->assertOk();
+        $this->login('٠١٠٩٨٧٦٥٤٣٢', self::STRONG_PASSWORD)->assertOk();
+        $this->login('+201098765432', self::STRONG_PASSWORD)->assertOk();
+    }
+
+    public function test_register_requires_either_email_or_phone(): void
+    {
+        $this->postJson('/api/v1/auth/register', [
+            'name' => 'طالب بدون تواصل',
+            'email' => '',
+            'phone' => '',
+            'password' => self::STRONG_PASSWORD,
+            'password_confirmation' => self::STRONG_PASSWORD,
+        ])->assertStatus(422)->assertJsonValidationErrors(['email', 'phone']);
+    }
+
     /* ----------------------------------------------------------------- */
     /* Login, lockout, enumeration */
     /* ----------------------------------------------------------------- */

@@ -21,7 +21,7 @@ return [
     'rate_limit_refresh' => 'Too many token refresh requests. Please try again later.',
 
     // Auth Security Exceptions
-    'invalid_credentials' => 'Invalid email address or password.',
+    'invalid_credentials' => 'Invalid email/phone or password.',
     'account_locked' => 'Account is temporarily locked due to repeated failed login attempts. Try again in :minutes minute(s).',
     'account_suspended' => 'This account has been suspended. Please contact platform support.',
     'account_pending' => 'Your account is pending administrator review. You will be notified once activated.',

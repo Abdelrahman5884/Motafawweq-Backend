@@ -20,6 +20,45 @@ class UserRepository extends BaseRepository implements UserRepositoryInterface
         return $this->model->where('email', strtolower(trim($email)))->first();
     }
 
+    public function findByPhone(string $phone): ?User
+    {
+        $arabicDigits = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩', '۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹'];
+        $asciiDigits = ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+        $cleaned = preg_replace('/[\s\-().]+/', '', str_replace($arabicDigits, $asciiDigits, trim($phone))) ?? '';
+
+        if ($cleaned === '') {
+            return null;
+        }
+
+        $candidates = [$cleaned];
+
+        // Match Egyptian local (01xxxxxxxxx) and international (+201xxxxxxxxx / 201xxxxxxxxx) variants seamlessly
+        if (preg_match('/^01[0-2,5][0-9]{8}$/', $cleaned)) {
+            $candidates[] = '+2'.$cleaned;
+            $candidates[] = '2'.$cleaned;
+        } elseif (preg_match('/^\+?20(1[0-2,5][0-9]{8})$/', $cleaned, $m)) {
+            $candidates[] = '0'.$m[1];
+            $candidates[] = '+20'.$m[1];
+            $candidates[] = '20'.$m[1];
+        }
+
+        return $this->model->whereIn('phone', array_values(array_unique($candidates)))->first();
+    }
+
+    public function findByIdentifier(string $identifier): ?User
+    {
+        $trimmed = trim($identifier);
+        if ($trimmed === '') {
+            return null;
+        }
+
+        if (str_contains($trimmed, '@')) {
+            return $this->findByEmail($trimmed);
+        }
+
+        return $this->findByPhone($trimmed);
+    }
+
     public function findStudentByCode(string $code): ?User
     {
         $normalized = strtoupper(trim($code));

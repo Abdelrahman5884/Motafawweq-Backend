@@ -3,6 +3,7 @@
 return [
     'required' => 'The :attribute field is required.',
     'required_if' => 'The :attribute field is required when registering as :value.',
+    'required_without' => 'The :attribute field is required when :values is not provided.',
     'string' => 'The :attribute field must be a string.',
     'email' => 'Please provide a valid email address.',
     'unique' => 'This :attribute is already taken.',
@@ -31,10 +32,13 @@ return [
         ],
         'email' => [
             'unique' => 'This email address is already registered.',
+            'required_without' => 'Please enter either a phone number or an email address.',
+            'email_or_phone' => 'Please enter a valid email address or phone number.',
         ],
         'phone' => [
             'unique' => 'This phone number is already registered.',
             'regex' => 'Please enter a valid phone number.',
+            'required_without' => 'Please enter either a phone number or an email address.',
         ],
         'role' => [
             'in' => 'The selected role is not available for registration.',

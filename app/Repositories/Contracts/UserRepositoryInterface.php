@@ -13,6 +13,16 @@ interface UserRepositoryInterface extends BaseRepositoryInterface
     public function findByEmail(string $email): ?User;
 
     /**
+     * Find a user by their phone number.
+     */
+    public function findByPhone(string $phone): ?User;
+
+    /**
+     * Find a user by either email address or phone number.
+     */
+    public function findByIdentifier(string $identifier): ?User;
+
+    /**
      * Find a student user by their unique student code.
      */
     public function findStudentByCode(string $code): ?User;

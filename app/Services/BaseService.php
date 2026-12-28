@@ -51,6 +51,13 @@ abstract class BaseService
     protected function safeNotify(object $notifiable, Notification $notification): void
     {
         try {
+            if (method_exists($notification, 'via')) {
+                $channels = array_values((array) $notification->via($notifiable));
+                if ($channels === ['mail'] && blank($notifiable->email ?? null)) {
+                    return;
+                }
+            }
+
             $notifiable->notify($notification);
         } catch (Throwable $e) {
             Log::error('[NOTIFICATION-FAILED] '.get_class($notification), [
