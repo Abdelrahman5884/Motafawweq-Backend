@@ -324,4 +324,154 @@ class CenterGroupsRosterAndSmartAttendanceTest extends TestCase
             ->assertOk()
             ->assertJsonPath('data.resetCount', 1);
     }
+
+    public function test_scheduled_session_navigation_previous_session_visibility_and_per_session_fees(): void
+    {
+        $center = $this->createCenter(CenterPlanTier::PRO);
+        $otherCenter = $this->createCenter(CenterPlanTier::PRO);
+        Sanctum::actingAs($center, ['access']);
+
+        $roomId = $this->postJson('/api/v1/center/rooms', ['name_ar' => 'قاعة 2', 'capacity' => 30])->json('data.id');
+
+        $todayDay = strtolower(now()->format('l'));
+        $threeDaysAgoDay = strtolower(now()->subDays(3)->format('l'));
+
+        $group = $this->postJson('/api/v1/center/groups', [
+            'name_ar' => 'فيزياء 3 ثانوي',
+            'subject_ar' => 'الفيزياء',
+            'room_id' => $roomId,
+            'price_egp' => 150,
+            'max_students' => 30,
+            'schedule_slots' => [
+                ['day' => $todayDay, 'start_time' => '16:00', 'end_time' => '18:00', 'room_id' => $roomId],
+                ['day' => $threeDaysAgoDay, 'start_time' => '16:00', 'end_time' => '18:00', 'room_id' => $roomId],
+            ],
+        ])->assertStatus(201)->json('data');
+
+        $s1 = $this->postJson("/api/v1/center/groups/{$group['id']}/students", [
+            'name_ar' => 'أحمد محمود',
+            'phone' => '01011112222',
+        ])->assertStatus(201)->json('data');
+
+        $s2 = $this->postJson("/api/v1/center/groups/{$group['id']}/students", [
+            'name_ar' => 'مريم علي',
+            'phone' => '01033334444',
+        ])->assertStatus(201)->json('data');
+
+        // 1. Initial roster opens on today (scheduled day) and returns navigable scheduled sessions timeline
+        $initialRoster = $this->getJson("/api/v1/center/groups/{$group['id']}/roster")
+            ->assertOk()
+            ->json('data');
+
+        $todayDate = now()->toDateString();
+        $this->assertSame($todayDate, $initialRoster['activeSession']['date']);
+        $this->assertTrue($initialRoster['activeSession']['isScheduled']);
+        $this->assertTrue($initialRoster['activeSession']['isToday']);
+        $this->assertGreaterThanOrEqual(4, count($initialRoster['sessions']));
+
+        $prevDate = $initialRoster['sessions'][1]['date'];
+        $prevPrevDate = $initialRoster['sessions'][2]['date'];
+        $this->assertSame($prevDate, $initialRoster['activeSession']['previousSessionDate']);
+        $this->assertNull($initialRoster['activeSession']['nextSessionDate']);
+
+        // 2. Record Session N-2 (prevPrevDate): s1 present + paid 150, s2 absent + unpaid
+        $this->postJson("/api/v1/center/groups/{$group['id']}/attendance/toggle", [
+            'enrollment_id' => $s1['enrollmentId'],
+            'status' => 'present',
+            'date' => $prevPrevDate,
+        ])->assertOk();
+
+        $this->patchJson("/api/v1/center/groups/{$group['id']}/attendance/payment", [
+            'enrollment_id' => $s1['enrollmentId'],
+            'date' => $prevPrevDate,
+            'payment_status' => 'paid',
+        ])->assertOk()
+            ->assertJsonPath('data.sessionPaymentStatus', 'paid')
+            ->assertJsonPath('data.sessionPaidAmountEgp', 150)
+            ->assertJsonPath('data.attendanceStatus', 'present');
+
+        // 3. Record Session N-1 (prevDate): s1 absent + unpaid, s2 present + partial 80 EGP
+        $this->postJson("/api/v1/center/groups/{$group['id']}/attendance/toggle", [
+            'enrollment_id' => $s2['enrollmentId'],
+            'status' => 'present',
+            'date' => $prevDate,
+        ])->assertOk();
+
+        $this->patchJson("/api/v1/center/groups/{$group['id']}/attendance/payment", [
+            'enrollment_id' => $s2['enrollmentId'],
+            'date' => $prevDate,
+            'paid_amount_egp' => 80,
+        ])->assertOk()
+            ->assertJsonPath('data.sessionPaymentStatus', 'partial')
+            ->assertJsonPath('data.sessionPaidAmountEgp', 80)
+            ->assertJsonPath('data.attendanceStatus', 'present');
+
+        // 4. Record Today's session: s1 pays first (stays absent), then toggles present (stays paid!)
+        $this->patchJson("/api/v1/center/groups/{$group['id']}/attendance/payment", [
+            'enrollment_id' => $s1['enrollmentId'],
+            'date' => $todayDate,
+        ])->assertOk()
+            ->assertJsonPath('data.sessionPaymentStatus', 'paid')
+            ->assertJsonPath('data.sessionPaidAmountEgp', 150)
+            ->assertJsonPath('data.attendanceStatus', 'absent');
+
+        $this->postJson("/api/v1/center/groups/{$group['id']}/attendance/toggle", [
+            'enrollment_id' => $s1['enrollmentId'],
+            'status' => 'present',
+            'date' => $todayDate,
+        ])->assertOk();
+
+        // 5. Fetch Today's roster: verify today's statuses, fees, AND previous-session statuses (from prevDate)
+        $todayRoster = $this->getJson("/api/v1/center/groups/{$group['id']}/roster?date={$todayDate}")
+            ->assertOk()
+            ->json('data');
+
+        $this->assertSame(1, $todayRoster['stats']['presentCount']);
+        $this->assertSame(1, $todayRoster['stats']['absentCount']);
+        $this->assertSame(1, $todayRoster['stats']['paidCount']);
+        $this->assertSame(1, $todayRoster['stats']['unpaidCount']);
+        $this->assertEquals(150.0, (float) $todayRoster['stats']['collectedAmountEgp']);
+        $this->assertSame($prevDate, $todayRoster['stats']['prevSessionDate']);
+
+        $byId = collect($todayRoster['enrolled'])->keyBy('enrollmentId');
+        // s1: present & paid today, absent & unpaid in prevDate, present & paid in prevPrevDate
+        $this->assertSame('present', $byId[$s1['enrollmentId']]['todayStatus']);
+        $this->assertSame('paid', $byId[$s1['enrollmentId']]['sessionPaymentStatus']);
+        $this->assertEquals(150.0, (float) $byId[$s1['enrollmentId']]['sessionPaidAmountEgp']);
+        $this->assertSame('absent', $byId[$s1['enrollmentId']]['prevSessionStatus']);
+        $this->assertSame('unpaid', $byId[$s1['enrollmentId']]['prevSessionPaymentStatus']);
+        $this->assertSame('present', $byId[$s1['enrollmentId']]['recentSessions'][1]['status']);
+
+        // s2: absent & unpaid today, present & partial in prevDate
+        $this->assertSame('absent', $byId[$s2['enrollmentId']]['todayStatus']);
+        $this->assertSame('unpaid', $byId[$s2['enrollmentId']]['sessionPaymentStatus']);
+        $this->assertSame('present', $byId[$s2['enrollmentId']]['prevSessionStatus']);
+        $this->assertSame('partial', $byId[$s2['enrollmentId']]['prevSessionPaymentStatus']);
+
+        // 6. Navigate back to prevDate: verify prevDate's own attendance, fees, next/prev pointers, & prevPrevDate visibility
+        $prevRoster = $this->getJson("/api/v1/center/groups/{$group['id']}/roster?date={$prevDate}")
+            ->assertOk()
+            ->json('data');
+
+        $this->assertSame($prevDate, $prevRoster['activeSession']['date']);
+        $this->assertSame($todayDate, $prevRoster['activeSession']['nextSessionDate']);
+        $this->assertSame($prevPrevDate, $prevRoster['activeSession']['previousSessionDate']);
+        $this->assertSame(1, $prevRoster['stats']['presentCount']);
+        $this->assertSame(1, $prevRoster['stats']['partialCount']);
+        $this->assertEquals(80.0, (float) $prevRoster['stats']['collectedAmountEgp']);
+
+        $prevById = collect($prevRoster['enrolled'])->keyBy('enrollmentId');
+        $this->assertSame('present', $prevById[$s1['enrollmentId']]['prevSessionStatus']);
+        $this->assertSame('paid', $prevById[$s1['enrollmentId']]['prevSessionPaymentStatus']);
+        $this->assertSame('present', $prevById[$s2['enrollmentId']]['todayStatus']);
+        $this->assertSame('partial', $prevById[$s2['enrollmentId']]['sessionPaymentStatus']);
+
+        // 7. Cross-tenant check: another center cannot mutate session payment
+        Sanctum::actingAs($otherCenter, ['access']);
+        $this->patchJson("/api/v1/center/groups/{$group['id']}/attendance/payment", [
+            'enrollment_id' => $s1['enrollmentId'],
+            'date' => $todayDate,
+            'payment_status' => 'unpaid',
+        ])->assertStatus(403);
+    }
 }

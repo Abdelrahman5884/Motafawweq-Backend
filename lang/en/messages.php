@@ -322,6 +322,7 @@ return [
 
         'student_enrolled' => 'Student enrolled in group and barcode generated successfully.',
         'enrollment_payment_updated' => 'Student payment status updated successfully.',
+        'session_payment_updated' => 'Session fee payment updated successfully.',
         'student_card_fetched' => 'Smart student ID card generated successfully.',
         'attendance_records_fetched' => 'Live center attendance register retrieved successfully.',
         'absence_alert_sent' => 'Parent absence alert dispatched and logged successfully.',

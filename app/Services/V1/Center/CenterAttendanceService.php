@@ -189,6 +189,154 @@ class CenterAttendanceService extends BaseService
     }
 
     /**
+     * Update a student's per-session fee/payment status for a specific session date
+     * without overwriting their attendance status.
+     *
+     * @return array<string, mixed>
+     */
+    public function updateSessionPayment(
+        User $center,
+        string $groupUuid,
+        string $enrollmentUuid,
+        ?string $date = null,
+        ?string $paymentStatus = null,
+        ?float $paidAmountEgp = null,
+        ?string $notes = null
+    ): array {
+        $group = $this->groupService->findOwnedGroup($center, $groupUuid);
+
+        /** @var GroupEnrollment|null $enrollment */
+        $enrollment = GroupEnrollment::where('study_group_id', $group->id)
+            ->where('status', EnrollmentStatus::ENROLLED->value)
+            ->where('uuid', $enrollmentUuid)
+            ->with('student:id,name,phone,student_code,avatar')
+            ->first();
+
+        if (! $enrollment) {
+            throw (new ModelNotFoundException)->setModel(GroupEnrollment::class, [$enrollmentUuid]);
+        }
+
+        $targetDate = $date ? Carbon::parse($date)->toDateString() : now()->toDateString();
+        $session = $this->getOrCreateSession($center, $group, $targetDate);
+        $defaultFee = max(0.0, (float) $group->price_egp);
+
+        return $this->transaction(function () use ($center, $group, $session, $enrollment, $targetDate, $paymentStatus, $paidAmountEgp, $notes, $defaultFee) {
+            /** @var GroupAttendanceRecord|null $existing */
+            $existing = GroupAttendanceRecord::where('attendance_session_id', $session->id)
+                ->where('group_enrollment_id', $enrollment->id)
+                ->lockForUpdate()
+                ->first();
+
+            $currentPayStatus = $existing?->payment_status ?: 'unpaid';
+
+            if ($paymentStatus === null && $paidAmountEgp === null) {
+                $nextStatus = $currentPayStatus === 'paid' ? 'unpaid' : 'paid';
+                $nextAmount = $nextStatus === 'paid' ? $defaultFee : 0.0;
+            } elseif ($paymentStatus === null && $paidAmountEgp !== null) {
+                $cleanAmount = max(0.0, round($paidAmountEgp, 2));
+                if ($cleanAmount <= 0.0) {
+                    $nextStatus = 'unpaid';
+                    $nextAmount = 0.0;
+                } elseif ($defaultFee > 0 && $cleanAmount < $defaultFee) {
+                    $nextStatus = 'partial';
+                    $nextAmount = $cleanAmount;
+                } else {
+                    $nextStatus = 'paid';
+                    $nextAmount = $cleanAmount;
+                }
+            } elseif ($paymentStatus === 'unpaid') {
+                $nextStatus = 'unpaid';
+                $nextAmount = 0.0;
+            } elseif ($paymentStatus === 'partial') {
+                $cleanAmount = max(0.0, round($paidAmountEgp ?? 0.0, 2));
+                $nextStatus = $cleanAmount > 0 ? 'partial' : 'unpaid';
+                $nextAmount = $cleanAmount;
+            } else {
+                $nextStatus = 'paid';
+                $nextAmount = $paidAmountEgp !== null
+                    ? max(0.0, round($paidAmountEgp, 2))
+                    : $defaultFee;
+            }
+
+            $nextPaidAt = in_array($nextStatus, ['paid', 'partial'], true)
+                ? ($existing?->paid_at ?? now())
+                : null;
+
+            if ($existing) {
+                $existing->update([
+                    'payment_status' => $nextStatus,
+                    'paid_amount_egp' => $nextAmount,
+                    'paid_at' => $nextPaidAt,
+                    'notes' => $notes ?? $existing->notes,
+                ]);
+                $record = $existing->fresh();
+            } else {
+                $record = GroupAttendanceRecord::create([
+                    'attendance_session_id' => $session->id,
+                    'study_group_id' => $group->id,
+                    'group_enrollment_id' => $enrollment->id,
+                    'student_id' => $enrollment->student_id,
+                    'status' => AttendanceStatus::ABSENT,
+                    'payment_status' => $nextStatus,
+                    'paid_amount_egp' => $nextAmount,
+                    'paid_at' => $nextPaidAt,
+                    'recorded_method' => AttendanceRecordMethod::MANUAL_TOGGLE,
+                    'scanned_at' => null,
+                    'recorded_by' => $center->id,
+                    'notes' => $notes,
+                ]);
+            }
+
+            $session->recalculateSummary();
+
+            $totals = GroupAttendanceRecord::where('attendance_session_id', $session->id)
+                ->selectRaw("
+                    SUM(CASE WHEN payment_status = 'paid' THEN 1 ELSE 0 END) as paid_count,
+                    SUM(CASE WHEN payment_status = 'partial' THEN 1 ELSE 0 END) as partial_count,
+                    SUM(COALESCE(paid_amount_egp, 0)) as collected_amount_egp
+                ")
+                ->first();
+
+            $enrolledCount = (int) $session->total_enrolled;
+            $paidCount = (int) ($totals?->paid_count ?? 0);
+            $partialCount = (int) ($totals?->partial_count ?? 0);
+            $unpaidCount = max(0, $enrolledCount - $paidCount - $partialCount);
+            $collectedAmount = round((float) ($totals?->collected_amount_egp ?? 0.0), 2);
+
+            $this->logSecurityEvent('center.attendance.session_payment_updated', [
+                'group_uuid' => $group->uuid,
+                'session_uuid' => $session->uuid,
+                'session_date' => $targetDate,
+                'enrollment_uuid' => $enrollment->uuid,
+                'payment_status' => $nextStatus,
+                'paid_amount_egp' => $nextAmount,
+            ], 'info', $record);
+
+            $attendanceVal = $record->status instanceof AttendanceStatus
+                ? $record->status->value
+                : (string) $record->status;
+
+            return [
+                'recordId' => $record->uuid,
+                'sessionId' => $session->uuid,
+                'sessionDate' => $targetDate,
+                'enrollmentId' => $enrollment->uuid,
+                'studentNameAr' => $enrollment->student_name_override ?: ($enrollment->student?->name ?? 'طالب'),
+                'attendanceStatus' => $attendanceVal,
+                'sessionPaymentStatus' => $nextStatus,
+                'sessionPaidAmountEgp' => (float) $record->paid_amount_egp,
+                'sessionPaidAt' => $record->paid_at?->toIso8601String(),
+                'sessionPaymentSummary' => [
+                    'paidCount' => $paidCount,
+                    'partialCount' => $partialCount,
+                    'unpaidCount' => $unpaidCount,
+                    'collectedAmountEgp' => $collectedAmount,
+                ],
+            ];
+        });
+    }
+
+    /**
      * SMART GATE QR AUTO-MATCHER:
      * Identifies the student across all active groups in this center, automatically matches the current
      * (or simulated) day & time slot, checks late grace period, and registers attendance immediately.
@@ -420,21 +568,48 @@ class CenterAttendanceService extends BaseService
     {
         $group = $this->groupService->findOwnedGroup($center, $groupUuid);
 
-        return GroupAttendanceSession::where('study_group_id', $group->id)
+        $sessions = GroupAttendanceSession::where('study_group_id', $group->id)
             ->orderByDesc('session_date')
             ->orderByDesc('id')
-            ->get()
-            ->map(fn (GroupAttendanceSession $s) => [
-                'id' => $s->uuid,
-                'sessionDate' => $s->session_date?->toDateString(),
-                'titleAr' => $s->title_ar,
-                'status' => $s->status,
-                'totalEnrolled' => (int) $s->total_enrolled,
-                'presentCount' => (int) $s->present_count,
-                'absentCount' => (int) $s->absent_count,
-                'lateCount' => (int) $s->late_count,
-                'attendanceRate' => (float) $s->attendance_rate,
-            ])
+            ->get();
+
+        $sessionIds = $sessions->pluck('id')->all();
+        $paymentAggs = empty($sessionIds)
+            ? collect()
+            : GroupAttendanceRecord::whereIn('attendance_session_id', $sessionIds)
+                ->selectRaw("
+                    attendance_session_id,
+                    SUM(CASE WHEN payment_status = 'paid' THEN 1 ELSE 0 END) as paid_count,
+                    SUM(CASE WHEN payment_status = 'partial' THEN 1 ELSE 0 END) as partial_count,
+                    SUM(COALESCE(paid_amount_egp, 0)) as collected_amount_egp
+                ")
+                ->groupBy('attendance_session_id')
+                ->get()
+                ->keyBy('attendance_session_id');
+
+        return $sessions
+            ->map(function (GroupAttendanceSession $s) use ($paymentAggs) {
+                $agg = $paymentAggs->get($s->id);
+                $paidCount = (int) ($agg?->paid_count ?? 0);
+                $partialCount = (int) ($agg?->partial_count ?? 0);
+                $totalEnrolled = (int) $s->total_enrolled;
+
+                return [
+                    'id' => $s->uuid,
+                    'sessionDate' => $s->session_date?->toDateString(),
+                    'titleAr' => $s->title_ar,
+                    'status' => $s->status,
+                    'totalEnrolled' => $totalEnrolled,
+                    'presentCount' => (int) $s->present_count,
+                    'absentCount' => (int) $s->absent_count,
+                    'lateCount' => (int) $s->late_count,
+                    'attendanceRate' => (float) $s->attendance_rate,
+                    'paidCount' => $paidCount,
+                    'partialCount' => $partialCount,
+                    'unpaidCount' => max(0, $totalEnrolled - $paidCount - $partialCount),
+                    'collectedAmountEgp' => round((float) ($agg?->collected_amount_egp ?? 0.0), 2),
+                ];
+            })
             ->values()
             ->all();
     }
@@ -475,6 +650,9 @@ class CenterAttendanceService extends BaseService
                 'phone' => $e->student_phone_override ?: ($e->student?->phone ?? ''),
                 'parentPhone' => $e->parent_phone ?? '',
                 'status' => $statusVal,
+                'sessionPaymentStatus' => $rec?->payment_status ?: 'unpaid',
+                'sessionPaidAmountEgp' => (float) ($rec?->paid_amount_egp ?? 0.0),
+                'sessionPaidAt' => $rec?->paid_at?->toIso8601String(),
                 'scannedAt' => $rec?->scanned_at?->toIso8601String(),
                 'recordedMethod' => $rec?->recorded_method?->value,
                 'notes' => $rec?->notes,
@@ -818,7 +996,20 @@ class CenterAttendanceService extends BaseService
         string $date,
         ?GroupScheduleSlot $slot = null
     ): GroupAttendanceSession {
-        $sessionDate = Carbon::parse($date)->toDateString();
+        $carbonDate = Carbon::parse($date);
+        $sessionDate = $carbonDate->toDateString();
+
+        if (! $slot) {
+            $dayKey = strtolower($carbonDate->format('l'));
+            $group->loadMissing('scheduleSlots');
+            $slot = $group->scheduleSlots->first(function (GroupScheduleSlot $s) use ($dayKey) {
+                $slotDay = $s->day_of_week instanceof DayOfWeek
+                    ? $s->day_of_week->value
+                    : strtolower((string) $s->day_of_week);
+
+                return $slotDay === $dayKey;
+            });
+        }
 
         /** @var GroupAttendanceSession|null $session */
         $session = GroupAttendanceSession::where('study_group_id', $group->id)
@@ -833,7 +1024,7 @@ class CenterAttendanceService extends BaseService
                 'schedule_slot_id' => $slot?->id,
                 'center_room_id' => $slot?->center_room_id ?? $group->center_room_id,
                 'session_date' => $sessionDate,
-                'title_ar' => 'حصة '.Carbon::parse($sessionDate)->locale('ar')->isoFormat('dddd D MMMM Y'),
+                'title_ar' => 'حصة '.$carbonDate->copy()->locale('ar')->isoFormat('dddd D MMMM Y'),
                 'status' => 'open',
                 'total_enrolled' => (int) $group->enrolledEnrollments()->count(),
                 'attendance_rate' => 0.0,

@@ -69,6 +69,41 @@ class CenterAttendanceController extends BaseApiController
     }
 
     /**
+     * PATCH /api/v1/center/groups/{uuid}/attendance/payment
+     */
+    public function updateSessionPayment(Request $request, string $uuid): JsonResponse
+    {
+        $request->merge(array_filter([
+            'enrollment_id' => $request->input('enrollment_id', $request->input('enrollmentId')),
+            'date' => $request->input('date', $request->input('session_date', $request->input('sessionDate'))),
+            'payment_status' => $request->input('payment_status', $request->input('paymentStatus')),
+            'paid_amount_egp' => $request->input('paid_amount_egp', $request->input('paidAmountEgp')),
+        ], fn ($v) => $v !== null));
+
+        $validated = $request->validate([
+            'enrollment_id' => ['required', 'uuid'],
+            'date' => ['nullable', 'date'],
+            'payment_status' => ['nullable', 'string', Rule::in(['paid', 'unpaid', 'partial'])],
+            'paid_amount_egp' => ['nullable', 'numeric', 'min:0', 'max:100000'],
+            'notes' => ['nullable', 'string', 'max:300'],
+        ]);
+
+        $result = $this->attendanceService->updateSessionPayment(
+            $this->authenticatedUser(),
+            $uuid,
+            $validated['enrollment_id'],
+            $validated['date'] ?? null,
+            $validated['payment_status'] ?? null,
+            array_key_exists('paid_amount_egp', $validated) && $validated['paid_amount_egp'] !== null
+                ? (float) $validated['paid_amount_egp']
+                : null,
+            $validated['notes'] ?? null
+        );
+
+        return $this->successResponse($result, __('messages.center.session_payment_updated'));
+    }
+
+    /**
      * GET /api/v1/center/groups/{uuid}/attendance/sessions
      */
     public function groupSessions(string $uuid): JsonResponse

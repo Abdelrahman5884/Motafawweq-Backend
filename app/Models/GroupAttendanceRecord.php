@@ -21,6 +21,9 @@ class GroupAttendanceRecord extends Model
         'group_enrollment_id',
         'student_id',
         'status',
+        'payment_status',
+        'paid_amount_egp',
+        'paid_at',
         'recorded_method',
         'scanned_at',
         'recorded_by',
@@ -31,6 +34,8 @@ class GroupAttendanceRecord extends Model
     {
         return [
             'status' => AttendanceStatus::class,
+            'paid_amount_egp' => 'float',
+            'paid_at' => 'datetime',
             'recorded_method' => AttendanceRecordMethod::class,
             'scanned_at' => 'datetime',
         ];

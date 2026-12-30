@@ -1399,6 +1399,8 @@ Route::prefix('v1')->group(function () {
                                 ->middleware(['throttle:center-qr-scan', 'center.plan:qr_scanner']);
                             Route::post('/toggle', [CenterAttendanceController::class, 'toggleInGroup'])
                                 ->middleware('throttle:center-write');
+                            Route::patch('/payment', [CenterAttendanceController::class, 'updateSessionPayment'])
+                                ->middleware('throttle:center-financial');
                             Route::get('/sessions', [CenterAttendanceController::class, 'groupSessions'])
                                 ->middleware('throttle:center-read');
                             Route::get('/sessions/{sessionUuid}', [CenterAttendanceController::class, 'groupSessionShow'])

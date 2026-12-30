@@ -25,7 +25,9 @@ use App\Models\User;
 use App\Services\BaseService;
 use App\Services\V1\Student\StudentNotificationService;
 use App\Services\V1\Teacher\TeacherNotificationService;
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -483,7 +485,8 @@ class CenterGroupService extends BaseService
     }
 
     /**
-     * Retrieve full group roster (enrolled & pending) with today's attendance status & barcode/passcode.
+     * Retrieve full group roster (enrolled & pending) with session-aligned attendance,
+     * previous-session status, per-session fees, and navigable scheduled sessions timeline.
      *
      * @return array<string, mixed>
      */
@@ -495,7 +498,7 @@ class CenterGroupService extends BaseService
         ?string $attendanceDate = null
     ): array {
         $group = $this->findOwnedGroup($center, $groupUuid);
-        $targetDate = $attendanceDate ?: now()->toDateString();
+        $group->loadMissing(['scheduleSlots.centerRoom:id,uuid,name_ar']);
 
         $enrolledQuery = GroupEnrollment::where('study_group_id', $group->id)
             ->where('status', EnrollmentStatus::ENROLLED->value)
@@ -524,22 +527,89 @@ class CenterGroupService extends BaseService
 
         $enrolled = $enrolledQuery->get();
         $pending = $pendingQuery->get();
+        $totalEnrolled = $enrolled->count();
 
-        $dateSession = GroupAttendanceSession::where('study_group_id', $group->id)
-            ->whereDate('session_date', $targetDate)
-            ->first();
+        $timelineBundle = $this->buildGroupSessionTimeline($group, $totalEnrolled, $attendanceDate);
+        $targetDate = $timelineBundle['targetDate'];
+        $activeSessionMeta = $timelineBundle['activeSession'];
+        $sessionsTimeline = $timelineBundle['sessions'];
+        $existingByDate = $timelineBundle['existingByDate'];
 
-        $recordsByEnrollment = $dateSession
-            ? GroupAttendanceRecord::where('attendance_session_id', $dateSession->id)
-                ->get(['group_enrollment_id', 'status', 'scanned_at', 'recorded_method'])
-                ->keyBy('group_enrollment_id')
+        // Identify the previous session & up to 3 recent sessions strictly before $targetDate
+        $targetIndex = $timelineBundle['targetIndex'];
+        $recentSlice = array_slice($sessionsTimeline, $targetIndex + 1, 3);
+        $prevSessionEntry = $recentSlice[0] ?? null;
+        $prevSessionDate = $prevSessionEntry['date'] ?? null;
+
+        // Collect all DB session IDs needed (active + up to 3 previous sessions) in ONE batched query
+        $relevantSessionIds = [];
+        $activeDbSession = $existingByDate->get($targetDate);
+        if ($activeDbSession) {
+            $relevantSessionIds[] = $activeDbSession->id;
+        }
+        foreach ($recentSlice as $recentItem) {
+            $recentDb = $existingByDate->get($recentItem['date']);
+            if ($recentDb) {
+                $relevantSessionIds[] = $recentDb->id;
+            }
+        }
+
+        $recordsBySessionAndEnrollment = empty($relevantSessionIds)
+            ? collect()
+            : GroupAttendanceRecord::whereIn('attendance_session_id', $relevantSessionIds)
+                ->get([
+                    'attendance_session_id',
+                    'group_enrollment_id',
+                    'status',
+                    'payment_status',
+                    'paid_amount_egp',
+                    'paid_at',
+                    'scanned_at',
+                    'recorded_method',
+                ])
+                ->groupBy('attendance_session_id')
+                ->map(fn ($items) => $items->keyBy('group_enrollment_id'));
+
+        $activeRecordsByEnrollment = $activeDbSession
+            ? ($recordsBySessionAndEnrollment->get($activeDbSession->id) ?? collect())
+            : collect();
+
+        $prevDbSession = $prevSessionDate ? $existingByDate->get($prevSessionDate) : null;
+        $prevRecordsByEnrollment = $prevDbSession
+            ? ($recordsBySessionAndEnrollment->get($prevDbSession->id) ?? collect())
             : collect();
 
         $presentCount = 0;
         $absentCount = 0;
+        $lateCount = 0;
+        $paidCount = 0;
+        $partialCount = 0;
+        $unpaidCount = 0;
+        $collectedAmountEgp = 0.0;
+        $prevPresentCount = 0;
+        $prevAbsentCount = 0;
 
-        $studentsList = $enrolled->map(function (GroupEnrollment $e) use ($recordsByEnrollment, &$presentCount, &$absentCount, $group) {
-            $rec = $recordsByEnrollment->get($e->id);
+        $studentsList = $enrolled->map(function (GroupEnrollment $e) use (
+            $activeRecordsByEnrollment,
+            $prevDbSession,
+            $prevRecordsByEnrollment,
+            $prevSessionDate,
+            $recentSlice,
+            $existingByDate,
+            $recordsBySessionAndEnrollment,
+            &$presentCount,
+            &$absentCount,
+            &$lateCount,
+            &$paidCount,
+            &$partialCount,
+            &$unpaidCount,
+            &$collectedAmountEgp,
+            &$prevPresentCount,
+            &$prevAbsentCount,
+            $group
+        ) {
+            /** @var GroupAttendanceRecord|null $rec */
+            $rec = $activeRecordsByEnrollment->get($e->id);
             $todayStatus = $rec
                 ? ($rec->status instanceof AttendanceStatus ? $rec->status->value : (string) $rec->status)
                 : 'absent';
@@ -547,21 +617,96 @@ class CenterGroupService extends BaseService
             $isPresent = in_array($todayStatus, [AttendanceStatus::PRESENT->value, AttendanceStatus::LATE->value], true);
             if ($isPresent) {
                 $presentCount++;
+                if ($todayStatus === AttendanceStatus::LATE->value) {
+                    $lateCount++;
+                }
             } else {
                 $absentCount++;
             }
 
-            return $this->formatEnrollment($e, $group, $todayStatus, $rec?->scanned_at?->toIso8601String());
+            $sessionPayStatus = $rec?->payment_status ?: 'unpaid';
+            $sessionPaidAmount = round((float) ($rec?->paid_amount_egp ?? 0.0), 2);
+            if ($sessionPayStatus === 'paid') {
+                $paidCount++;
+            } elseif ($sessionPayStatus === 'partial') {
+                $partialCount++;
+            } else {
+                $unpaidCount++;
+            }
+            $collectedAmountEgp += $sessionPaidAmount;
+
+            // Previous session attendance & fee status
+            if ($prevDbSession) {
+                /** @var GroupAttendanceRecord|null $prevRec */
+                $prevRec = $prevRecordsByEnrollment->get($e->id);
+                $prevStatus = $prevRec
+                    ? ($prevRec->status instanceof AttendanceStatus ? $prevRec->status->value : (string) $prevRec->status)
+                    : 'absent';
+                $prevPayStatus = $prevRec?->payment_status ?: 'unpaid';
+                $prevPaidAmt = round((float) ($prevRec?->paid_amount_egp ?? 0.0), 2);
+
+                if (in_array($prevStatus, [AttendanceStatus::PRESENT->value, AttendanceStatus::LATE->value], true)) {
+                    $prevPresentCount++;
+                } else {
+                    $prevAbsentCount++;
+                }
+            } else {
+                $prevStatus = 'none';
+                $prevPayStatus = 'none';
+                $prevPaidAmt = 0.0;
+            }
+
+            // Compact trail of up to 3 previous sessions
+            $recentHistory = [];
+            foreach ($recentSlice as $recentItem) {
+                $rDb = $existingByDate->get($recentItem['date']);
+                if ($rDb) {
+                    /** @var GroupAttendanceRecord|null $rRec */
+                    $rRec = ($recordsBySessionAndEnrollment->get($rDb->id) ?? collect())->get($e->id);
+                    $rStatus = $rRec
+                        ? ($rRec->status instanceof AttendanceStatus ? $rRec->status->value : (string) $rRec->status)
+                        : 'absent';
+                    $rPayStatus = $rRec?->payment_status ?: 'unpaid';
+                    $rPaidAmt = round((float) ($rRec?->paid_amount_egp ?? 0.0), 2);
+                } else {
+                    $rStatus = 'none';
+                    $rPayStatus = 'none';
+                    $rPaidAmt = 0.0;
+                }
+                $recentHistory[] = [
+                    'date' => $recentItem['date'],
+                    'dayAr' => $recentItem['dayAr'],
+                    'dayEn' => $recentItem['dayEn'],
+                    'status' => $rStatus,
+                    'paymentStatus' => $rPayStatus,
+                    'paidAmountEgp' => $rPaidAmt,
+                ];
+            }
+
+            return $this->formatEnrollment($e, $group, $todayStatus, $rec?->scanned_at?->toIso8601String(), [
+                'sessionPaymentStatus' => $sessionPayStatus,
+                'sessionPaidAmountEgp' => $sessionPaidAmount,
+                'sessionPaidAt' => $rec?->paid_at?->toIso8601String(),
+                'prevSessionDate' => $prevSessionDate,
+                'prevSessionStatus' => $prevStatus,
+                'prevSessionPaymentStatus' => $prevPayStatus,
+                'prevSessionPaidAmountEgp' => $prevPaidAmt,
+                'recentSessions' => $recentHistory,
+            ]);
         });
 
         if ($statusFilter === 'present') {
             $studentsList = $studentsList->filter(fn ($s) => in_array($s['todayStatus'], ['present', 'late'], true));
         } elseif ($statusFilter === 'absent') {
             $studentsList = $studentsList->filter(fn ($s) => ! in_array($s['todayStatus'], ['present', 'late'], true));
+        } elseif ($statusFilter === 'paid') {
+            $studentsList = $studentsList->filter(fn ($s) => $s['sessionPaymentStatus'] === 'paid');
+        } elseif ($statusFilter === 'unpaid') {
+            $studentsList = $studentsList->filter(fn ($s) => $s['sessionPaymentStatus'] !== 'paid');
         }
 
-        $totalEnrolled = $enrolled->count();
         $attendanceRate = $totalEnrolled > 0 ? (int) round(($presentCount / $totalEnrolled) * 100) : 0;
+        $expectedAmountEgp = round($totalEnrolled * max(0.0, (float) $group->price_egp), 2);
 
         return [
             'group' => $this->formatGroup($group),
@@ -595,15 +740,224 @@ class CenterGroupService extends BaseService
                     'requestedAt' => ($e->requested_at ?? $e->created_at)?->toIso8601String(),
                 ];
             })->values()->all(),
+            'activeSession' => $activeSessionMeta,
+            'sessions' => $sessionsTimeline,
             'stats' => [
                 'enrolledCount' => $totalEnrolled,
                 'pendingCount' => $pending->count(),
                 'maxStudents' => (int) $group->max_students,
                 'presentCount' => $presentCount,
                 'absentCount' => $absentCount,
+                'lateCount' => $lateCount,
                 'groupAttendanceRate' => $attendanceRate,
                 'attendanceDate' => $targetDate,
+                'paidCount' => $paidCount,
+                'partialCount' => $partialCount,
+                'unpaidCount' => $unpaidCount,
+                'collectedAmountEgp' => round($collectedAmountEgp, 2),
+                'expectedAmountEgp' => $expectedAmountEgp,
+                'prevSessionDate' => $prevSessionDate,
+                'prevSessionHasRecords' => $prevDbSession !== null,
+                'prevSessionPresentCount' => $prevPresentCount,
+                'prevSessionAbsentCount' => $prevAbsentCount,
             ],
+        ];
+    }
+
+    /**
+     * Build a chronological (newest-first) timeline combining the group's scheduled class dates
+     * and any recorded GroupAttendanceSession rows, with per-session attendance & fee totals.
+     *
+     * @return array{
+     *   targetDate: string,
+     *   targetIndex: int,
+     *   activeSession: array<string, mixed>,
+     *   sessions: array<int, array<string, mixed>>,
+     *   existingByDate: Collection<string, GroupAttendanceSession>
+     * }
+     */
+    protected function buildGroupSessionTimeline(
+        StudyGroup $group,
+        int $totalEnrolled,
+        ?string $requestedDate = null
+    ): array {
+        $now = now();
+        $todayStr = $now->toDateString();
+        $todayDayKey = strtolower($now->format('l'));
+
+        // Map scheduled weekdays -> slot info
+        $slotsByDay = [];
+        foreach ($group->scheduleSlots ?? collect() as $slot) {
+            $dayKey = $slot->day_of_week instanceof DayOfWeek
+                ? $slot->day_of_week->value
+                : strtolower((string) $slot->day_of_week);
+            if (! isset($slotsByDay[$dayKey])) {
+                $slotsByDay[$dayKey] = [
+                    'slotId' => $slot->uuid,
+                    'startTime' => $slot->start_time,
+                    'endTime' => $slot->end_time,
+                    'hall' => $slot->centerRoom?->name_ar ?: ($slot->hall_name ?: $group->hall_name),
+                ];
+            }
+        }
+
+        // Load all recorded sessions for this group + batched per-session fee rollups
+        $existingSessions = GroupAttendanceSession::where('study_group_id', $group->id)
+            ->orderByDesc('session_date')
+            ->get();
+
+        $existingByDate = $existingSessions->keyBy(fn (GroupAttendanceSession $s) => $s->session_date->toDateString());
+        $existingIds = $existingSessions->pluck('id')->all();
+
+        $paymentAggs = empty($existingIds)
+            ? collect()
+            : GroupAttendanceRecord::whereIn('attendance_session_id', $existingIds)
+                ->selectRaw("
+                    attendance_session_id,
+                    SUM(CASE WHEN payment_status = 'paid' THEN 1 ELSE 0 END) as paid_count,
+                    SUM(CASE WHEN payment_status = 'partial' THEN 1 ELSE 0 END) as partial_count,
+                    SUM(COALESCE(paid_amount_egp, 0)) as collected_amount_egp
+                ")
+                ->groupBy('attendance_session_id')
+                ->get()
+                ->keyBy('attendance_session_id');
+
+        // Generate up to 24 scheduled dates going backwards from today (covering ~12 weeks)
+        $datesMap = [];
+        $latestScheduledDate = null;
+        if (! empty($slotsByDay)) {
+            $scheduledFound = 0;
+            for ($offset = 0; $offset <= 90 && $scheduledFound < 24; $offset++) {
+                $d = $now->copy()->subDays($offset);
+                $dKey = strtolower($d->format('l'));
+                if (isset($slotsByDay[$dKey])) {
+                    $dStr = $d->toDateString();
+                    $datesMap[$dStr] = true;
+                    if ($latestScheduledDate === null) {
+                        $latestScheduledDate = $dStr;
+                    }
+                    $scheduledFound++;
+                }
+            }
+        }
+
+        // Find next upcoming scheduled date strictly after today (within 14 days)
+        $nextUpcomingScheduledDate = null;
+        if (! empty($slotsByDay)) {
+            for ($offset = 1; $offset <= 14; $offset++) {
+                $d = $now->copy()->addDays($offset);
+                $dKey = strtolower($d->format('l'));
+                if (isset($slotsByDay[$dKey])) {
+                    $nextUpcomingScheduledDate = $d->toDateString();
+                    break;
+                }
+            }
+        }
+
+        // Include every existing DB session date in the timeline
+        foreach ($existingByDate->keys() as $recordedDate) {
+            $datesMap[$recordedDate] = true;
+        }
+
+        $todayIsScheduled = isset($slotsByDay[$todayDayKey]);
+        $todayHasDbSession = $existingByDate->has($todayStr);
+
+        // Resolve target date intelligently:
+        // 1. Explicit requested date
+        // 2. Today if today already has records, OR today is a scheduled day, OR group has no schedule slots
+        // 3. Otherwise, the most recent scheduled session date <= today
+        if ($requestedDate && trim($requestedDate) !== '') {
+            $targetDate = Carbon::parse($requestedDate)->toDateString();
+        } elseif ($todayHasDbSession || $todayIsScheduled || empty($slotsByDay)) {
+            $targetDate = $todayStr;
+        } else {
+            $targetDate = $latestScheduledDate ?: $todayStr;
+        }
+
+        $datesMap[$targetDate] = true;
+
+        // Sort dates newest-first
+        $allDates = array_keys($datesMap);
+        rsort($allDates);
+
+        $currentMinutes = $this->scheduleService->parseTimeToMinutes($now->format('H:i'));
+        $sessions = [];
+
+        foreach ($allDates as $dStr) {
+            $cDate = Carbon::parse($dStr);
+            $dayKey = strtolower($cDate->format('l'));
+            $dayMeta = CenterScheduleService::DAY_LABELS[$dayKey] ?? ['ar' => $dayKey, 'en' => ucfirst($dayKey)];
+            $slotInfo = $slotsByDay[$dayKey] ?? null;
+            /** @var GroupAttendanceSession|null $dbSession */
+            $dbSession = $existingByDate->get($dStr);
+            $payAgg = $dbSession ? $paymentAggs->get($dbSession->id) : null;
+
+            $isToday = $dStr === $todayStr;
+            $isScheduled = $slotInfo !== null;
+            $isInTimeWindow = false;
+
+            if ($isToday && $isScheduled) {
+                $sMin = $this->scheduleService->parseTimeToMinutes((string) $slotInfo['startTime']);
+                $eMin = $this->scheduleService->parseTimeToMinutes((string) $slotInfo['endTime']);
+                if ($sMin >= 0 && $eMin >= 0 && $currentMinutes >= ($sMin - 60) && $currentMinutes <= ($eMin + 60)) {
+                    $isInTimeWindow = true;
+                }
+            }
+
+            $paidCount = (int) ($payAgg?->paid_count ?? 0);
+            $partialCount = (int) ($payAgg?->partial_count ?? 0);
+            $enrolledBase = $dbSession ? max($totalEnrolled, (int) $dbSession->total_enrolled) : $totalEnrolled;
+
+            $sessions[] = [
+                'id' => $dbSession?->uuid,
+                'date' => $dStr,
+                'day' => $dayKey,
+                'dayAr' => $dayMeta['ar'],
+                'dayEn' => $dayMeta['en'],
+                'startTime' => $slotInfo['startTime'] ?? null,
+                'endTime' => $slotInfo['endTime'] ?? null,
+                'hall' => $slotInfo['hall'] ?? $group->hall_name,
+                'slotId' => $slotInfo['slotId'] ?? null,
+                'isScheduled' => $isScheduled,
+                'isToday' => $isToday,
+                'isInTimeWindow' => $isInTimeWindow,
+                'hasRecords' => $dbSession !== null,
+                'presentCount' => $dbSession ? (int) $dbSession->present_count : 0,
+                'absentCount' => $dbSession ? (int) $dbSession->absent_count : $totalEnrolled,
+                'lateCount' => $dbSession ? (int) $dbSession->late_count : 0,
+                'attendanceRate' => $dbSession ? (float) $dbSession->attendance_rate : 0.0,
+                'paidCount' => $paidCount,
+                'partialCount' => $partialCount,
+                'unpaidCount' => max(0, $enrolledBase - $paidCount - $partialCount),
+                'collectedAmountEgp' => round((float) ($payAgg?->collected_amount_egp ?? 0.0), 2),
+            ];
+        }
+
+        $targetIndex = 0;
+        foreach ($sessions as $idx => $item) {
+            if ($item['date'] === $targetDate) {
+                $targetIndex = $idx;
+                break;
+            }
+        }
+
+        $activeItem = $sessions[$targetIndex];
+        $activeSession = array_merge($activeItem, [
+            'previousSessionDate' => $sessions[$targetIndex + 1]['date'] ?? null,
+            'nextSessionDate' => $targetIndex > 0 ? ($sessions[$targetIndex - 1]['date'] ?? null) : null,
+            'latestScheduledDate' => $latestScheduledDate ?: $todayStr,
+            'nextUpcomingScheduledDate' => $nextUpcomingScheduledDate,
+            'todayDate' => $todayStr,
+            'todayIsScheduled' => $todayIsScheduled,
+            'hasScheduleSlots' => ! empty($slotsByDay),
+        ]);
+
+        return [
+            'targetDate' => $targetDate,
+            'targetIndex' => $targetIndex,
+            'activeSession' => $activeSession,
+            'sessions' => $sessions,
+            'existingByDate' => $existingByDate,
         ];
     }
 
@@ -1166,10 +1520,16 @@ class CenterGroupService extends BaseService
     }
 
     /**
+     * @param  array<string, mixed>  $sessionMeta
      * @return array<string, mixed>
      */
-    protected function formatEnrollment(GroupEnrollment $e, StudyGroup $group, string $todayStatus, ?string $todayScannedAt): array
-    {
+    protected function formatEnrollment(
+        GroupEnrollment $e,
+        StudyGroup $group,
+        string $todayStatus,
+        ?string $todayScannedAt,
+        array $sessionMeta = []
+    ): array {
         $paymentStatus = $e->payment_status ?: 'paid';
         $dueAmt = (float) ($e->due_amount_egp ?? 0);
 
@@ -1206,6 +1566,14 @@ class CenterGroupService extends BaseService
                 : ($dueAmt > 0 ? "متبقي {$dueAmt} ج.م" : 'مستحق السداد'),
             'dueAmountEgp' => $dueAmt,
             'paymentDueSince' => $e->payment_due_since?->toDateString(),
+            'sessionPaymentStatus' => $sessionMeta['sessionPaymentStatus'] ?? 'unpaid',
+            'sessionPaidAmountEgp' => (float) ($sessionMeta['sessionPaidAmountEgp'] ?? 0.0),
+            'sessionPaidAt' => $sessionMeta['sessionPaidAt'] ?? null,
+            'prevSessionDate' => $sessionMeta['prevSessionDate'] ?? null,
+            'prevSessionStatus' => $sessionMeta['prevSessionStatus'] ?? 'none',
+            'prevSessionPaymentStatus' => $sessionMeta['prevSessionPaymentStatus'] ?? 'none',
+            'prevSessionPaidAmountEgp' => (float) ($sessionMeta['prevSessionPaidAmountEgp'] ?? 0.0),
+            'recentSessions' => $sessionMeta['recentSessions'] ?? [],
             'enrolledAt' => $e->enrolled_at?->toIso8601String(),
         ];
     }
