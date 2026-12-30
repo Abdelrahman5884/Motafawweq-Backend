@@ -4,6 +4,7 @@ namespace App\Services\V1\AI;
 
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use RuntimeException;
@@ -42,7 +43,7 @@ class AiMicroserviceClient
         return $req;
     }
 
-    protected function isColdWakeResponse(\Illuminate\Http\Client\Response $response): bool
+    protected function isColdWakeResponse(Response $response): bool
     {
         $status = $response->status();
         if (in_array($status, [502, 503, 504], true)) {
@@ -60,9 +61,9 @@ class AiMicroserviceClient
     /**
      * Execute an HTTP call to the AI microservice with bounded retries for cold-waking cloud instances.
      *
-     * @param  callable(): \Illuminate\Http\Client\Response  $requestFn
+     * @param  callable(): Response  $requestFn
      */
-    protected function sendWithWakeRetry(callable $requestFn, int $maxAttempts = 3): \Illuminate\Http\Client\Response
+    protected function sendWithWakeRetry(callable $requestFn, int $maxAttempts = 3): Response
     {
         $attempt = 0;
         $lastException = null;
@@ -450,6 +451,147 @@ class AiMicroserviceClient
             $this->client(5)->delete("/api/v1/analysis/jobs/{$remoteJobId}");
         } catch (\Throwable) {
             // Non-fatal cleanup
+        }
+    }
+
+    /**
+     * Plan a conversational voice-assistant turn (reply + structured tool calls + confirmation decision).
+     *
+     * @param  array<string, mixed>  $payload
+     * @return array<string, mixed>
+     */
+    public function planAssistantTurn(array $payload): array
+    {
+        try {
+            $response = $this->sendWithWakeRetry(
+                fn () => $this->client(45)->post('/api/v1/assistant/plan', $payload),
+                2
+            );
+
+            if (! $response->successful()) {
+                $detail = (string) ($response->json('detail') ?? $response->body());
+                Log::warning('AI assistant planning failed', [
+                    'status' => $response->status(),
+                    'detail' => mb_substr($detail, 0, 350),
+                ]);
+
+                throw new RuntimeException($detail !== '' ? $detail : __('messages.ai.service_error'));
+            }
+
+            return (array) $response->json();
+        } catch (ConnectionException $e) {
+            Log::warning('AI microservice unreachable during assistant planning', [
+                'url' => $this->baseUrl,
+                'error' => $e->getMessage(),
+            ]);
+
+            throw new RuntimeException(__('messages.ai.service_unavailable'), 0, $e);
+        }
+    }
+
+    /**
+     * Fast synchronous speech-to-text for a short voice assistant clip.
+     *
+     * @return array<string, mixed>
+     */
+    public function transcribeVoiceCommand(
+        string $localFilePath,
+        string $originalFilename,
+        ?string $language = 'ar'
+    ): array {
+        if (! is_file($localFilePath) || ! is_readable($localFilePath)) {
+            throw new RuntimeException(__('messages.ai.media_file_unreadable'));
+        }
+
+        $fields = [];
+        if ($language !== null && trim($language) !== '') {
+            $fields['language'] = strtolower(trim($language));
+        }
+
+        try {
+            $response = $this->sendWithWakeRetry(function () use ($localFilePath, $originalFilename, $fields) {
+                $stream = fopen($localFilePath, 'rb');
+                if ($stream === false) {
+                    throw new RuntimeException(__('messages.ai.media_file_unreadable'));
+                }
+                try {
+                    return $this->client(40)
+                        ->attach('file', $stream, $originalFilename ?: 'voice.webm')
+                        ->post('/api/v1/assistant/transcribe', $fields);
+                } finally {
+                    if (is_resource($stream)) {
+                        fclose($stream);
+                    }
+                }
+            }, 2);
+
+            if (! $response->successful()) {
+                $detail = (string) ($response->json('detail') ?? $response->body());
+                Log::warning('AI assistant voice transcription failed', [
+                    'status' => $response->status(),
+                    'detail' => mb_substr($detail, 0, 350),
+                ]);
+
+                throw new RuntimeException($detail !== '' ? $detail : __('messages.ai.service_error'));
+            }
+
+            return (array) $response->json();
+        } catch (ConnectionException $e) {
+            Log::warning('AI microservice unreachable during voice command transcription', [
+                'url' => $this->baseUrl,
+                'error' => $e->getMessage(),
+            ]);
+
+            throw new RuntimeException(__('messages.ai.service_unavailable'), 0, $e);
+        }
+    }
+
+    /**
+     * Synthesize natural Egyptian Arabic / English neural TTS audio (returns null on failure for graceful browser fallback).
+     *
+     * @return array{audio_base64: string, mime_type: string, voice: string}|null
+     */
+    public function synthesizeSpeech(
+        string $text,
+        string $language = 'ar',
+        string $voiceGender = 'female',
+        string $rate = '+4%'
+    ): ?array {
+        $clean = trim($text);
+        if ($clean === '') {
+            return null;
+        }
+
+        try {
+            $response = $this->client(18)
+                ->accept('audio/mpeg')
+                ->post('/api/v1/assistant/speak', [
+                    'text' => mb_substr($clean, 0, 1000),
+                    'language' => $language === 'en' ? 'en' : 'ar',
+                    'voice_gender' => $voiceGender === 'male' ? 'male' : 'female',
+                    'rate' => $rate,
+                ]);
+
+            if (! $response->successful()) {
+                return null;
+            }
+
+            $binary = $response->body();
+            if ($binary === '') {
+                return null;
+            }
+
+            return [
+                'audio_base64' => base64_encode($binary),
+                'mime_type' => 'audio/mpeg',
+                'voice' => (string) ($response->header('X-Assistant-Voice') ?: 'ar-EG-SalmaNeural'),
+            ];
+        } catch (\Throwable $e) {
+            Log::info('Neural TTS fallback to browser speechSynthesis', [
+                'error' => $e->getMessage(),
+            ]);
+
+            return null;
         }
     }
 }

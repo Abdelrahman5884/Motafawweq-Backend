@@ -160,6 +160,13 @@ class AppServiceProvider extends ServiceProvider
                 ->response($tooMany('messages.rate_limit_exam_submit'));
         });
 
+        // Interactive Voice & Action AI Assistant: 45 turns per minute per authenticated user
+        RateLimiter::for('assistant', function (Request $request) use ($tooMany) {
+            return Limit::perMinute(45)
+                ->by('assistant:'.($request->user()?->id ?: $request->ip()))
+                ->response($tooMany('messages.rate_limit_api'));
+        });
+
         // Student read endpoints: 240 per minute per student
         RateLimiter::for('student-read', function (Request $request) use ($tooMany) {
             return Limit::perMinute(240)

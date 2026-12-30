@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\V1\Admin\AdminNotificationController;
 use App\Http\Controllers\Api\V1\Admin\AdminRepublicLeagueController;
 use App\Http\Controllers\Api\V1\Admin\AdminSystemController;
 use App\Http\Controllers\Api\V1\Admin\AdminUserController;
+use App\Http\Controllers\Api\V1\Assistant\VoiceAssistantController;
 use App\Http\Controllers\Api\V1\Auth\AuthController;
 use App\Http\Controllers\Api\V1\Auth\EmailVerificationController;
 use App\Http\Controllers\Api\V1\Auth\PasswordResetController;
@@ -177,6 +178,18 @@ Route::prefix('v1')->group(function () {
                 Route::delete('/files/{fileUuid}', [StorageController::class, 'destroy'])
                     ->whereUuid('fileUuid');
             });
+
+            // Platform-Wide Voice & Action AI Assistant (Available to all verified active roles)
+            Route::prefix('assistant')
+                ->withoutMiddleware('throttle:api')
+                ->middleware('throttle:assistant')
+                ->group(function () {
+                    Route::get('/capabilities', [VoiceAssistantController::class, 'capabilities']);
+                    Route::post('/message', [VoiceAssistantController::class, 'message']);
+                    Route::post('/voice', [VoiceAssistantController::class, 'voice']);
+                    Route::post('/confirm', [VoiceAssistantController::class, 'confirm']);
+                    Route::post('/speak', [VoiceAssistantController::class, 'speak']);
+                });
 
             // Legacy Student aliases (strictly protected with role:student + idempotency)
             Route::middleware('role:student')->group(function () {

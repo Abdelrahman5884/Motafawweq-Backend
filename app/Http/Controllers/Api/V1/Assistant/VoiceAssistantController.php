@@ -1,0 +1,121 @@
+<?php
+
+namespace App\Http\Controllers\Api\V1\Assistant;
+
+use App\Http\Controllers\Api\BaseApiController;
+use App\Services\V1\AI\VoiceAssistantService;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+
+class VoiceAssistantController extends BaseApiController
+{
+    public function __construct(
+        protected VoiceAssistantService $assistantService
+    ) {}
+
+    /**
+     * GET /api/v1/assistant/capabilities
+     */
+    public function capabilities(Request $request): JsonResponse
+    {
+        $lang = $request->query('lang', app()->getLocale()) === 'en' ? 'en' : 'ar';
+
+        return $this->successResponse(
+            $this->assistantService->capabilities($this->authenticatedUser(), $lang)
+        );
+    }
+
+    /**
+     * POST /api/v1/assistant/message
+     */
+    public function message(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'message' => ['required', 'string', 'min:1', 'max:2000'],
+            'language' => ['nullable', 'in:ar,en'],
+            'current_route' => ['nullable', 'string', 'max:255'],
+            'speak' => ['nullable', 'boolean'],
+            'voice_gender' => ['nullable', 'in:female,male'],
+            'pending_token' => ['nullable', 'string', 'max:100'],
+            'history' => ['nullable', 'array', 'max:16'],
+            'history.*.role' => ['required_with:history', 'in:user,assistant'],
+            'history.*.content' => ['required_with:history', 'string', 'max:1500'],
+        ]);
+
+        $data = $this->assistantService->handleMessage($this->authenticatedUser(), $validated);
+
+        return $this->successResponse($data);
+    }
+
+    /**
+     * POST /api/v1/assistant/voice
+     */
+    public function voice(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'audio' => ['required', 'file', 'max:15360'], // up to 15 MB
+            'language' => ['nullable', 'in:ar,en'],
+            'current_route' => ['nullable', 'string', 'max:255'],
+            'speak' => ['nullable'],
+            'voice_gender' => ['nullable', 'in:female,male'],
+            'pending_token' => ['nullable', 'string', 'max:100'],
+            'history' => ['nullable'],
+        ]);
+
+        $speakRaw = $request->input('speak', '1');
+        $validated['speak'] = filter_var($speakRaw, FILTER_VALIDATE_BOOLEAN, FILTER_NULL_ON_FAILURE) ?? true;
+
+        $data = $this->assistantService->handleVoice(
+            $this->authenticatedUser(),
+            $request->file('audio'),
+            $validated
+        );
+
+        return $this->successResponse($data);
+    }
+
+    /**
+     * POST /api/v1/assistant/confirm
+     */
+    public function confirm(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'token' => ['required', 'string', 'min:8', 'max:100'],
+            'decision' => ['required', 'in:confirm,cancel'],
+            'language' => ['nullable', 'in:ar,en'],
+            'speak' => ['nullable', 'boolean'],
+            'voice_gender' => ['nullable', 'in:female,male'],
+        ]);
+
+        $data = $this->assistantService->resolveConfirmation(
+            $this->authenticatedUser(),
+            $validated['token'],
+            $validated['decision'],
+            $validated
+        );
+
+        return $this->successResponse($data);
+    }
+
+    /**
+     * POST /api/v1/assistant/speak
+     */
+    public function speak(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'text' => ['required', 'string', 'min:1', 'max:1000'],
+            'language' => ['nullable', 'in:ar,en'],
+            'voice_gender' => ['nullable', 'in:female,male'],
+        ]);
+
+        $audio = $this->assistantService->speak(
+            $validated['text'],
+            $validated['language'] ?? 'ar',
+            $validated['voice_gender'] ?? 'female'
+        );
+
+        return $this->successResponse([
+            'audio' => $audio,
+        ]);
+    }
+}
