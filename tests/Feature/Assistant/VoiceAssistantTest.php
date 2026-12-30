@@ -400,4 +400,85 @@ class VoiceAssistantTest extends TestCase
             ->assertJsonPath('data.ok', false);
         $this->assertDatabaseMissing('courses', ['title_ar' => 'Unauthorized Course']);
     }
+
+    public function test_student_full_platform_tools_schedule_crud_exams_homeworks_attendance_and_notifications(): void
+    {
+        $student = $this->createVerifiedUser(UserRole::STUDENT, 'يوسف محمود');
+        Sanctum::actingAs($student, ['access']);
+
+        // 1. Create study session using colloquial Egyptian relative day ("بكرة")
+        $resCreate = $this->postJson('/api/v1/assistant/execute-tool', [
+            'tool' => 'student_create_study_session',
+            'arguments' => [
+                'day_of_week' => 'بكرة',
+                'subject_ar' => 'الفيزياء',
+                'title_ar' => 'مراجعة الفصل الثاني',
+                'start_time' => '19:00',
+                'end_time' => '20:30',
+            ],
+        ]);
+        $resCreate->assertStatus(200)->assertJsonPath('data.ok', true);
+        $sessionUuid = $resCreate->json('data.data.uuid');
+        $this->assertNotEmpty($sessionUuid);
+
+        // 2. Create schedule note using colloquial day ("يوم الحد")
+        $resNote = $this->postJson('/api/v1/assistant/execute-tool', [
+            'tool' => 'student_create_schedule_note',
+            'arguments' => [
+                'day_of_week' => 'الحد',
+                'text' => 'حل 20 سؤال كيمياء',
+            ],
+        ]);
+        $resNote->assertStatus(200)->assertJsonPath('data.ok', true);
+
+        // 3. Get weekly schedule -> MUST return accurate non-zero counts & real items (regression test for old key bug!)
+        $resSched = $this->postJson('/api/v1/assistant/execute-tool', [
+            'tool' => 'student_get_schedule',
+            'arguments' => [],
+        ]);
+        $resSched->assertStatus(200)
+            ->assertJsonPath('data.ok', true)
+            ->assertJsonPath('data.data.study_sessions_count', 1)
+            ->assertJsonPath('data.data.notes_count', 1);
+
+        // 4. Toggle & delete study session + note by title/text match
+        $this->postJson('/api/v1/assistant/execute-tool', [
+            'tool' => 'student_toggle_study_session',
+            'arguments' => ['session_uuid' => 'مراجعة الفصل الثاني'],
+        ])->assertStatus(200)->assertJsonPath('data.ok', true)->assertJsonPath('data.data.is_completed', true);
+
+        $this->postJson('/api/v1/assistant/execute-tool', [
+            'tool' => 'student_delete_study_session',
+            'arguments' => ['session_uuid' => $sessionUuid],
+        ])->assertStatus(200)->assertJsonPath('data.ok', true);
+
+        $this->postJson('/api/v1/assistant/execute-tool', [
+            'tool' => 'student_toggle_schedule_note',
+            'arguments' => ['note_uuid' => 'كيمياء'],
+        ])->assertStatus(200)->assertJsonPath('data.ok', true)->assertJsonPath('data.data.isDone', true);
+
+        $this->postJson('/api/v1/assistant/execute-tool', [
+            'tool' => 'student_delete_schedule_note',
+            'arguments' => ['note_uuid' => 'كيمياء'],
+        ])->assertStatus(200)->assertJsonPath('data.ok', true);
+
+        // 5. Verify all new student read & platform tools execute cleanly without error
+        foreach ([
+            'student_list_exams',
+            'student_list_homeworks',
+            'student_get_attendance',
+            'student_list_ministry_curricula',
+            'student_list_ai_courses',
+            'student_get_gamification_and_leagues',
+            'student_get_certificates',
+            'student_get_billing_and_credits',
+            'list_notifications',
+            'browse_marketplace',
+        ] as $toolName) {
+            $this->postJson('/api/v1/assistant/execute-tool', [
+                'tool' => $toolName,
+                'arguments' => [],
+            ])->assertStatus(200)->assertJsonPath('data.ok', true);
+        }
+    }
 }

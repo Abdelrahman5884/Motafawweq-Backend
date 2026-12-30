@@ -6,25 +6,40 @@ use App\Enums\DayOfWeek;
 use App\Enums\UserRole;
 use App\Models\CenterBranch;
 use App\Models\Course;
+use App\Models\Exam;
+use App\Models\Lesson;
 use App\Models\PlatformAnnouncement;
+use App\Models\StudentAiCourse;
 use App\Models\StudentDirectPayment;
+use App\Models\StudentScheduleNote;
+use App\Models\StudentStudySession;
 use App\Models\StudyGroup;
 use App\Models\User;
 use App\Services\V1\Admin\AdminAnnouncementService;
 use App\Services\V1\Admin\AdminDashboardService;
 use App\Services\V1\Admin\AdminNotificationService;
+use App\Services\V1\Admin\AdminUserService;
 use App\Services\V1\Center\CenterBillingService;
 use App\Services\V1\Center\CenterBranchService;
 use App\Services\V1\Center\CenterDashboardService;
+use App\Services\V1\Center\CenterFinancialService;
+use App\Services\V1\Center\CenterGroupService;
 use App\Services\V1\Center\CenterNotificationService;
 use App\Services\V1\Center\CenterRoomService;
 use App\Services\V1\Center\CenterSettingsService;
+use App\Services\V1\Center\CenterTeacherService;
 use App\Services\V1\Parent\ParentNotificationService;
 use App\Services\V1\Parent\ParentPortalService;
+use App\Services\V1\Public\PublicMarketplaceService;
+use App\Services\V1\Student\StudentBillingService;
 use App\Services\V1\Student\StudentConvertedLectureService;
 use App\Services\V1\Student\StudentCourseLessonService;
 use App\Services\V1\Student\StudentDashboardService;
+use App\Services\V1\Student\StudentExamTakingService;
+use App\Services\V1\Student\StudentGamificationService;
 use App\Services\V1\Student\StudentGroupScheduleService;
+use App\Services\V1\Student\StudentHomeworkService;
+use App\Services\V1\Student\StudentMinistryService;
 use App\Services\V1\Student\StudentNotificationService;
 use App\Services\V1\Student\StudentProfileService;
 use App\Services\V1\Teacher\TeacherAnalyticsService;
@@ -113,6 +128,17 @@ class AssistantToolExecutor
                 'detail_ar' => 'هل أنت متأكد من مغادرة المجموعة الدراسية؟ قول «نعم» للتأكيد أو اضغط تأكيد.',
                 'detail_en' => 'Are you sure you want to leave this study group? Say "yes" or click Confirm.',
             ],
+            'student_delete_ai_course' => (function () use ($user, $args): array {
+                $course = $this->findStudentAiCourse($user, (string) ($args['course_uuid'] ?? ''));
+                $name = $course?->title_ar ?? (string) ($args['course_uuid'] ?? 'المقرر الشخصي المحدد');
+
+                return [
+                    'summary_ar' => "حذف المقرر الشخصي «{$name}»",
+                    'summary_en' => "Delete personal course \"{$name}\"",
+                    'detail_ar' => "هل أنت متأكد من حذف المقرر الشخصي «{$name}»؟ اضغط تأكيد أو قول «نعم».",
+                    'detail_en' => "Are you sure you want to delete personal course \"{$name}\"? Click Confirm or say \"yes\".",
+                ];
+            })(),
             'center_delete_branch' => [
                 'summary_ar' => 'حذف فرع السنتر المحدد',
                 'summary_en' => 'Delete the selected center branch',
@@ -156,7 +182,10 @@ class AssistantToolExecutor
                 'navigate_to' => $this->handleNavigateTo($user, $args),
                 'toggle_theme' => $this->handleToggleTheme($args),
                 'switch_language' => $this->handleSwitchLanguage($args),
+                'open_search' => $this->handleOpenSearch(),
+                'list_notifications' => $this->handleListNotifications($user, $args),
                 'mark_all_notifications_read' => $this->handleMarkAllNotificationsRead($user),
+                'browse_marketplace' => $this->handleBrowseMarketplace($args),
 
                 // ── Teacher Tools ──
                 'teacher_get_dashboard_summary' => $this->teacherDashboardSummary($user),
@@ -178,18 +207,45 @@ class AssistantToolExecutor
                 'teacher_reject_enrollment_request' => $this->teacherRejectEnrollmentRequest($user, $args),
                 'teacher_get_financials' => $this->teacherGetFinancials($user),
                 'teacher_update_profile' => $this->teacherUpdateProfile($user, $args),
+                'teacher_list_exams' => $this->teacherListExams($user, $args),
+                'teacher_toggle_exam_status' => $this->teacherToggleExamStatus($user, $args),
+                'teacher_list_homeworks' => $this->teacherListHomeworks($user, $args),
+                'teacher_list_lessons' => $this->teacherListLessons($user, $args),
+                'teacher_get_at_risk_students' => $this->teacherGetAtRiskStudents($user),
+                'teacher_get_billing_and_credits' => $this->teacherGetBillingAndCredits($user),
 
                 // ── Student Tools ──
                 'student_get_dashboard_summary' => $this->studentDashboardSummary($user),
                 'student_list_courses' => $this->studentListCourses($user, $args),
+                'student_get_course_lessons' => $this->studentGetCourseLessons($user, $args),
+                'student_toggle_lesson_complete' => $this->studentToggleLessonComplete($user, $args),
+                'student_toggle_lesson_bookmark' => $this->studentToggleLessonBookmark($user, $args),
+                'student_add_lesson_note' => $this->studentAddLessonNote($user, $args),
                 'student_list_groups' => $this->studentListGroups($user),
                 'student_join_group_by_code' => $this->studentJoinGroupByCode($user, $args),
+                'student_respond_group_invitation' => $this->studentRespondGroupInvitation($user, $args),
+                'student_leave_group' => $this->studentLeaveGroup($user, $args),
                 'student_get_schedule' => $this->studentGetSchedule($user),
                 'student_create_study_session' => $this->studentCreateStudySession($user, $args),
+                'student_toggle_study_session' => $this->studentToggleStudySession($user, $args),
+                'student_delete_study_session' => $this->studentDeleteStudySession($user, $args),
                 'student_create_schedule_note' => $this->studentCreateScheduleNote($user, $args),
+                'student_toggle_schedule_note' => $this->studentToggleScheduleNote($user, $args),
+                'student_delete_schedule_note' => $this->studentDeleteScheduleNote($user, $args),
+                'student_list_exams' => $this->studentListExams($user, $args),
+                'student_get_mistake_bank' => $this->studentGetMistakeBank($user),
+                'student_list_homeworks' => $this->studentListHomeworks($user),
+                'student_get_attendance' => $this->studentGetAttendance($user),
+                'student_list_ministry_curricula' => $this->studentListMinistryCurricula($user, $args),
+                'student_toggle_ministry_unit' => $this->studentToggleMinistryUnit($user, $args),
+                'student_list_ai_courses' => $this->studentListAiCourses($user),
                 'student_create_ai_course' => $this->studentCreateAiCourse($user, $args),
+                'student_delete_ai_course' => $this->studentDeleteAiCourse($user, $args),
+                'student_get_revision_plan' => $this->studentGetRevisionPlan($user),
+                'student_get_gamification_and_leagues' => $this->studentGetGamificationAndLeagues($user),
+                'student_get_certificates' => $this->studentGetCertificates($user),
+                'student_get_billing_and_credits' => $this->studentGetBillingAndCredits($user),
                 'student_update_profile' => $this->studentUpdateProfile($user, $args),
-                'student_leave_group' => $this->studentLeaveGroup($user, $args),
 
                 // ── Center Tools ──
                 'center_get_dashboard_summary' => $this->centerDashboardSummary($user),
@@ -198,16 +254,21 @@ class AssistantToolExecutor
                 'center_delete_branch' => $this->centerDeleteBranch($user, $args),
                 'center_list_rooms' => $this->centerListRooms($user),
                 'center_create_room' => $this->centerCreateRoom($user, $args),
+                'center_list_groups' => $this->centerListGroups($user, $args),
+                'center_list_teachers' => $this->centerListTeachers($user),
+                'center_get_financials' => $this->centerGetFinancials($user),
                 'center_create_task' => $this->centerCreateTask($user, $args),
                 'center_create_announcement' => $this->centerCreateAnnouncement($user, $args),
 
                 // ── Parent Tools ──
                 'parent_get_overview' => $this->parentGetOverview($user),
                 'parent_get_child_report' => $this->parentGetChildReport($user, $args),
+                'parent_list_inquiries' => $this->parentListInquiries($user),
                 'parent_create_inquiry' => $this->parentCreateInquiry($user, $args),
 
                 // ── Admin Tools ──
                 'admin_get_dashboard_summary' => $this->adminDashboardSummary(),
+                'admin_list_pending_verifications' => $this->adminListPendingVerifications(),
                 'admin_create_announcement' => $this->adminCreateAnnouncement($user, $args),
                 'admin_delete_announcement' => $this->adminDeleteAnnouncement($user, $args),
 
@@ -294,6 +355,106 @@ class AssistantToolExecutor
         $en = $lang === 'en' ? 'Switched platform language to English.' : 'Switched platform language to Arabic.';
 
         return $this->ok('switch_language', $ar, $en, $ar, $en, ['lang' => $lang], null, [['type' => 'language', 'lang' => $lang]]);
+    }
+
+    protected function handleOpenSearch(): array
+    {
+        return $this->ok(
+            'open_search',
+            'تم فتح البحث السريع',
+            'Quick Search Opened',
+            'فتحت لك نافذة البحث السريع في المنصة.',
+            'Opened platform quick search.',
+            [],
+            null,
+            [['type' => 'open_search']]
+        );
+    }
+
+    protected function handleListNotifications(User $user, array $args): array
+    {
+        $role = $this->catalog->resolveRole($user);
+        $filters = [
+            'per_page' => 8,
+            'unread_only' => ! empty($args['unread_only']),
+        ];
+
+        $res = match ($role) {
+            'student' => app(StudentNotificationService::class)->list($user, $filters),
+            'teacher' => app(TeacherNotificationService::class)->list($user, $filters),
+            'center' => app(CenterNotificationService::class)->list($user, $filters),
+            'parent' => app(ParentNotificationService::class)->list($user, $filters),
+            'admin' => app(AdminNotificationService::class)->list($user, $filters),
+            default => ['items' => [], 'unreadCount' => 0],
+        };
+
+        $rawItems = is_array($res['items'] ?? null) ? array_slice($res['items'], 0, 8) : [];
+        $unreadCount = (int) ($res['unreadCount'] ?? 0);
+        $items = array_map(static fn (array $n) => [
+            'title_ar' => $n['titleAr'] ?? $n['title_ar'] ?? $n['title'] ?? '',
+            'body_ar' => $n['bodyAr'] ?? $n['body_ar'] ?? $n['message'] ?? '',
+            'is_read' => (bool) ($n['isRead'] ?? $n['is_read'] ?? false),
+            'created_at' => $n['createdAt'] ?? $n['created_at'] ?? null,
+        ], $rawItems);
+
+        $count = count($items);
+        $ar = $count === 0
+            ? 'مفيش إشعارات جديدة حالياً.'
+            : "عندك {$unreadCount} إشعار غير مقروء وآخر {$count} إشعارات جاهزة.";
+        $en = $count === 0
+            ? 'You have no notifications right now.'
+            : "You have {$unreadCount} unread notifications.";
+
+        return $this->ok(
+            'list_notifications',
+            'آخر الإشعارات',
+            'Latest Notifications',
+            $ar,
+            $en,
+            ['unread_count' => $unreadCount, 'items' => $items],
+            "/{$role}/notifications"
+        );
+    }
+
+    protected function handleBrowseMarketplace(array $args): array
+    {
+        $res = app(PublicMarketplaceService::class)->listTeachers([
+            'search' => $args['search'] ?? null,
+            'subject' => $args['subject'] ?? null,
+            'grade' => $args['grade'] ?? null,
+            'per_page' => 8,
+        ]);
+
+        $items = collect($res['items'] ?? [])->take(8)->map(static fn (array $t) => [
+            'name_ar' => $t['nameAr'] ?? '',
+            'subject_ar' => $t['subjectAr'] ?? '',
+            'courses_count' => (int) ($t['coursesCount'] ?? 0),
+            'students_count' => (int) ($t['studentsCount'] ?? 0),
+            'courses' => collect($t['courses'] ?? [])->take(3)->map(static fn (array $c) => [
+                'title_ar' => $c['titleAr'] ?? '',
+                'grade_ar' => $c['gradeAr'] ?? '',
+                'price_egp' => (float) ($c['priceEgp'] ?? 0),
+            ])->values()->all(),
+        ])->values()->all();
+
+        $count = count($items);
+        $names = collect($items)->take(4)->pluck('name_ar')->filter()->implode('، ');
+        $ar = $count === 0
+            ? 'ملقيتش معلمين مطابقين للبحث ده حالياً في السوق.'
+            : "لقيت {$count} معلمين في سوق متفوّق: {$names}.";
+        $en = $count === 0
+            ? 'No matching teachers found in the marketplace right now.'
+            : "Found {$count} teachers in the marketplace.";
+
+        return $this->ok(
+            'browse_marketplace',
+            'سوق المعلمين والمقررات',
+            'Motafawweq Marketplace',
+            $ar,
+            $en,
+            ['count' => $count, 'teachers' => $items, 'stats' => $res['stats'] ?? []],
+            '/marketplace'
+        );
     }
 
     protected function handleMarkAllNotificationsRead(User $user): array
@@ -1054,6 +1215,156 @@ class AssistantToolExecutor
         );
     }
 
+    protected function teacherListExams(User $teacher, array $args): array
+    {
+        $tier = $this->teacherBillingService->resolveActivePlanTier($teacher);
+        if (! $tier->allowsExams()) {
+            return $this->fail('teacher_list_exams', 'ميزة الامتحانات متاحة بدءاً من باقة المعلم بلس (Plus).', 'Exams require Teacher Plus or Pro.', '/teacher/billing');
+        }
+
+        $exams = app(TeacherExamService::class)->listExams($teacher, ['search' => $args['search'] ?? null]);
+        $items = $exams->take(12)->map(static fn (Exam $e) => [
+            'uuid' => $e->uuid,
+            'title_ar' => $e->title_ar,
+            'status' => $e->status?->value ?? (string) $e->status,
+            'duration_minutes' => (int) $e->duration_minutes,
+            'questions_count' => (int) ($e->questions_count ?? 0),
+            'show_results' => (bool) $e->show_results,
+        ])->values()->all();
+
+        $count = $exams->count();
+        $titles = collect($items)->take(5)->pluck('title_ar')->implode('، ');
+        $ar = $count === 0 ? 'معندكش امتحانات حالياً. قولي أنشئ امتحان وأنا أعملهولك بأسئلته فوراً.' : "عندك {$count} امتحان: {$titles}.";
+        $en = $count === 0 ? 'You have no exams yet.' : "You have {$count} exams.";
+
+        return $this->ok('teacher_list_exams', 'قائمة امتحاناتك', 'Your Exams', $ar, $en, ['count' => $count, 'items' => $items], '/teacher/exams');
+    }
+
+    protected function teacherToggleExamStatus(User $teacher, array $args): array
+    {
+        $tier = $this->teacherBillingService->resolveActivePlanTier($teacher);
+        if (! $tier->allowsExams()) {
+            return $this->fail('teacher_toggle_exam_status', 'ميزة الامتحانات متاحة بدءاً من باقة المعلم بلس.', 'Exams require Plus or Pro.', '/teacher/billing');
+        }
+
+        $identifier = trim((string) ($args['exam_uuid'] ?? ''));
+        $exam = Str::isUuid($identifier)
+            ? Exam::where('teacher_id', $teacher->id)->where('uuid', $identifier)->first()
+            : Exam::where('teacher_id', $teacher->id)->where('title_ar', 'like', "%{$identifier}%")->latest('id')->first();
+
+        if (! $exam) {
+            return $this->fail('teacher_toggle_exam_status', 'لم أجد الامتحان المطلوب في حسابك.', 'Exam not found.');
+        }
+
+        $action = (string) ($args['action'] ?? 'toggle_status');
+        $svc = app(TeacherExamService::class);
+        $updated = $action === 'toggle_results' ? $svc->toggleResults($teacher, $exam->uuid) : $svc->toggleStatus($teacher, $exam->uuid);
+        $statusVal = $updated->status?->value ?? (string) $updated->status;
+
+        $ar = $action === 'toggle_results'
+            ? ($updated->show_results ? "تم إظهار نتائج امتحان «{$updated->title_ar}» للطلاب." : "تم إخفاء نتائج امتحان «{$updated->title_ar}» مؤقتاً.")
+            : ($statusVal === 'active' ? "تم فتح امتحان «{$updated->title_ar}» للطلاب." : "تم إغلاق امتحان «{$updated->title_ar}».");
+        $en = "Updated exam \"{$updated->title_ar}\" successfully.";
+
+        return $this->ok(
+            'teacher_toggle_exam_status',
+            "تحديث امتحان: {$updated->title_ar}",
+            'Exam Updated',
+            $ar,
+            $en,
+            ['uuid' => $updated->uuid, 'status' => $statusVal, 'show_results' => (bool) $updated->show_results],
+            '/teacher/exams',
+            [['type' => 'refresh', 'scope' => 'teacher_exams']]
+        );
+    }
+
+    protected function teacherListHomeworks(User $teacher, array $args): array
+    {
+        $tier = $this->teacherBillingService->resolveActivePlanTier($teacher);
+        if (! $tier->allowsHomework()) {
+            return $this->fail('teacher_list_homeworks', 'الواجبات متاحة بدءاً من باقة المعلم بلس.', 'Homework requires Plus or Pro.', '/teacher/billing');
+        }
+
+        $list = app(TeacherHomeworkService::class)->listHomeworks($teacher, ['search' => $args['search'] ?? null]);
+        $items = $list->take(12)->map(static fn ($hw) => [
+            'uuid' => $hw->uuid,
+            'title_ar' => $hw->title_ar,
+            'max_grade' => (int) $hw->max_grade,
+            'due_date' => $hw->due_date?->format('Y-m-d'),
+        ])->values()->all();
+
+        $count = $list->count();
+        $ar = $count === 0 ? 'معندكش واجبات حالياً.' : "عندك {$count} واجب منزلي مسجل.";
+        $en = $count === 0 ? 'No homeworks created yet.' : "You have {$count} homeworks.";
+
+        return $this->ok('teacher_list_homeworks', 'قائمة الواجبات', 'Your Homeworks', $ar, $en, ['count' => $count, 'items' => $items], '/teacher/homework');
+    }
+
+    protected function teacherListLessons(User $teacher, array $args): array
+    {
+        $lessons = app(TeacherStudioService::class)->listLessons($teacher, ['search' => $args['search'] ?? null]);
+        $items = $lessons->take(15)->map(static fn (Lesson $l) => [
+            'uuid' => $l->uuid,
+            'title_ar' => $l->title_ar,
+            'subject_ar' => $l->subject_ar,
+            'status' => $l->status?->value ?? (string) $l->status,
+        ])->values()->all();
+
+        $count = $lessons->count();
+        $titles = collect($items)->take(5)->pluck('title_ar')->implode('، ');
+        $ar = $count === 0 ? 'معندكش حصص مسجلة حالياً.' : "عندك {$count} حصة: {$titles}.";
+        $en = $count === 0 ? 'No lessons yet.' : "You have {$count} lessons.";
+
+        return $this->ok('teacher_list_lessons', 'حصص الاستوديو', 'Studio Lessons', $ar, $en, ['count' => $count, 'items' => $items], '/teacher/studio');
+    }
+
+    protected function teacherGetAtRiskStudents(User $teacher): array
+    {
+        $svc = app(TeacherAnalyticsService::class);
+        $radar = $svc->getAtRiskRadar($teacher, []);
+        $weak = $svc->getWeakAreas($teacher);
+        $count = $radar->count();
+        $items = $radar->take(10)->map(static fn ($sig) => [
+            'student_name' => $sig->student?->name ?? 'طالب',
+            'risk_level' => $sig->risk_level?->value ?? (string) $sig->risk_level,
+            'reason_ar' => $sig->reason_ar ?? '',
+        ])->values()->all();
+
+        $ar = $count === 0 ? 'مفيش طلاب في منطقة الخطر حالياً — مستوى طلابك مستقر.' : "فيه {$count} طالب محتاجين متابعة عاجلة في رادار المتعثرين.";
+        $en = $count === 0 ? 'No at-risk student alerts right now.' : "{$count} students flagged for attention.";
+
+        return $this->ok(
+            'teacher_get_at_risk_students',
+            'رادار الطلاب المتعثرين',
+            'At-Risk Student Radar',
+            $ar,
+            $en,
+            ['at_risk_count' => $count, 'students' => $items, 'weak_areas_count' => count($weak['topics'] ?? $weak ?? [])],
+            '/teacher/dashboard'
+        );
+    }
+
+    protected function teacherGetBillingAndCredits(User $teacher): array
+    {
+        $tier = $this->teacherBillingService->resolveActivePlanTier($teacher);
+        $usage = $this->teacherBillingService->getUsageStats($teacher);
+        $summary = $this->teacherBillingService->getBillingSummary($teacher);
+        $credits = (int) ($summary['aiCredits']['balance'] ?? $summary['creditsBalance'] ?? 0);
+
+        $ar = "باقتك الحالية هي {$tier->labelAr()}، ورصيدك من كريدت الذكاء الاصطناعي {$credits}.";
+        $en = "Your current plan is {$tier->labelEn()} with {$credits} AI credits.";
+
+        return $this->ok(
+            'teacher_get_billing_and_credits',
+            'باقتك ورصيد الذكاء الاصطناعي',
+            'Plan & AI Credits',
+            $ar,
+            $en,
+            ['plan_tier' => $tier->value, 'plan_name_ar' => $tier->labelAr(), 'ai_credits' => $credits, 'usage' => $usage],
+            '/teacher/billing'
+        );
+    }
+
     /* ----------------------------------------------------------------- */
     /* Student Tools */
     /* ----------------------------------------------------------------- */
@@ -1061,13 +1372,17 @@ class AssistantToolExecutor
     protected function studentDashboardSummary(User $student): array
     {
         $dash = app(StudentDashboardService::class)->getDashboard($student);
-        $kpis = $dash['kpis'] ?? $dash['stats'] ?? [];
+        $kpis = $dash['kpis'] ?? [];
+        $activity = $dash['activity'] ?? [];
         $xp = (int) ($kpis['totalXp'] ?? $kpis['xp'] ?? 0);
-        $streak = (int) ($kpis['streakDays'] ?? $kpis['streak'] ?? 0);
-        $coursesCount = count($dash['courses'] ?? []);
+        $streak = (int) ($activity['streakDays'] ?? $kpis['streakDays'] ?? $kpis['streak'] ?? 0);
+        $coursesCount = (int) ($kpis['enrolledCourses'] ?? $kpis['coursesCount'] ?? count($dash['continueLessonsByCourse'] ?? []));
+        $todayTasks = array_slice($dash['todayTasks'] ?? [], 0, 6);
+        $upcomingDeadlines = array_slice($dash['upcomingDeadlines'] ?? [], 0, 5);
+        $upcomingHomeworks = array_slice($dash['upcomingHomeworks'] ?? [], 0, 5);
 
-        $ar = "أداءك ممتاز! عندك {$coursesCount} مقرر، ورصيدك {$xp} نقطة خبرة، وسلسلة التزام {$streak} يوم.";
-        $en = "Great progress! You have {$coursesCount} courses, {$xp} XP, and a {$streak}-day study streak.";
+        $ar = "مستواك رائع! عندك {$coursesCount} مقرر، ورصيدك {$xp} نقطة خبرة (XP)، وسلسلة التزام {$streak} يوم، وعندك ".count($todayTasks).' مهام النهاردة.';
+        $en = "Great progress! You have {$coursesCount} courses, {$xp} XP, a {$streak}-day streak, and ".count($todayTasks).' tasks today.';
 
         return $this->ok(
             'student_get_dashboard_summary',
@@ -1075,7 +1390,15 @@ class AssistantToolExecutor
             'Your Study Summary',
             $ar,
             $en,
-            ['coursesCount' => $coursesCount, 'xp' => $xp, 'streak' => $streak],
+            [
+                'courses_count' => $coursesCount,
+                'xp' => $xp,
+                'streak_days' => $streak,
+                'today_tasks' => $todayTasks,
+                'upcoming_deadlines' => $upcomingDeadlines,
+                'upcoming_homeworks' => $upcomingHomeworks,
+                'recommendation' => $dash['smartRecommendation'] ?? null,
+            ],
             '/student/dashboard'
         );
     }
@@ -1083,25 +1406,186 @@ class AssistantToolExecutor
     protected function studentListCourses(User $student, array $args): array
     {
         $courses = app(StudentCourseLessonService::class)->listCourses($student, $args['search'] ?? null);
+        $aiCourses = app(StudentConvertedLectureService::class)->listCourses($student);
+
+        $items = collect($courses)->take(15)->map(static fn (array $c) => [
+            'uuid' => $c['uuid'] ?? $c['id'] ?? '',
+            'title_ar' => $c['titleAr'] ?? '',
+            'subject_ar' => $c['subjectAr'] ?? '',
+            'grade_ar' => $c['gradeAr'] ?? '',
+            'teacher_name' => $c['teacherName'] ?? '',
+            'price_egp' => (float) ($c['priceEgp'] ?? 0),
+            'is_enrolled' => (bool) ($c['isEnrolled'] ?? false),
+            'lessons_count' => (int) ($c['lessonsCount'] ?? 0),
+            'progress_percent' => (int) ($c['progress'] ?? $c['progressPercent'] ?? 0),
+        ])->values()->all();
+
+        $personalItems = collect($aiCourses)->take(10)->map(static fn (array $c) => [
+            'uuid' => $c['id'] ?? $c['uuid'] ?? '',
+            'title_ar' => $c['titleAr'] ?? '',
+            'subject_ar' => $c['subjectAr'] ?? '',
+            'lectures_count' => (int) ($c['lecturesCount'] ?? 0),
+        ])->values()->all();
+
         $count = count($courses);
-        $titles = collect($courses)->take(5)->pluck('titleAr')->filter()->implode('، ');
+        $aiCount = count($aiCourses);
+        $titles = collect($items)->take(5)->pluck('title_ar')->filter()->implode('، ');
 
-        $ar = $count === 0 ? 'لسه مش مشترك في مقررات حالياً.' : "عندك {$count} مقرر دراسي: {$titles}.";
-        $en = $count === 0 ? 'You are not enrolled in any courses yet.' : "You are enrolled in {$count} courses.";
+        $ar = $count === 0 && $aiCount === 0
+            ? 'لسه مش مشترك في مقررات حالياً. قولي أدورلك على مدرس أو أعملك مقرر شخصي!'
+            : "عندك {$count} مقرر دراسي".($titles !== '' ? " ({$titles})" : '').($aiCount > 0 ? "، بالإضافة إلى {$aiCount} مقرر شخصي في المحاضرات المحولة." : '.');
+        $en = "Found {$count} courses and {$aiCount} personal AI courses.";
 
-        return $this->ok('student_list_courses', 'مقرراتك الدراسية', 'My Courses', $ar, $en, ['count' => $count], '/student/courses');
+        return $this->ok(
+            'student_list_courses',
+            'مقرراتك الدراسية',
+            'My Courses',
+            $ar,
+            $en,
+            ['count' => $count, 'items' => $items, 'personal_ai_courses' => $personalItems],
+            '/student/courses'
+        );
+    }
+
+    protected function studentGetCourseLessons(User $student, array $args): array
+    {
+        $identifier = trim((string) ($args['course_uuid'] ?? ''));
+        $courseUuid = $this->resolveStudentCourseUuid($student, $identifier);
+        if ($courseUuid === null) {
+            return $this->fail('student_get_course_lessons', 'لم أجد المقرر المطلوب. قولي اسم المقرر بالظبط.', 'Course not found.');
+        }
+
+        $course = app(StudentCourseLessonService::class)->getCourse($student, $courseUuid);
+        $lessons = collect($course['lessons'] ?? [])->take(20)->map(static fn (array $l) => [
+            'uuid' => $l['uuid'] ?? $l['id'] ?? '',
+            'title_ar' => $l['titleAr'] ?? $l['title'] ?? '',
+            'duration_label' => $l['durationLabel'] ?? $l['duration'] ?? '',
+            'is_completed' => (bool) ($l['isCompleted'] ?? $l['completed'] ?? false),
+            'is_bookmarked' => (bool) ($l['isBookmarked'] ?? false),
+        ])->values()->all();
+
+        $title = (string) ($course['titleAr'] ?? 'المقرر');
+        $count = count($lessons);
+        $ar = "مقرر «{$title}» فيه {$count} حصة.";
+        $en = "Course \"{$title}\" has {$count} lessons.";
+
+        return $this->ok(
+            'student_get_course_lessons',
+            "حصص مقرر: {$title}",
+            "Lessons: {$title}",
+            $ar,
+            $en,
+            ['course_uuid' => $courseUuid, 'course_title' => $title, 'lessons_count' => $count, 'lessons' => $lessons],
+            '/student/courses'
+        );
+    }
+
+    protected function studentToggleLessonComplete(User $student, array $args): array
+    {
+        $lesson = $this->findStudentLesson($student, (string) ($args['lesson_uuid'] ?? ''));
+        if (! $lesson) {
+            return $this->fail('student_toggle_lesson_complete', 'لم أجد الحصة المطلوبة في مقرراتك.', 'Lesson not found.');
+        }
+
+        $res = app(StudentCourseLessonService::class)->toggleComplete($student, $lesson->uuid);
+        $done = (bool) ($res['isCompleted'] ?? $res['completed'] ?? true);
+        $ar = $done ? "تم تعليم حصة «{$lesson->title_ar}» كمكتملة!" : "تم إلغاء علامة الاكتمال عن حصة «{$lesson->title_ar}».";
+        $en = $done ? "Marked lesson \"{$lesson->title_ar}\" as completed!" : "Unmarked lesson \"{$lesson->title_ar}\".";
+
+        return $this->ok(
+            'student_toggle_lesson_complete',
+            $done ? 'تم إتمام الحصة' : 'تحديث حالة الحصة',
+            'Lesson Status Updated',
+            $ar,
+            $en,
+            ['lesson_uuid' => $lesson->uuid, 'title_ar' => $lesson->title_ar, 'is_completed' => $done],
+            '/student/courses',
+            [['type' => 'refresh', 'scope' => 'student_courses']]
+        );
+    }
+
+    protected function studentToggleLessonBookmark(User $student, array $args): array
+    {
+        $lesson = $this->findStudentLesson($student, (string) ($args['lesson_uuid'] ?? ''));
+        if (! $lesson) {
+            return $this->fail('student_toggle_lesson_bookmark', 'لم أجد الحصة المطلوبة في مقرراتك.', 'Lesson not found.');
+        }
+
+        $res = app(StudentCourseLessonService::class)->toggleBookmark($student, $lesson->uuid);
+        $bookmarked = (bool) ($res['isBookmarked'] ?? $res['bookmarked'] ?? true);
+        $ar = $bookmarked ? "تم حفظ حصة «{$lesson->title_ar}» في المفضلة!" : "تم إزالة حصة «{$lesson->title_ar}» من المفضلة.";
+        $en = $bookmarked ? "Bookmarked \"{$lesson->title_ar}\"." : "Removed bookmark for \"{$lesson->title_ar}\".";
+
+        return $this->ok(
+            'student_toggle_lesson_bookmark',
+            $bookmarked ? 'تم الحفظ في المفضلة' : 'تمت الإزالة من المفضلة',
+            'Bookmark Updated',
+            $ar,
+            $en,
+            ['lesson_uuid' => $lesson->uuid, 'title_ar' => $lesson->title_ar, 'is_bookmarked' => $bookmarked],
+            '/student/courses'
+        );
+    }
+
+    protected function studentAddLessonNote(User $student, array $args): array
+    {
+        $lesson = $this->findStudentLesson($student, (string) ($args['lesson_uuid'] ?? ''));
+        $content = trim((string) ($args['content'] ?? ''));
+        if (! $lesson) {
+            return $this->fail('student_add_lesson_note', 'لم أجد الحصة المطلوبة لحفظ الملاحظة عليها.', 'Lesson not found.');
+        }
+        if ($content === '') {
+            return $this->fail('student_add_lesson_note', 'قولي نص الملاحظة اللي عايز تسجلها على الحصة.', 'Please provide note content.');
+        }
+
+        $note = app(StudentCourseLessonService::class)->createLessonNote($student, $lesson->uuid, [
+            'content' => $content,
+        ]);
+
+        return $this->ok(
+            'student_add_lesson_note',
+            "ملاحظة جديدة على حصة: {$lesson->title_ar}",
+            'Lesson Note Saved',
+            "تم حفظ ملاحظتك على حصة «{$lesson->title_ar}» بنجاح!",
+            "Saved your note on \"{$lesson->title_ar}\".",
+            $note,
+            '/student/courses'
+        );
     }
 
     protected function studentListGroups(User $student): array
     {
         $groups = app(StudentGroupScheduleService::class)->listMyGroups($student);
+        $items = collect($groups)->take(12)->map(static fn (array $g) => [
+            'group_uuid' => $g['groupId'] ?? '',
+            'enrollment_uuid' => $g['enrollmentId'] ?? '',
+            'name_ar' => $g['nameAr'] ?? '',
+            'subject_ar' => $g['subjectAr'] ?? '',
+            'teacher_name' => $g['teacherName'] ?? '',
+            'schedule_ar' => $g['scheduleAr'] ?? '',
+            'center_name' => $g['centerName'] ?? '',
+            'hall_name' => $g['hallName'] ?? '',
+            'join_code' => $g['joinCode'] ?? '',
+            'status' => $g['enrollmentStatus'] ?? '',
+            'is_teacher_invite' => (bool) ($g['isTeacherInvite'] ?? false),
+            'attendance_rate' => $g['attendanceRate'] ?? null,
+        ])->values()->all();
+
         $count = count($groups);
-        $names = collect($groups)->take(5)->pluck('nameAr')->filter()->implode('، ');
+        $names = collect($items)->take(5)->pluck('name_ar')->filter()->implode('، ');
 
         $ar = $count === 0 ? 'أنت غير منضم لأي مجموعة دراسية حالياً.' : "أنت منضم في {$count} مجموعة: {$names}.";
         $en = $count === 0 ? 'You have not joined any study groups yet.' : "You are in {$count} study groups.";
 
-        return $this->ok('student_list_groups', 'مجموعاتك الدراسية', 'My Study Groups', $ar, $en, ['count' => $count], '/student/groups');
+        return $this->ok(
+            'student_list_groups',
+            'مجموعاتك الدراسية',
+            'My Study Groups',
+            $ar,
+            $en,
+            ['count' => $count, 'items' => $items],
+            '/student/groups'
+        );
     }
 
     protected function studentJoinGroupByCode(User $student, array $args): array
@@ -1126,25 +1610,113 @@ class AssistantToolExecutor
         );
     }
 
+    protected function studentRespondGroupInvitation(User $student, array $args): array
+    {
+        $identifier = trim((string) ($args['enrollment_uuid'] ?? ''));
+        $decision = strtolower(trim((string) ($args['decision'] ?? 'accept'))) === 'decline' ? 'decline' : 'accept';
+
+        $enrollmentUuid = $identifier;
+        if (! Str::isUuid($enrollmentUuid)) {
+            $groups = app(StudentGroupScheduleService::class)->listMyGroups($student);
+            foreach ($groups as $g) {
+                if (! empty($g['isTeacherInvite']) && ($identifier === '' || str_contains((string) ($g['nameAr'] ?? ''), $identifier))) {
+                    $enrollmentUuid = (string) ($g['enrollmentId'] ?? '');
+                    break;
+                }
+            }
+        }
+        if (! Str::isUuid($enrollmentUuid)) {
+            return $this->fail('student_respond_group_invitation', 'مفيش دعوة مجموعة معلقة بالاسم ده.', 'No matching pending group invitation found.');
+        }
+
+        $roster = app(TeacherRosterService::class);
+        if ($decision === 'accept') {
+            $enrollment = $roster->studentAcceptInvitation($student, $enrollmentUuid);
+            $name = $enrollment->group?->name_ar ?? 'المجموعة';
+
+            return $this->ok(
+                'student_respond_group_invitation',
+                "تم قبول دعوة: {$name}",
+                'Invitation Accepted',
+                "تم قبول الدعوة والانضمام لمجموعة «{$name}» بنجاح!",
+                "Accepted invitation and joined \"{$name}\"!",
+                ['enrollment_uuid' => $enrollmentUuid],
+                '/student/groups',
+                [['type' => 'refresh', 'scope' => 'student_groups']]
+            );
+        }
+
+        $roster->studentDeclineInvitation($student, $enrollmentUuid);
+
+        return $this->ok(
+            'student_respond_group_invitation',
+            'تم رفض الدعوة',
+            'Invitation Declined',
+            'تم رفض دعوة الانضمام للمجموعة.',
+            'Declined the group invitation.',
+            ['enrollment_uuid' => $enrollmentUuid],
+            '/student/groups',
+            [['type' => 'refresh', 'scope' => 'student_groups']]
+        );
+    }
+
     protected function studentGetSchedule(User $student): array
     {
         $schedule = app(StudentGroupScheduleService::class)->getWeeklySchedule($student);
-        $sessionsCount = count($schedule['studySessions'] ?? []);
-        $classesCount = count($schedule['classes'] ?? $schedule['groupSessions'] ?? []);
+        $classSessions = is_array($schedule['classSessions'] ?? null) ? $schedule['classSessions'] : [];
+        $personalSessions = is_array($schedule['personalSessions'] ?? null) ? $schedule['personalSessions'] : [];
+        $notesMap = is_array($schedule['scheduleNotes'] ?? null) ? $schedule['scheduleNotes'] : [];
 
-        $ar = "عندك {$classesCount} حصة مجموعة و{$sessionsCount} جلسة مذاكرة شخصية في جدولك الأسبوعي.";
-        $en = "You have {$classesCount} group classes and {$sessionsCount} personal study sessions this week.";
+        $flatNotes = [];
+        foreach ($notesMap as $dayKey => $dayNotes) {
+            if (! is_array($dayNotes)) {
+                continue;
+            }
+            foreach ($dayNotes as $n) {
+                $flatNotes[] = [
+                    'uuid' => $n['id'] ?? '',
+                    'day' => $dayKey,
+                    'text' => $n['text'] ?? '',
+                    'time' => $n['time'] ?? null,
+                    'priority' => $n['priority'] ?? 'medium',
+                    'is_done' => (bool) ($n['isDone'] ?? false),
+                ];
+            }
+        }
 
-        return $this->ok('student_get_schedule', 'جدولك الأسبوعي', 'Weekly Schedule', $ar, $en, ['classes' => $classesCount, 'studySessions' => $sessionsCount], '/student/schedule');
+        $classesCount = count($classSessions);
+        $sessionsCount = count($personalSessions);
+        $notesCount = count($flatNotes);
+
+        $ar = "في جدولك الأسبوعي حالياً {$classesCount} حصة مجموعة، و{$sessionsCount} جلسة مذاكرة شخصية، و{$notesCount} ملاحظة يومية.";
+        $en = "Your weekly schedule has {$classesCount} group classes, {$sessionsCount} personal study sessions, and {$notesCount} daily notes.";
+
+        return $this->ok(
+            'student_get_schedule',
+            'جدولك الأسبوعي',
+            'Weekly Schedule',
+            $ar,
+            $en,
+            [
+                'classes_count' => $classesCount,
+                'study_sessions_count' => $sessionsCount,
+                'notes_count' => $notesCount,
+                'class_sessions' => array_slice($classSessions, 0, 15),
+                'personal_sessions' => array_slice($personalSessions, 0, 15),
+                'schedule_notes' => array_slice($flatNotes, 0, 15),
+                'summary' => $schedule['summary'] ?? [],
+            ],
+            '/student/schedule'
+        );
     }
 
     protected function studentCreateStudySession(User $student, array $args): array
     {
-        $day = $this->normalizeDay((string) ($args['day_of_week'] ?? $args['day'] ?? 'saturday'));
+        $day = $this->normalizeDay((string) ($args['day_of_week'] ?? $args['day'] ?? 'today'));
         $subject = trim((string) ($args['subject_ar'] ?? $args['subject'] ?? 'مذاكرة عامة'));
         $title = trim((string) ($args['title_ar'] ?? $args['title'] ?? "مذاكرة {$subject}"));
-        $start = trim((string) ($args['start_time'] ?? '18:00'));
-        $end = trim((string) ($args['end_time'] ?? '19:30'));
+        $start = trim((string) ($args['start_time'] ?? '19:00'));
+        $end = trim((string) ($args['end_time'] ?? '20:30'));
 
         $session = app(StudentGroupScheduleService::class)->createStudySession($student, [
             'day_of_week' => $day,
@@ -1173,9 +1745,55 @@ class AssistantToolExecutor
         );
     }
 
+    protected function studentToggleStudySession(User $student, array $args): array
+    {
+        $session = $this->findStudentStudySession($student, (string) ($args['session_uuid'] ?? ''));
+        if (! $session) {
+            return $this->fail('student_toggle_study_session', 'ملقيتش جلسة المذاكرة المطلوبة في جدولك.', 'Study session not found.');
+        }
+
+        $updated = app(StudentGroupScheduleService::class)->toggleStudySession($student, $session->uuid);
+        $done = (bool) $updated->is_completed;
+        $ar = $done ? "عاش! تم تعليم جلسة «{$updated->title_ar}» كمكتملة." : "تم إلغاء علامة الاكتمال عن جلسة «{$updated->title_ar}».";
+        $en = $done ? "Marked study session \"{$updated->title_ar}\" as completed!" : "Marked study session \"{$updated->title_ar}\" incomplete.";
+
+        return $this->ok(
+            'student_toggle_study_session',
+            $done ? "تم إنجاز: {$updated->title_ar}" : "تحديث جلسة: {$updated->title_ar}",
+            'Study Session Updated',
+            $ar,
+            $en,
+            ['uuid' => $updated->uuid, 'is_completed' => $done],
+            '/student/schedule',
+            [['type' => 'refresh', 'scope' => 'student_schedule']]
+        );
+    }
+
+    protected function studentDeleteStudySession(User $student, array $args): array
+    {
+        $session = $this->findStudentStudySession($student, (string) ($args['session_uuid'] ?? ''));
+        if (! $session) {
+            return $this->fail('student_delete_study_session', 'ملقيتش جلسة المذاكرة المطلوبة لحذفها.', 'Study session not found.');
+        }
+
+        $title = $session->title_ar;
+        app(StudentGroupScheduleService::class)->deleteStudySession($student, $session->uuid);
+
+        return $this->ok(
+            'student_delete_study_session',
+            "تم حذف جلسة: {$title}",
+            'Study Session Deleted',
+            "تم حذف جلسة المذاكرة «{$title}» من جدولك بنجاح.",
+            "Deleted study session \"{$title}\".",
+            ['title_ar' => $title],
+            '/student/schedule',
+            [['type' => 'refresh', 'scope' => 'student_schedule']]
+        );
+    }
+
     protected function studentCreateScheduleNote(User $student, array $args): array
     {
-        $day = $this->normalizeDay((string) ($args['day_of_week'] ?? $args['day'] ?? 'saturday'));
+        $day = $this->normalizeDay((string) ($args['day_of_week'] ?? $args['day'] ?? 'today'));
         $text = trim((string) ($args['text'] ?? ''));
         if ($text === '') {
             return $this->fail('student_create_schedule_note', 'قولي نص الملحوظة اللي عايز تضيفها.', 'Please tell me the note text.');
@@ -1200,6 +1818,268 @@ class AssistantToolExecutor
                 ['type' => 'navigate', 'path' => '/student/schedule'],
                 ['type' => 'refresh', 'scope' => 'student_schedule'],
             ]
+        );
+    }
+
+    protected function studentToggleScheduleNote(User $student, array $args): array
+    {
+        $note = $this->findStudentScheduleNote($student, (string) ($args['note_uuid'] ?? ''));
+        if (! $note) {
+            return $this->fail('student_toggle_schedule_note', 'ملقيتش الملاحظة المطلوبة في جدولك.', 'Schedule note not found.');
+        }
+
+        $updated = app(StudentGroupScheduleService::class)->toggleScheduleNote($student, $note->uuid);
+        $done = (bool) ($updated['isDone'] ?? true);
+        $ar = $done ? "تم تعليم الملاحظة «{$note->text}» كمكتملة!" : "تم إعادة فتح الملاحظة «{$note->text}».";
+        $en = $done ? 'Marked schedule note done.' : 'Reopened schedule note.';
+
+        return $this->ok(
+            'student_toggle_schedule_note',
+            $done ? 'تم إنجاز الملاحظة' : 'تحديث الملاحظة',
+            'Schedule Note Updated',
+            $ar,
+            $en,
+            $updated,
+            '/student/schedule',
+            [['type' => 'refresh', 'scope' => 'student_schedule']]
+        );
+    }
+
+    protected function studentDeleteScheduleNote(User $student, array $args): array
+    {
+        $note = $this->findStudentScheduleNote($student, (string) ($args['note_uuid'] ?? ''));
+        if (! $note) {
+            return $this->fail('student_delete_schedule_note', 'ملقيتش الملاحظة المطلوبة لحذفها.', 'Schedule note not found.');
+        }
+
+        $text = $note->text;
+        app(StudentGroupScheduleService::class)->deleteScheduleNote($student, $note->uuid);
+
+        return $this->ok(
+            'student_delete_schedule_note',
+            'تم حذف الملاحظة',
+            'Schedule Note Deleted',
+            "تم حذف الملاحظة «{$text}» من جدولك بنجاح.",
+            "Deleted schedule note \"{$text}\".",
+            ['text' => $text],
+            '/student/schedule',
+            [['type' => 'refresh', 'scope' => 'student_schedule']]
+        );
+    }
+
+    protected function studentListExams(User $student, array $args): array
+    {
+        $exams = app(StudentExamTakingService::class)->listExams($student, $args['search'] ?? null);
+        $items = collect($exams)->take(12)->map(static fn (array $e) => [
+            'uuid' => $e['uuid'] ?? $e['id'] ?? '',
+            'title_ar' => $e['titleAr'] ?? '',
+            'course_title_ar' => $e['courseTitleAr'] ?? '',
+            'teacher_name' => $e['teacherName'] ?? '',
+            'duration_minutes' => (int) ($e['durationMinutes'] ?? 0),
+            'questions_count' => (int) ($e['questionsCount'] ?? 0),
+            'status' => $e['status'] ?? '',
+            'submission_status' => $e['submissionStatus'] ?? 'not_started',
+            'score' => $e['score'] ?? null,
+            'full_mark' => (int) ($e['fullMark'] ?? 0),
+            'percentage' => $e['percentage'] ?? null,
+            'due_date' => $e['dueDate'] ?? null,
+        ])->values()->all();
+
+        $count = count($exams);
+        $pending = collect($items)->where('submission_status', 'not_started')->count();
+        $ar = $count === 0
+            ? 'مفيش امتحانات متاحة ليك حالياً من معلميك.'
+            : "عندك {$count} امتحان متاح، منهم {$pending} لسه ما اتعملوش.";
+        $en = $count === 0 ? 'No exams available right now.' : "You have {$count} exams ({$pending} not started yet).";
+
+        return $this->ok(
+            'student_list_exams',
+            'امتحاناتك ودرجاتك',
+            'Your Exams & Scores',
+            $ar,
+            $en,
+            ['count' => $count, 'pending_count' => $pending, 'items' => $items],
+            '/student/exam'
+        );
+    }
+
+    protected function studentGetMistakeBank(User $student): array
+    {
+        $bank = app(StudentExamTakingService::class)->getMistakeBank($student);
+        $mistakes = is_array($bank['mistakes'] ?? null) ? $bank['mistakes'] : (is_array($bank) ? $bank : []);
+        $items = collect($mistakes)->take(10)->map(static fn ($m) => is_array($m) ? [
+            'question_ar' => $m['questionAr'] ?? $m['question_ar'] ?? $m['question'] ?? '',
+            'subject_ar' => $m['subjectAr'] ?? $m['courseTitleAr'] ?? '',
+            'correct_answer' => $m['correctAnswer'] ?? $m['correctOption'] ?? '',
+            'student_answer' => $m['studentAnswer'] ?? $m['selectedOption'] ?? '',
+        ] : [])->filter(fn ($x) => ! empty($x['question_ar']))->values()->all();
+
+        $count = count($items);
+        $ar = $count === 0 ? 'ممتاز! مفيش أخطاء مسجلة في بنك الأخطاء بتاعك حالياً.' : "عندك {$count} سؤال في بنك الأخطاء — أقدر أشرحلك أي واحد فيهم دلوقتي!";
+        $en = $count === 0 ? 'Awesome! Your mistake bank is empty.' : "Found {$count} questions in your mistake bank.";
+
+        return $this->ok(
+            'student_get_mistake_bank',
+            'بنك الأخطاء ونقاط الضعف',
+            'Mistake Bank & Weak Areas',
+            $ar,
+            $en,
+            ['count' => $count, 'mistakes' => $items],
+            '/student/weak-areas'
+        );
+    }
+
+    protected function studentListHomeworks(User $student): array
+    {
+        $list = app(StudentHomeworkService::class)->listHomeworks($student);
+        $items = collect($list)->take(12)->map(static fn (array $h) => [
+            'uuid' => $h['uuid'] ?? $h['id'] ?? '',
+            'title_ar' => $h['titleAr'] ?? '',
+            'course_title_ar' => $h['courseTitleAr'] ?? '',
+            'teacher_name' => $h['teacherName'] ?? '',
+            'due_date' => $h['dueDate'] ?? null,
+            'is_overdue' => (bool) ($h['isOverdue'] ?? false),
+            'status' => $h['submissionStatus'] ?? $h['status'] ?? 'not_submitted',
+            'grade' => $h['grade'] ?? null,
+            'max_grade' => (int) ($h['maxGrade'] ?? 0),
+        ])->values()->all();
+
+        $count = count($list);
+        $notSubmitted = collect($items)->where('status', 'not_submitted')->count();
+        $ar = $count === 0 ? 'مفيش واجبات منزلية مطلوبة منك حالياً.' : "عندك {$count} واجب، منهم {$notSubmitted} لسه ما اتسلموش.";
+        $en = $count === 0 ? 'No homeworks assigned right now.' : "You have {$count} homeworks ({$notSubmitted} pending).";
+
+        return $this->ok(
+            'student_list_homeworks',
+            'واجباتك المنزلية',
+            'Your Homeworks',
+            $ar,
+            $en,
+            ['count' => $count, 'pending_count' => $notSubmitted, 'items' => $items],
+            '/student/homework'
+        );
+    }
+
+    protected function studentGetAttendance(User $student): array
+    {
+        $data = app(StudentGroupScheduleService::class)->getAttendanceAndBarcode($student);
+        $summary = $data['summary'] ?? [];
+        $rate = (int) ($summary['overallRate'] ?? $data['overallRate'] ?? 100);
+        $present = (int) ($summary['presentCount'] ?? $data['presentCount'] ?? 0);
+        $late = (int) ($summary['lateCount'] ?? $data['lateCount'] ?? 0);
+        $absent = (int) ($summary['absentCount'] ?? $data['absentCount'] ?? 0);
+        $barcode = (string) ($data['primaryBarcode'] ?? $data['studentCode'] ?? $student->student_code ?? '');
+
+        $ar = "نسبة حضورك الإجمالية {$rate}% (حضرت {$present} حصة، تأخير {$late}، غياب {$absent})، وكود الطالب بتاعك هو {$barcode}.";
+        $en = "Your overall attendance rate is {$rate}% (present: {$present}, late: {$late}, absent: {$absent}). Student code: {$barcode}.";
+
+        return $this->ok(
+            'student_get_attendance',
+            'سجل الحضور وكود الطالب',
+            'Attendance & Student Code',
+            $ar,
+            $en,
+            [
+                'overall_rate' => $rate,
+                'present_count' => $present,
+                'late_count' => $late,
+                'absent_count' => $absent,
+                'student_barcode' => $barcode,
+            ],
+            '/student/groups'
+        );
+    }
+
+    protected function studentListMinistryCurricula(User $student, array $args): array
+    {
+        $res = app(StudentMinistryService::class)->listCurricula($student, null, $args['search'] ?? null);
+        $rawItems = is_array($res['items'] ?? null) ? $res['items'] : (is_array($res) ? $res : []);
+        $items = collect($rawItems)->take(12)->map(static fn (array $c) => [
+            'code' => $c['code'] ?? '',
+            'title_ar' => $c['titleAr'] ?? '',
+            'subject_ar' => $c['subjectAr'] ?? '',
+            'grade_ar' => $c['gradeAr'] ?? '',
+            'units_count' => (int) ($c['unitsCount'] ?? count($c['units'] ?? [])),
+            'progress_percent' => (int) ($c['progressPercent'] ?? 0),
+        ])->values()->all();
+
+        $count = count($items);
+        $titles = collect($items)->take(5)->pluck('subject_ar')->filter()->implode('، ');
+        $ar = $count === 0 ? 'ملقيتش مناهج وزارة مطابقة للبحث ده.' : "متاح ليك {$count} منهج وزاري رسمي: {$titles}.";
+        $en = "Found {$count} official Ministry curricula.";
+
+        return $this->ok(
+            'student_list_ministry_curricula',
+            'مناهج وزارة التربية والتعليم',
+            'Ministry of Education Curricula',
+            $ar,
+            $en,
+            ['count' => $count, 'items' => $items],
+            '/student/courses'
+        );
+    }
+
+    protected function studentToggleMinistryUnit(User $student, array $args): array
+    {
+        $rawCode = trim((string) ($args['curriculum_code'] ?? ''));
+        $unitIndex = max(0, (int) ($args['unit_index'] ?? 0));
+        $svc = app(StudentMinistryService::class);
+        $curriculaRes = $svc->listCurricula($student, null, $rawCode !== '' ? $rawCode : null);
+        $list = is_array($curriculaRes['items'] ?? null) ? $curriculaRes['items'] : [];
+
+        $code = $rawCode;
+        foreach ($list as $c) {
+            if (($c['code'] ?? '') === $rawCode || ($rawCode !== '' && (str_contains((string) ($c['subjectAr'] ?? ''), $rawCode) || str_contains((string) ($c['titleAr'] ?? ''), $rawCode)))) {
+                $code = (string) ($c['code'] ?? $rawCode);
+                break;
+            }
+        }
+        if ($code === '') {
+            return $this->fail('student_toggle_ministry_unit', 'حدد المادة أو كود المنهج الوزاري ورقم الوحدة.', 'Please specify the curriculum and unit.');
+        }
+
+        $updated = $svc->toggleUnitCompletion($student, $code, $unitIndex);
+        $unitNum = $unitIndex + 1;
+        $ar = "تم تحديث حالة الوحدة رقم {$unitNum} في المنهج الوزاري بنجاح!";
+        $en = "Updated unit #{$unitNum} progress successfully!";
+
+        return $this->ok(
+            'student_toggle_ministry_unit',
+            "تحديث الوحدة {$unitNum}",
+            'Ministry Unit Updated',
+            $ar,
+            $en,
+            $updated,
+            '/student/courses',
+            [['type' => 'refresh', 'scope' => 'student_courses']]
+        );
+    }
+
+    protected function studentListAiCourses(User $student): array
+    {
+        $svc = app(StudentConvertedLectureService::class);
+        $courses = $svc->listCourses($student);
+        $lectures = $svc->list($student);
+        $cCount = count($courses);
+        $lCount = count($lectures);
+        $titles = collect($courses)->take(5)->pluck('titleAr')->filter()->implode('، ');
+
+        $ar = $cCount === 0 && $lCount === 0
+            ? 'لسه معندكش مقررات شخصية أو محاضرات محولة. قولي أعملك مقرر شخصي أو أفتحلك صفحة تحويل المحاضرة الذكية!'
+            : "عندك {$cCount} مقرر شخصي".($titles !== '' ? " ({$titles})" : '')." و{$lCount} محاضرة محولة بالذكاء الاصطناعي.";
+        $en = "You have {$cCount} personal AI courses and {$lCount} converted lectures.";
+
+        return $this->ok(
+            'student_list_ai_courses',
+            'مقرراتك الشخصية والمحاضرات المحولة',
+            'Personal AI Courses & Lectures',
+            $ar,
+            $en,
+            [
+                'ai_courses' => array_slice($courses, 0, 12),
+                'converted_lectures_count' => $lCount,
+            ],
+            '/student/converted-lectures'
         );
     }
 
@@ -1235,10 +2115,130 @@ class AssistantToolExecutor
         );
     }
 
+    protected function studentDeleteAiCourse(User $student, array $args): array
+    {
+        $course = $this->findStudentAiCourse($student, (string) ($args['course_uuid'] ?? ''));
+        if (! $course) {
+            return $this->fail('student_delete_ai_course', 'ملقيتش المقرر الشخصي المطلوب حذفه.', 'Personal AI course not found.');
+        }
+
+        $title = $course->title_ar;
+        app(StudentConvertedLectureService::class)->deleteCourse($student, $course->uuid);
+
+        return $this->ok(
+            'student_delete_ai_course',
+            "تم حذف المقرر: {$title}",
+            'Personal Course Deleted',
+            "تم حذف المقرر الشخصي «{$title}» بنجاح.",
+            "Deleted personal course \"{$title}\".",
+            ['title_ar' => $title],
+            '/student/converted-lectures',
+            [['type' => 'refresh', 'scope' => 'student_ai_courses']]
+        );
+    }
+
+    protected function studentGetRevisionPlan(User $student): array
+    {
+        $hub = app(StudentDashboardService::class)->getRevisionHub($student);
+        $ar = 'جهزتلك خطة المراجعة الذكية وأولويات المذاكرة بتاعتك بناءً على مستواك الحالي.';
+        $en = 'Loaded your Smart Revision hub and study priorities.';
+
+        return $this->ok(
+            'student_get_revision_plan',
+            'خطة المراجعة الذكية',
+            'Smart Revision Plan',
+            $ar,
+            $en,
+            is_array($hub) ? $hub : [],
+            '/student/revision'
+        );
+    }
+
+    protected function studentGetGamificationAndLeagues(User $student): array
+    {
+        $svc = app(StudentGamificationService::class);
+        $summary = $svc->getGamificationSummary($student);
+        $leagues = $svc->listLeagues($student);
+
+        $xp = (int) ($summary['totalXp'] ?? 0);
+        $level = (int) ($summary['level'] ?? 1);
+        $rankTitle = (string) ($summary['levelTitleAr'] ?? 'طالب طموح');
+        $streak = (int) ($summary['streakDays'] ?? 0);
+        $badgesUnlocked = (int) ($summary['unlockedBadgesCount'] ?? 0);
+        $leaguesCount = count($leagues);
+
+        $ar = "مستواك الحالي {$level} ({$rankTitle}) برصيد {$xp} نقطة XP، وسلسلة التزام {$streak} يوم، وفتحت {$badgesUnlocked} أوسمة، ومشترك في {$leaguesCount} دوري.";
+        $en = "Level {$level} with {$xp} XP, {$streak}-day streak, {$badgesUnlocked} badges unlocked, and {$leaguesCount} active leagues.";
+
+        return $this->ok(
+            'student_get_gamification_and_leagues',
+            'نقاطك وإنجازاتك والدوري',
+            'XP, Badges & Leagues',
+            $ar,
+            $en,
+            [
+                'total_xp' => $xp,
+                'level' => $level,
+                'level_title_ar' => $rankTitle,
+                'streak_days' => $streak,
+                'unlocked_badges' => $badgesUnlocked,
+                'leagues' => array_slice($leagues, 0, 6),
+            ],
+            '/student/gamification'
+        );
+    }
+
+    protected function studentGetCertificates(User $student): array
+    {
+        $svc = app(StudentGamificationService::class);
+        $certs = $svc->listCertificates($student);
+        $count = count($certs);
+        $ar = $count === 0
+            ? 'لسه معندكش شهادات صادرة حالياً — أول ما تكمل مقرر أو تجيب درجة مميزة بتقدر تستخرج شهادتك المعتمدة بكود QR.'
+            : "مبروك! عندك {$count} شهادة معتمدة جاهزة في صفحة الشهادات.";
+        $en = $count === 0 ? 'No certificates earned yet.' : "You have {$count} verified certificates.";
+
+        return $this->ok(
+            'student_get_certificates',
+            'شهاداتك المعتمدة',
+            'Your Certificates',
+            $ar,
+            $en,
+            ['count' => $count, 'certificates' => array_slice($certs, 0, 10)],
+            '/student/certificates'
+        );
+    }
+
+    protected function studentGetBillingAndCredits(User $student): array
+    {
+        $svc = app(StudentBillingService::class);
+        $tier = $svc->resolveActivePlanTier($student);
+        $overview = $svc->getBillingOverview($student);
+        $credits = (int) ($overview['aiCredits']['balance'] ?? $overview['credits']['balance'] ?? $overview['creditsBalance'] ?? 0);
+
+        $ar = "باقتك الحالية هي {$tier->labelAr()}، ورصيدك المتاح من كريدت الذكاء الاصطناعي هو {$credits}.";
+        $en = "Your active plan is {$tier->labelEn()} with {$credits} AI credits remaining.";
+
+        return $this->ok(
+            'student_get_billing_and_credits',
+            'باقتك ورصيد الذكاء الاصطناعي',
+            'Subscription & AI Credits',
+            $ar,
+            $en,
+            [
+                'plan_tier' => $tier->value,
+                'plan_name_ar' => $tier->labelAr(),
+                'ai_credits' => $credits,
+                'active_subscription' => $overview['activeSubscription'] ?? null,
+            ],
+            '/student/billing'
+        );
+    }
+
     protected function studentUpdateProfile(User $student, array $args): array
     {
         $payload = [];
-        foreach (['name', 'phone', 'grade_ar', 'track_ar', 'school_name', 'target_goal', 'nickname'] as $field) {
+        foreach (['name', 'phone', 'parent_phone', 'grade_ar', 'track_ar', 'school_name', 'center_name', 'governorate', 'target_goal', 'nickname'] as $field) {
             if (isset($args[$field]) && trim((string) $args[$field]) !== '') {
                 $payload[$field] = trim((string) $args[$field]);
             }
@@ -1248,7 +2248,7 @@ class AssistantToolExecutor
         }
 
         if (empty($payload)) {
-            return $this->fail('student_update_profile', 'حدد البيان اللي عايز تعدله (الاسم، الصف، الهاتف، أو هدف المذاكرة).', 'Specify what profile field you want to update.');
+            return $this->fail('student_update_profile', 'حدد البيان اللي عايز تعدله (الاسم، الصف، الشعبة، المدرسة، الهاتف، أو هدف المذاكرة).', 'Specify what profile field you want to update.');
         }
 
         app(StudentProfileService::class)->updateProfile($student, $payload);
@@ -1491,6 +2491,51 @@ class AssistantToolExecutor
         );
     }
 
+    protected function centerListGroups(User $center, array $args): array
+    {
+        $groups = app(CenterGroupService::class)->listGroups($center, ['search' => $args['search'] ?? null]);
+        $items = collect($groups)->take(12)->map(static fn (array $g) => [
+            'uuid' => $g['id'] ?? $g['uuid'] ?? '',
+            'name_ar' => $g['nameAr'] ?? '',
+            'subject_ar' => $g['subjectAr'] ?? '',
+            'teacher_name' => $g['teacherName'] ?? '',
+            'enrolled_count' => (int) ($g['enrolledCount'] ?? 0),
+            'join_code' => $g['joinCode'] ?? '',
+        ])->values()->all();
+
+        $count = count($groups);
+        $ar = $count === 0 ? 'مفيش مجموعات دراسية مسجلة في السنتر حالياً.' : "عندك {$count} مجموعة دراسية مسجلة في السنتر.";
+        $en = $count === 0 ? 'No study groups in this center yet.' : "Center has {$count} study groups.";
+
+        return $this->ok('center_list_groups', 'مجموعات السنتر', 'Center Groups', $ar, $en, ['count' => $count, 'items' => $items], '/center/groups');
+    }
+
+    protected function centerListTeachers(User $center): array
+    {
+        $teachers = app(CenterTeacherService::class)->listTeachers($center);
+        $items = collect($teachers)->take(12)->map(static fn (array $t) => [
+            'uuid' => $t['id'] ?? $t['uuid'] ?? '',
+            'name_ar' => $t['nameAr'] ?? '',
+            'subject_ar' => $t['subjectAr'] ?? '',
+            'status' => $t['status'] ?? '',
+        ])->values()->all();
+
+        $count = count($teachers);
+        $ar = $count === 0 ? 'مفيش معلمين مرتبطين بالسنتر حالياً.' : "عندك {$count} معلم في شبكة السنتر.";
+        $en = "Center has {$count} affiliated teachers.";
+
+        return $this->ok('center_list_teachers', 'معلمو السنتر', 'Center Teachers', $ar, $en, ['count' => $count, 'items' => $items], '/center/operations');
+    }
+
+    protected function centerGetFinancials(User $center): array
+    {
+        $overview = app(CenterFinancialService::class)->getOverview($center);
+        $ar = 'تم جلب الملخص المالي للسنتر ومستحقات الطلاب وتسويات المعلمين.';
+        $en = 'Loaded educational center financial overview.';
+
+        return $this->ok('center_get_financials', 'المالية والتسويات', 'Center Financials', $ar, $en, is_array($overview) ? $overview : [], '/center/operations');
+    }
+
     /* ----------------------------------------------------------------- */
     /* Parent Tools */
     /* ----------------------------------------------------------------- */
@@ -1562,6 +2607,17 @@ class AssistantToolExecutor
         );
     }
 
+    protected function parentListInquiries(User $parent): array
+    {
+        $res = app(ParentPortalService::class)->listInquiries($parent, null, 10);
+        $items = is_array($res['items'] ?? null) ? array_slice($res['items'], 0, 10) : [];
+        $count = count($items);
+        $ar = $count === 0 ? 'مفيش استفسارات سابقة مسجلة حالياً.' : "عندك {$count} استفسارات مسجلة مع المعلمين والسناتر.";
+        $en = "You have {$count} inquiries.";
+
+        return $this->ok('parent_list_inquiries', 'استفساراتك السابقة', 'Your Inquiries', $ar, $en, ['count' => $count, 'items' => $items], '/parent/dashboard');
+    }
+
     /* ----------------------------------------------------------------- */
     /* Admin Tools */
     /* ----------------------------------------------------------------- */
@@ -1577,6 +2633,17 @@ class AssistantToolExecutor
         $en = "Motafawweq currently has {$users} total users and {$courses} courses.";
 
         return $this->ok('admin_get_dashboard_summary', 'ملخص إدارة المنصة', 'Platform Executive Summary', $ar, $en, ['totalUsers' => $users, 'totalCourses' => $courses], '/admin/dashboard');
+    }
+
+    protected function adminListPendingVerifications(): array
+    {
+        $queue = app(AdminUserService::class)->listVerificationQueue('pending');
+        $items = is_array($queue['items'] ?? null) ? array_slice($queue['items'], 0, 10) : (is_array($queue) ? array_slice($queue, 0, 10) : []);
+        $count = count($items);
+        $ar = $count === 0 ? 'مفيش طلبات توثيق حسابات معلقة حالياً.' : "فيه {$count} طلب توثيق معلق في انتظار مراجعة الإدارة.";
+        $en = $count === 0 ? 'No pending account verifications.' : "{$count} pending verification requests.";
+
+        return $this->ok('admin_list_pending_verifications', 'طلبات التوثيق المعلقة', 'Pending Verifications', $ar, $en, ['count' => $count, 'items' => $items], '/admin/dashboard?tab=users');
     }
 
     protected function adminCreateAnnouncement(User $admin, array $args): array
@@ -1702,17 +2769,122 @@ class AssistantToolExecutor
         return (int) $children->first()->id;
     }
 
+    protected function resolveStudentCourseUuid(User $student, string $identifier): ?string
+    {
+        $clean = trim($identifier);
+        if ($clean !== '' && Str::isUuid($clean)) {
+            return $clean;
+        }
+        $courses = app(StudentCourseLessonService::class)->listCourses($student, $clean !== '' ? $clean : null);
+        if (empty($courses)) {
+            $courses = app(StudentCourseLessonService::class)->listCourses($student, null);
+        }
+        foreach ($courses as $c) {
+            if ($clean === '' || str_contains((string) ($c['titleAr'] ?? ''), $clean) || str_contains((string) ($c['subjectAr'] ?? ''), $clean)) {
+                return (string) ($c['uuid'] ?? $c['id'] ?? '');
+            }
+        }
+
+        return ! empty($courses[0]['uuid']) ? (string) $courses[0]['uuid'] : null;
+    }
+
+    protected function findStudentLesson(User $student, string $identifier): ?Lesson
+    {
+        $clean = trim($identifier);
+        if ($clean === '') {
+            return null;
+        }
+        if (Str::isUuid($clean)) {
+            return Lesson::where('uuid', $clean)->first();
+        }
+
+        return Lesson::query()
+            ->where(function ($q) use ($clean): void {
+                $q->where('title_ar', 'like', "%{$clean}%")
+                    ->orWhere('title_en', 'like', "%{$clean}%");
+            })
+            ->latest('id')
+            ->first();
+    }
+
+    protected function findStudentStudySession(User $student, string $identifier): ?StudentStudySession
+    {
+        $clean = trim($identifier);
+        if ($clean !== '' && Str::isUuid($clean)) {
+            return StudentStudySession::where('student_id', $student->id)->where('uuid', $clean)->first();
+        }
+        $q = StudentStudySession::where('student_id', $student->id);
+        if ($clean !== '') {
+            $match = (clone $q)->where(function ($sub) use ($clean): void {
+                $sub->where('title_ar', 'like', "%{$clean}%")
+                    ->orWhere('subject_ar', 'like', "%{$clean}%");
+            })->latest('id')->first();
+            if ($match) {
+                return $match;
+            }
+        }
+
+        return $q->latest('id')->first();
+    }
+
+    protected function findStudentScheduleNote(User $student, string $identifier): ?StudentScheduleNote
+    {
+        $clean = trim($identifier);
+        if ($clean !== '' && Str::isUuid($clean)) {
+            return StudentScheduleNote::where('student_id', $student->id)->where('uuid', $clean)->first();
+        }
+        $q = StudentScheduleNote::where('student_id', $student->id);
+        if ($clean !== '') {
+            $match = (clone $q)->where('text', 'like', "%{$clean}%")->latest('id')->first();
+            if ($match) {
+                return $match;
+            }
+        }
+
+        return $q->latest('id')->first();
+    }
+
+    protected function findStudentAiCourse(User $student, string $identifier): ?StudentAiCourse
+    {
+        $clean = trim($identifier);
+        if ($clean !== '' && Str::isUuid($clean)) {
+            return StudentAiCourse::forStudent($student->id)->where('uuid', $clean)->first();
+        }
+        $q = StudentAiCourse::forStudent($student->id);
+        if ($clean !== '') {
+            $match = (clone $q)->where(function ($sub) use ($clean): void {
+                $sub->where('title_ar', 'like', "%{$clean}%")
+                    ->orWhere('subject_ar', 'like', "%{$clean}%");
+            })->latest('id')->first();
+            if ($match) {
+                return $match;
+            }
+        }
+
+        return $q->latest('id')->first();
+    }
+
     protected function normalizeDay(string $raw): string
     {
         $low = mb_strtolower(trim($raw));
+        if (in_array($low, ['النهاردة', 'النهارده', 'اليوم', 'today', 'now'], true)) {
+            return strtolower(now()->format('l'));
+        }
+        if (in_array($low, ['بكرة', 'بكره', 'غدا', 'غداً', 'غداَ', 'tomorrow', 'بكرى'], true)) {
+            return strtolower(now()->addDay()->format('l'));
+        }
+        if (in_array($low, ['بعد بكرة', 'بعد بكره', 'بعد غد', 'day after tomorrow'], true)) {
+            return strtolower(now()->addDays(2)->format('l'));
+        }
+
         $map = [
             'السبت' => 'saturday', 'سبت' => 'saturday', 'sat' => 'saturday', 'saturday' => 'saturday',
-            'الأحد' => 'sunday', 'الاحد' => 'sunday', 'أحد' => 'sunday', 'احد' => 'sunday', 'sun' => 'sunday', 'sunday' => 'sunday',
-            'الاثنين' => 'monday', 'الإثنين' => 'monday', 'اثنين' => 'monday', 'اتنين' => 'monday', 'mon' => 'monday', 'monday' => 'monday',
-            'الثلاثاء' => 'tuesday', 'التلات' => 'tuesday', 'ثلاثاء' => 'tuesday', 'tue' => 'tuesday', 'tuesday' => 'tuesday',
-            'الأربعاء' => 'wednesday', 'الاربعاء' => 'wednesday', 'الأربع' => 'wednesday', 'الاربع' => 'wednesday', 'wed' => 'wednesday', 'wednesday' => 'wednesday',
+            'الأحد' => 'sunday', 'الاحد' => 'sunday', 'أحد' => 'sunday', 'احد' => 'sunday', 'الحد' => 'sunday', 'حد' => 'sunday', 'sun' => 'sunday', 'sunday' => 'sunday',
+            'الاثنين' => 'monday', 'الإثنين' => 'monday', 'اثنين' => 'monday', 'اتنين' => 'monday', 'الاتنين' => 'monday', 'mon' => 'monday', 'monday' => 'monday',
+            'الثلاثاء' => 'tuesday', 'التلات' => 'tuesday', 'تلات' => 'tuesday', 'ثلاثاء' => 'tuesday', 'الثلاثا' => 'tuesday', 'tue' => 'tuesday', 'tuesday' => 'tuesday',
+            'الأربعاء' => 'wednesday', 'الاربعاء' => 'wednesday', 'الأربع' => 'wednesday', 'الاربع' => 'wednesday', 'اربع' => 'wednesday', 'الاربعا' => 'wednesday', 'wed' => 'wednesday', 'wednesday' => 'wednesday',
             'الخميس' => 'thursday', 'خميس' => 'thursday', 'thu' => 'thursday', 'thursday' => 'thursday',
-            'الجمعة' => 'friday', 'جمعة' => 'friday', 'fri' => 'friday', 'friday' => 'friday',
+            'الجمعة' => 'friday', 'الجمعه' => 'friday', 'جمعة' => 'friday', 'جمعه' => 'friday', 'fri' => 'friday', 'friday' => 'friday',
         ];
         if (isset($map[$low])) {
             return $map[$low];

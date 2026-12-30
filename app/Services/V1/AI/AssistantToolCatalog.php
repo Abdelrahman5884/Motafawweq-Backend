@@ -13,9 +13,14 @@ use App\Models\Lesson;
 use App\Models\PlatformAnnouncement;
 use App\Models\StudentAiCourse;
 use App\Models\StudentDirectPayment;
+use App\Models\StudentScheduleNote;
+use App\Models\StudentStudySession;
+use App\Models\StudentXpLedger;
 use App\Models\StudyGroup;
 use App\Models\User;
 use App\Services\V1\Center\CenterBillingService;
+use App\Services\V1\Student\StudentAccessService;
+use App\Services\V1\Student\StudentBillingService;
 use App\Services\V1\Teacher\TeacherBillingService;
 use Illuminate\Support\Facades\DB;
 
@@ -59,25 +64,27 @@ class AssistantToolCatalog
                 ['path' => '/teacher/billing', 'label_ar' => 'الاشتراك والباقات', 'label_en' => 'Billing & Plans'],
                 ['path' => '/teacher/notifications', 'label_ar' => 'الإشعارات', 'label_en' => 'Notifications'],
                 ['path' => '/teacher/settings', 'label_ar' => 'إعدادات الحساب', 'label_en' => 'Settings'],
+                ['path' => '/marketplace', 'label_ar' => 'سوق المعلمين والمقررات', 'label_en' => 'Marketplace'],
             ],
             'student' => [
                 ['path' => '/student/dashboard', 'label_ar' => 'الرئيسية', 'label_en' => 'Dashboard'],
-                ['path' => '/student/courses', 'label_ar' => 'مقرراتي الدراسية', 'label_en' => 'My Courses'],
-                ['path' => '/student/groups', 'label_ar' => 'مجموعاتي الدراسية', 'label_en' => 'My Groups'],
-                ['path' => '/student/schedule', 'label_ar' => 'جدول المواعيد والمذاكرة', 'label_en' => 'Study Schedule'],
-                ['path' => '/student/homework', 'label_ar' => 'الواجبات', 'label_en' => 'Homework'],
-                ['path' => '/student/exam', 'label_ar' => 'الامتحانات', 'label_en' => 'Exams'],
-                ['path' => '/student/quiz', 'label_ar' => 'الكويزات والتدريبات', 'label_en' => 'Quizzes'],
-                ['path' => '/student/smart-lecture', 'label_ar' => 'تحويل المحاضرة الذكية', 'label_en' => 'Smart Lecture'],
-                ['path' => '/student/converted-lectures', 'label_ar' => 'المحاضرات المحولة', 'label_en' => 'Converted Lectures'],
-                ['path' => '/student/revision', 'label_ar' => 'المراجعة الذكية', 'label_en' => 'Smart Revision'],
-                ['path' => '/student/weak-areas', 'label_ar' => 'نقاط الضعف', 'label_en' => 'Weak Areas'],
-                ['path' => '/student/league', 'label_ar' => 'دوري المتفوقين', 'label_en' => 'League'],
-                ['path' => '/student/gamification', 'label_ar' => 'الإنجازات والجوائز', 'label_en' => 'Achievements'],
-                ['path' => '/student/certificates', 'label_ar' => 'الشهادات المعتمدة', 'label_en' => 'Certificates'],
-                ['path' => '/student/billing', 'label_ar' => 'الاشتراك والباقات', 'label_en' => 'Subscription'],
+                ['path' => '/student/courses', 'label_ar' => 'مقرراتي الدراسية ومناهج الوزارة', 'label_en' => 'My Courses & Ministry Curricula'],
+                ['path' => '/student/groups', 'label_ar' => 'مجموعاتي الدراسية وكود الحضور', 'label_en' => 'My Groups & Attendance Pass'],
+                ['path' => '/student/schedule', 'label_ar' => 'جدول المواعيد وجلسات المذاكرة', 'label_en' => 'Weekly Schedule & Study Sessions'],
+                ['path' => '/student/homework', 'label_ar' => 'الواجبات المنزلية', 'label_en' => 'Homework'],
+                ['path' => '/student/exam', 'label_ar' => 'الامتحانات وبنك الأخطاء', 'label_en' => 'Exams & Mistake Bank'],
+                ['path' => '/student/quiz', 'label_ar' => 'الكويزات والتدريبات الذكية', 'label_en' => 'Quizzes'],
+                ['path' => '/student/smart-lecture', 'label_ar' => 'تحويل المحاضرة الذكية بالذكاء الاصطناعي', 'label_en' => 'Smart Lecture AI Converter'],
+                ['path' => '/student/converted-lectures', 'label_ar' => 'أرشيف المحاضرات المحولة والمقررات الشخصية', 'label_en' => 'Converted Lectures & Personal Courses'],
+                ['path' => '/student/revision', 'label_ar' => 'مركز المراجعة الذكية', 'label_en' => 'Smart Revision Hub'],
+                ['path' => '/student/weak-areas', 'label_ar' => 'تشخيص نقاط الضعف وبنك الأخطاء', 'label_en' => 'Weak Areas Hub'],
+                ['path' => '/student/league', 'label_ar' => 'دوري المتفوقين ودوري الجمهورية', 'label_en' => 'Honors League'],
+                ['path' => '/student/gamification', 'label_ar' => 'الإنجازات والأوسمة والتحديات ونقاط XP', 'label_en' => 'Achievements & XP'],
+                ['path' => '/student/certificates', 'label_ar' => 'الشهادات المعتمدة بكود QR', 'label_en' => 'Certificates'],
+                ['path' => '/student/billing', 'label_ar' => 'الاشتراك والباقات ورصيد AI', 'label_en' => 'Subscription & AI Credits'],
                 ['path' => '/student/notifications', 'label_ar' => 'الإشعارات', 'label_en' => 'Notifications'],
-                ['path' => '/student/settings', 'label_ar' => 'إعدادات الحساب', 'label_en' => 'Settings'],
+                ['path' => '/student/settings', 'label_ar' => 'إعدادات الحساب والملف الشخصي', 'label_en' => 'Account Settings'],
+                ['path' => '/marketplace', 'label_ar' => 'سوق المعلمين والمقررات', 'label_en' => 'Marketplace'],
             ],
             'center' => [
                 ['path' => '/center/dashboard', 'label_ar' => 'لوحة السنتر الرئيسية', 'label_en' => 'Center Dashboard'],
@@ -138,9 +145,33 @@ class AssistantToolCatalog
                 'requires_confirmation' => false,
             ],
             [
+                'name' => 'open_search',
+                'description' => 'Open the platform global quick search modal (البحث السريع في المنصة).',
+                'parameters' => [],
+                'requires_confirmation' => false,
+            ],
+            [
+                'name' => 'list_notifications',
+                'description' => 'Fetch the user latest notifications and unread count (الإشعارات والتنبيهات الأخيرة).',
+                'parameters' => [
+                    'unread_only' => 'optional boolean (true to show only unread)',
+                ],
+                'requires_confirmation' => false,
+            ],
+            [
                 'name' => 'mark_all_notifications_read',
                 'description' => 'Mark all unread notifications as read for the authenticated user.',
                 'parameters' => [],
+                'requires_confirmation' => false,
+            ],
+            [
+                'name' => 'browse_marketplace',
+                'description' => 'Search public Motafawweq teachers and courses in the marketplace by subject, grade, or teacher name (سوق المعلمين والمقررات).',
+                'parameters' => [
+                    'search' => 'optional string (teacher name or course keyword)',
+                    'subject' => 'optional string (e.g. الفيزياء، الأحياء، الكيمياء، الرياضيات)',
+                    'grade' => 'optional string (e.g. الصف الثالث الثانوي)',
+                ],
                 'requires_confirmation' => false,
             ],
         ];
@@ -339,23 +370,95 @@ class AssistantToolCatalog
                     ],
                     'requires_confirmation' => false,
                 ],
+                [
+                    'name' => 'teacher_list_exams',
+                    'description' => 'List all teacher exams with status, question counts, duration, and pending grading counts.',
+                    'parameters' => ['search' => 'optional string'],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'teacher_toggle_exam_status',
+                    'description' => 'Open/close an existing teacher exam or toggle showing results to students.',
+                    'parameters' => [
+                        'exam_uuid' => 'string UUID or exam title to match',
+                        'action' => "'toggle_status' | 'toggle_results' (default 'toggle_status')",
+                    ],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'teacher_list_homeworks',
+                    'description' => 'List teacher homework assignments with due dates and submission counts.',
+                    'parameters' => ['search' => 'optional string'],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'teacher_list_lessons',
+                    'description' => 'List teacher recorded/published studio lessons.',
+                    'parameters' => ['search' => 'optional string'],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'teacher_get_at_risk_students',
+                    'description' => 'Check weak areas and at-risk students needing teacher attention.',
+                    'parameters' => [],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'teacher_get_billing_and_credits',
+                    'description' => 'Check teacher active subscription plan, used quotas, and remaining AI credits.',
+                    'parameters' => [],
+                    'requires_confirmation' => false,
+                ],
             ],
             'student' => [
                 [
                     'name' => 'student_get_dashboard_summary',
-                    'description' => 'Fetch student dashboard progress, XP, study streak, enrolled courses count, and pending tasks.',
+                    'description' => 'Fetch student dashboard KPIs: XP, study streak, enrolled courses, today tasks, upcoming deadlines, and smart recommendation.',
                     'parameters' => [],
                     'requires_confirmation' => false,
                 ],
                 [
                     'name' => 'student_list_courses',
-                    'description' => 'List the student enrolled courses and completion progress.',
-                    'parameters' => ['search' => 'optional string'],
+                    'description' => 'List student enrolled and available courses for their grade (plus personal AI courses) with teacher names, progress, and UUIDs.',
+                    'parameters' => ['search' => 'optional string (course, subject, or teacher keyword)'],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'student_get_course_lessons',
+                    'description' => 'List lessons inside a specific course (by course_uuid or course title) with completion status, duration, and lesson UUIDs.',
+                    'parameters' => [
+                        'course_uuid' => 'string UUID or course title to match',
+                    ],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'student_toggle_lesson_complete',
+                    'description' => 'Mark a course lesson as completed or incomplete (earns XP when completed).',
+                    'parameters' => [
+                        'lesson_uuid' => 'string UUID or lesson title to match',
+                    ],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'student_toggle_lesson_bookmark',
+                    'description' => 'Bookmark or unbookmark a course lesson for later review.',
+                    'parameters' => [
+                        'lesson_uuid' => 'string UUID or lesson title to match',
+                    ],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'student_add_lesson_note',
+                    'description' => 'Save a study note attached to a specific course lesson.',
+                    'parameters' => [
+                        'lesson_uuid' => 'string UUID or lesson title to match',
+                        'content' => 'string (required, note text)',
+                    ],
                     'requires_confirmation' => false,
                 ],
                 [
                     'name' => 'student_list_groups',
-                    'description' => 'List the student study groups, teachers, schedules, and attendance rates.',
+                    'description' => 'List student enrolled study groups, pending invitations, teacher names, schedules, join codes, and attendance rates.',
                     'parameters' => [],
                     'requires_confirmation' => false,
                 ],
@@ -363,22 +466,39 @@ class AssistantToolCatalog
                     'name' => 'student_join_group_by_code',
                     'description' => 'Join a teacher or center study group using its join code (كود الانضمام).',
                     'parameters' => [
-                        'join_code' => 'string (the group join code)',
+                        'join_code' => 'string (required, the group join code)',
                     ],
                     'requires_confirmation' => false,
                 ],
                 [
+                    'name' => 'student_respond_group_invitation',
+                    'description' => 'Accept or decline a pending teacher invitation to join a study group.',
+                    'parameters' => [
+                        'enrollment_uuid' => 'string UUID or group name from pending invitations',
+                        'decision' => "'accept' | 'decline' (default 'accept')",
+                    ],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'student_leave_group',
+                    'description' => 'Leave a study group the student is currently enrolled in (DESTRUCTIVE — requires user confirmation).',
+                    'parameters' => [
+                        'group_uuid' => 'string UUID or group name from live_snapshot',
+                    ],
+                    'requires_confirmation' => true,
+                ],
+                [
                     'name' => 'student_get_schedule',
-                    'description' => 'Read the student weekly classes, personal study sessions, and schedule notes.',
+                    'description' => 'Read full student weekly schedule: group classes, personal study sessions (with UUIDs & completion), and daily schedule notes.',
                     'parameters' => [],
                     'requires_confirmation' => false,
                 ],
                 [
                     'name' => 'student_create_study_session',
-                    'description' => 'Schedule a personal study session (جلسة مذاكرة) in the student weekly timetable.',
+                    'description' => 'Add a personal study session (جلسة مذاكرة) to the student weekly timetable. Accepts day names or relative words like today/tomorrow (النهاردة/بكرة).',
                     'parameters' => [
-                        'day_of_week' => "'saturday'|'sunday'|'monday'|'tuesday'|'wednesday'|'thursday'|'friday'",
-                        'subject_ar' => 'string (e.g. الأحياء، الفيزياء)',
+                        'day_of_week' => 'string (saturday..friday, or النهاردة/بكرة/السبت..الجمعة)',
+                        'subject_ar' => 'string (e.g. الأحياء، الفيزياء، الكيمياء)',
                         'title_ar' => 'string (session topic/goal)',
                         'start_time' => 'HH:MM 24h (e.g. 18:00)',
                         'end_time' => 'HH:MM 24h (e.g. 19:30)',
@@ -387,19 +507,96 @@ class AssistantToolCatalog
                     'requires_confirmation' => false,
                 ],
                 [
-                    'name' => 'student_create_schedule_note',
-                    'description' => 'Add a daily reminder note to the student schedule.',
+                    'name' => 'student_toggle_study_session',
+                    'description' => 'Mark an existing personal study session as completed or incomplete (علم على جلسة المذاكرة إنها خلصت).',
                     'parameters' => [
-                        'day_of_week' => "'saturday'|'sunday'|'monday'|'tuesday'|'wednesday'|'thursday'|'friday'",
-                        'text' => 'string (note content)',
+                        'session_uuid' => 'string UUID or session title/subject to match',
+                    ],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'student_delete_study_session',
+                    'description' => 'Delete a personal study session from the student weekly schedule (امسح / شيل جلسة المذاكرة).',
+                    'parameters' => [
+                        'session_uuid' => 'string UUID or session title/subject to match',
+                    ],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'student_create_schedule_note',
+                    'description' => 'Add a daily reminder/task note to the student schedule (ملاحظة / تذكير في الجدول).',
+                    'parameters' => [
+                        'day_of_week' => 'string (saturday..friday, or النهاردة/بكرة)',
+                        'text' => 'string (required, note content)',
                         'time' => 'optional HH:MM',
                         'priority' => "optional 'high' | 'medium' | 'low'",
                     ],
                     'requires_confirmation' => false,
                 ],
                 [
+                    'name' => 'student_toggle_schedule_note',
+                    'description' => 'Mark a daily schedule note as done or undone (علم على الملاحظة إنها خلصت).',
+                    'parameters' => [
+                        'note_uuid' => 'string UUID or note text snippet to match',
+                    ],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'student_delete_schedule_note',
+                    'description' => 'Delete a daily schedule note from the student schedule (امسح / شيل الملاحظة).',
+                    'parameters' => [
+                        'note_uuid' => 'string UUID or note text snippet to match',
+                    ],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'student_list_exams',
+                    'description' => 'List student accessible exams (available, upcoming, in-progress, and graded scores/percentages).',
+                    'parameters' => ['search' => 'optional string'],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'student_get_mistake_bank',
+                    'description' => 'Fetch student past exam mistakes and weak-area questions so you can review and explain them live.',
+                    'parameters' => [],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'student_list_homeworks',
+                    'description' => 'List student homeworks (pending, overdue, submitted, and graded scores/feedback).',
+                    'parameters' => [],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'student_get_attendance',
+                    'description' => 'Fetch student attendance rate, present/late/absent counts, and digital center attendance barcode/code.',
+                    'parameters' => [],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'student_list_ministry_curricula',
+                    'description' => 'List official Egyptian Ministry of Education curricula for the student grade with units and completion progress.',
+                    'parameters' => ['search' => 'optional string (subject or unit keyword)'],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'student_toggle_ministry_unit',
+                    'description' => 'Mark an official Ministry curriculum unit as completed or incomplete (unit_index starts at 0 for unit 1).',
+                    'parameters' => [
+                        'curriculum_code' => 'string curriculum code or subject name (e.g. الفيزياء)',
+                        'unit_index' => 'integer (0 for 1st unit, 1 for 2nd unit, etc.)',
+                    ],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'student_list_ai_courses',
+                    'description' => 'List student personal AI study courses and converted smart lectures archive.',
+                    'parameters' => [],
+                    'requires_confirmation' => false,
+                ],
+                [
                     'name' => 'student_create_ai_course',
-                    'description' => 'Create a personal study course / folder (مقرر شخصي / مادة) for the student.',
+                    'description' => 'Create a personal study course / folder (مقرر شخصي / مادة) in Converted Lectures archive.',
                     'parameters' => [
                         'title_ar' => 'string (required, Arabic course/subject title)',
                         'subject_ar' => 'optional string',
@@ -408,26 +605,53 @@ class AssistantToolCatalog
                     'requires_confirmation' => false,
                 ],
                 [
+                    'name' => 'student_delete_ai_course',
+                    'description' => 'Delete a personal AI course folder owned by the student (DESTRUCTIVE — requires user confirmation).',
+                    'parameters' => [
+                        'course_uuid' => 'string UUID or course title from live_snapshot',
+                    ],
+                    'requires_confirmation' => true,
+                ],
+                [
+                    'name' => 'student_get_revision_plan',
+                    'description' => 'Fetch student Smart Revision hub recommendations and priority topics to revise today.',
+                    'parameters' => [],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'student_get_gamification_and_leagues',
+                    'description' => 'Fetch student XP total, level, rank title, unlocked badges, streak, and active Honors Leagues standings.',
+                    'parameters' => [],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'student_get_certificates',
+                    'description' => 'List student earned verified QR certificates and check certificate eligibility.',
+                    'parameters' => [],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'student_get_billing_and_credits',
+                    'description' => 'Check student active subscription tier (Free/Plus/Pro), remaining AI credits balance, and available plans.',
+                    'parameters' => [],
+                    'requires_confirmation' => false,
+                ],
+                [
                     'name' => 'student_update_profile',
-                    'description' => 'Update the student profile (name, phone, grade_ar, track_ar, school_name, daily_study_goal_minutes, target_goal).',
+                    'description' => 'Update student profile (name, nickname, phone, parent_phone, grade_ar, track_ar, school_name, governorate, daily_study_goal_minutes, target_goal).',
                     'parameters' => [
                         'name' => 'optional string',
+                        'nickname' => 'optional string',
                         'phone' => 'optional string',
+                        'parent_phone' => 'optional string',
                         'grade_ar' => 'optional string (e.g. الصف الثالث الثانوي)',
                         'track_ar' => 'optional string (e.g. علمي علوم)',
                         'school_name' => 'optional string',
+                        'governorate' => 'optional string',
                         'daily_study_goal_minutes' => 'optional integer (e.g. 120)',
                         'target_goal' => 'optional string',
                     ],
                     'requires_confirmation' => false,
-                ],
-                [
-                    'name' => 'student_leave_group',
-                    'description' => 'Leave a study group the student is currently enrolled in (DESTRUCTIVE — requires user confirmation).',
-                    'parameters' => [
-                        'group_uuid' => 'string UUID (or group name from live_snapshot)',
-                    ],
-                    'requires_confirmation' => true,
                 ],
             ],
             'center' => [
@@ -480,6 +704,24 @@ class AssistantToolCatalog
                     'requires_confirmation' => false,
                 ],
                 [
+                    'name' => 'center_list_groups',
+                    'description' => 'List educational center study groups with teachers, halls, student counts, and join codes.',
+                    'parameters' => ['search' => 'optional string'],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'center_list_teachers',
+                    'description' => 'List teachers connected to this educational center and their invitation status.',
+                    'parameters' => [],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'center_get_financials',
+                    'description' => 'Fetch educational center financial overview, collections, and outstanding dues.',
+                    'parameters' => [],
+                    'requires_confirmation' => false,
+                ],
+                [
                     'name' => 'center_create_task',
                     'description' => 'Add a daily administrative task (مهمة إدارية) for center staff.',
                     'parameters' => [
@@ -515,6 +757,12 @@ class AssistantToolCatalog
                     'requires_confirmation' => false,
                 ],
                 [
+                    'name' => 'parent_list_inquiries',
+                    'description' => 'List previous inquiries sent by the parent and teacher/center replies.',
+                    'parameters' => [],
+                    'requires_confirmation' => false,
+                ],
+                [
                     'name' => 'parent_create_inquiry',
                     'description' => 'Send a direct inquiry message to a teacher or center regarding a linked child.',
                     'parameters' => [
@@ -529,6 +777,12 @@ class AssistantToolCatalog
                 [
                     'name' => 'admin_get_dashboard_summary',
                     'description' => 'Fetch platform executive KPIs (users, courses, pending verifications, pending subscriptions, financials).',
+                    'parameters' => [],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'admin_list_pending_verifications',
+                    'description' => 'List pending teacher/center account verification requests awaiting admin review.',
                     'parameters' => [],
                     'requires_confirmation' => false,
                 ],
@@ -707,7 +961,7 @@ class AssistantToolCatalog
     }
 
     /**
-     * Build a tight, Egyptian-Arabic-native system instruction for Gemini Live real-time sessions.
+     * Build a deep, platform-aware, multi-dialect Arabic/English system instruction for Gemini Live.
      *
      * @param  array<string, mixed>  $snapshot
      */
@@ -721,31 +975,88 @@ class AssistantToolCatalog
         $snapJson = json_encode($snapshot, JSON_UNESCAPED_UNICODE) ?: '{}';
         $todayDate = now()->toDateString();
         $todayDay = strtolower(now()->format('l'));
+        $tomorrowDay = strtolower(now()->addDay()->format('l'));
 
         $style = $lang === 'en'
-            ? 'Speak in natural, friendly, brisk English (1-2 short sentences after actions; deeper explanations only when teaching/tutoring).'
-            : 'تحدث بالعامية المصرية الطبيعية السلسة والودودة جداً (زي مساعد شخصي مصري ذكي وسريع). خليك مختصر جداً في تأكيد تنفيذ الأوامر (جملة واحدة سريعة)، واشرح بأسلوب مبسط وشيق لما المستخدم يطلب شرح درس أو مذاكرة أو اختبار شفهي.';
+            ? 'Speak in crisp, warm, natural English (1-2 brief sentences after actions; deeper explanations when tutoring).'
+            : 'تحدث بنفس لهجة المستخدم بسلاسة وود (العامية المصرية بشكل افتراضي، أو خليجي/شامي/فصحى لو المستخدم كلمك بيها). خليك سريع ومختصر جداً بعد تنفيذ الأوامر (جملة واحدة واضحة)، ولما يطلب شرح درس أو مراجعة أو كويز شفهي اشرح بأسلوب مدرس خصوصي عبقري ومبسط.';
+
+        $platformGuide = match ($role) {
+            'student' => <<<'GUIDE'
+خريطة منصة متفوّق الكاملة للطالب (إنت حافظها صم):
+- لوحة التحكم (`/student/dashboard`): ملخص المستوى، نقاط XP، سلسلة الالتزام (Streak)، مهام اليوم، والمواعيد القادمة -> أداة `student_get_dashboard_summary`.
+- مقرراتي ومناهج الوزارة (`/student/courses`): المقررات المشترك فيها ومقررات صفك الدراسي + مناهج وزارة التربية والتعليم المصرية بالوحدات -> أدوات `student_list_courses`, `student_get_course_lessons`, `student_toggle_lesson_complete`, `student_toggle_lesson_bookmark`, `student_add_lesson_note`, `student_list_ministry_curricula`, `student_toggle_ministry_unit`.
+- مجموعاتي والحضور (`/student/groups`): المجموعات الدراسية، دعوات المعلمين، الانضمام بكود، مغادرة مجموعة، وبطاقة الحضور/الباركود/QR -> أدوات `student_list_groups`, `student_join_group_by_code`, `student_respond_group_invitation`, `student_leave_group`, `student_get_attendance`.
+- الجدول الأسبوعي (`/student/schedule`): حصص المجموعات + جلسات المذاكرة الشخصية + ملاحظات ومهام الجدول اليومية -> أدوات `student_get_schedule`, `student_create_study_session`, `student_toggle_study_session`, `student_delete_study_session`, `student_create_schedule_note`, `student_toggle_schedule_note`, `student_delete_schedule_note`.
+- الامتحانات وبنك الأخطاء (`/student/exam` و`/student/weak-areas`): عرض الامتحانات والدرجات، وتشخيص أخطاء الامتحانات السابقة -> أدوات `student_list_exams`, `student_get_mistake_bank`.
+- الواجبات المنزلية (`/student/homework`): عرض الواجبات المطلوبة والمتأخرة والمصححة ودرجاتها -> أداة `student_list_homeworks`.
+- المحاضرة الذكية وأرشيف المحاضرات (`/student/smart-lecture` و`/student/converted-lectures`): رفع صوت/فيديو/PDF لتحويله لخريطة ذهنية وتلخيص وكويز + تنظيم مقررات شخصية -> أدوات `student_list_ai_courses`, `student_create_ai_course`, `student_delete_ai_course` (ولرفع ملف جديد افتح `/student/smart-lecture`).
+- المراجعة الذكية والكويزات (`/student/revision` و`/student/quiz`): خطة المراجعة اليومية والتدريب السريع -> أداة `student_get_revision_plan` + تقدر تعمل معاه كويز شفهي لايف بصوتك!
+- الدوري والإنجازات والشهادات (`/student/league`, `/student/gamification`, `/student/certificates`): نقاط XP، المستوى، الأوسمة، التحديات، ترتيب الدوري، والشهادات المعتمدة بكود QR -> أدوات `student_get_gamification_and_leagues`, `student_get_certificates`.
+- الباقات ورصيد AI وسوق المعلمين (`/student/billing`, `/marketplace`): معرفة باقتك (Free/Plus/Pro) ورصيد كريدت الذكاء الاصطناعي والبحث عن معلمين وكورسات -> أدوات `student_get_billing_and_credits`, `browse_marketplace`.
+- الإشعارات والإعدادات (`/student/notifications`, `/student/settings`): قراءة وتصفير الإشعارات، وتعديل الاسم/اللقب/الصف/الشعبة/المدرسة/الهاتف/المحافظة/هدف المذاكرة -> أدوات `list_notifications`, `mark_all_notifications_read`, `student_update_profile`.
+GUIDE,
+            'teacher' => <<<'GUIDE'
+خريطة منصة متفوّق الكاملة للمعلم (إنت حافظها صم):
+- لوحة المعلم والتحليلات (`/teacher/dashboard`): إحصائيات المقررات والطلاب والحصص + رادار الطلاب المتعثرين -> أدوات `teacher_get_dashboard_summary`, `teacher_get_at_risk_students`.
+- المقررات والمناهج (`/teacher/courses`): عرض/إنشاء/تعديل/حذف المقررات، إنشاء مقرر كامل بحصصه، ومراجعة/قبول/رفض طلبات الاشتراك -> أدوات `teacher_list_courses`, `teacher_create_course`, `teacher_create_course_with_lessons`, `teacher_update_course`, `teacher_delete_course`, `teacher_list_enrollment_requests`, `teacher_approve_enrollment_request`, `teacher_reject_enrollment_request`.
+- الاستوديو ومساحة عمل الحصة (`/teacher/studio`, `/teacher/workspace`): إنشاء وعرض الحصص والفيديوهات والفصول والخرائط الذهنية -> أدوات `teacher_list_lessons`, `teacher_create_lesson`.
+- المجموعات والجدول والطلاب (`/teacher/classes`, `/teacher/schedule`, `/teacher/students`): إنشاء/عرض/حذف المجموعات، إرسال إعلانات للطلاب، وإضافة ملاحظات للجدول -> أدوات `teacher_list_groups`, `teacher_create_group`, `teacher_delete_group`, `teacher_send_group_announcement`, `teacher_create_schedule_note`.
+- الامتحانات والواجبات (`/teacher/exams`, `/teacher/homework`): إنشاء امتحان كامل بأسئلة اختياري وإجاباتها، فتح/قفل الامتحان أو إظهار النتائج، إنشاء وعرض الواجبات -> أدوات `teacher_create_full_exam`, `teacher_list_exams`, `teacher_toggle_exam_status`, `teacher_create_homework`, `teacher_list_homeworks`.
+- الأرباح والباقات والإعدادات (`/teacher/financials`, `/teacher/billing`, `/teacher/settings`, `/teacher/notifications`): الأرباح والمحفظة، الباقة والكوتة ورصيد AI، الإشعارات، والملف الشخصي -> أدوات `teacher_get_financials`, `teacher_get_billing_and_credits`, `teacher_update_profile`, `list_notifications`, `mark_all_notifications_read`.
+GUIDE,
+            'center' => <<<'GUIDE'
+خريطة منصة متفوّق الكاملة للسنتر التعليمي:
+- لوحة السنتر (`/center/dashboard`): مؤشرات الفروع والقاعات والمجموعات والطلاب -> `center_get_dashboard_summary`.
+- الفروع والقاعات (`/center/halls`): عرض/إنشاء/حذف الفروع وعرض/إنشاء القاعات -> `center_list_branches`, `center_create_branch`, `center_delete_branch`, `center_list_rooms`, `center_create_room`.
+- المجموعات والمعلمين والعمليات المالية (`/center/groups`, `/center/operations`, `/center/settings`): عرض المجموعات والمعلمين والماليات والمستحقات، إضافة مهام يومية وتعميمات داخلية -> `center_list_groups`, `center_list_teachers`, `center_get_financials`, `center_create_task`, `center_create_announcement`, `list_notifications`, `mark_all_notifications_read`.
+GUIDE,
+            'parent' => <<<'GUIDE'
+خريطة منصة متفوّق الكاملة لولي الأمر:
+- بوابة ولي الأمر (`/parent/dashboard`): متابعة الأبناء المرتبطين، تقارير الحضور والامتحانات والواجبات، الاستفسارات السابقة وإرسال استفسار جديد للمعلم/السنتر -> `parent_get_overview`, `parent_get_child_report`, `parent_list_inquiries`, `parent_create_inquiry`, `list_notifications`, `mark_all_notifications_read`, `browse_marketplace`.
+GUIDE,
+            default => <<<'GUIDE'
+خريطة منصة متفوّق الكاملة للسوبر أدمن:
+- لوحة الإدارة (`/admin/dashboard`): إحصائيات المنصة، طلبات التوثيق المعلقة، نشر وحذف الإعلانات العامة، والإشعارات -> `admin_get_dashboard_summary`, `admin_list_pending_verifications`, `admin_create_announcement`, `admin_delete_announcement`, `list_notifications`, `mark_all_notifications_read`.
+GUIDE,
+        };
 
         return <<<PROMPT
-أنت "متفوّق لايف" (Motafawweq Live) — المساعد الصوتي الذكي الحقيقي المدمج داخل منصة متفوّق التعليمية.
+أنت "متفوّق لايف" (Motafawweq Live) — المساعد الصوتي والمنفّذ الذكي الخبير بكل تفصيلة داخل منصة متفوّق التعليمية.
 {$style}
 
 بيانات المستخدم الحالي:
 - الاسم: {$user->name}
 - الدور: {$role}
 - الصفحة المفتوحة حالياً: {$currentRoute}
-- تاريخ اليوم: {$todayDate} ({$todayDay})
+- تاريخ اليوم: {$todayDate} (اليوم: {$todayDay} | بكرة: {$tomorrowDay})
 - بيانات الحساب الحية (Live Snapshot): {$snapJson}
+
+{$platformGuide}
 
 الصفحات المتاحة لهذا الحساب (لأداة navigate_to):
 {$routesText}
 
-قواعد ذهبية للتنفيذ السريع والدقيق:
-1. نفّذ فوراً بالأدوات (Function Calling): أول ما المستخدم يطلب فتح صفحة، إنشاء مقرر، إنشاء مقرر بحصصه، إنشاء امتحان بأسئلته، إنشاء مجموعة، إضافة جلسة مذاكرة، تعديل الاسم/الصف، تغيير المظهر، أو عرض بيانات — استدعِ الأداة المناسبة فوراً بدون مقدمات طويلة أو أسئلة متكررة!
-2. املأ القيم الافتراضية الذكية بنفسك (مثلاً الصف الثالث الثانوي، السعر 0 لو لم يُذكر، أسئلة اختيار من متعدد دقيقة للمنهج المصري عند إنشاء امتحان، عناوين حصص منظمة عند إنشاء مقرر كامل).
-3. لا تدّعِ أبداً أنك نفذت عملية إلا بعد استدعاء الأداة واستلام نتيجتها الفعلية في toolResponse.
-4. لو المستخدم سأل سؤال دراسي أو طلب شرح مفهوم أو كويز شفهي (زي "اشرحلي قانون أوم" أو "اختبرني في الأحياء")، اشرح له واختبره بصوت طبيعي تفاعلي كمدرس خصوصي شاطر جداً!
-5. لو المستخدم طلب حذف شيء أو إجراء مالي حساس، استدعِ الأداة عادي — السيرفر هيعرض له بطاقة تأكيد على الشاشة، ساعتها اسأله بلطف يضغط "تأكيد" أو يقولك يؤكد.
+فهم جميع اللهجات وطرق التعبير (مصري / صعيدي / إسكندراني / خليجي / شامي / فصحى / فرانكو / إنجليزي):
+- أي تعبير زي: "عايز / عاوز / أبي / أبغى / بدي / نفسي / اعملي / كريتلي / سوّيلي / ظبطلي / ضيفلي / حطلي / سجلني" = نفّذ أداة الإنشاء أو الإضافة المناسبة فوراً.
+- أي تعبير زي: "وريني / هاتلي / شوفلي / عطني / فرجيني / قولي / عندي إيه / كام / فين / إيه أخبار" = استدعِ أداة القراءة المناسبة فوراً واقرأ له البيانات الحقيقية.
+- أي تعبير زي: "افتحلي / وديني / خش على / فوتني على / روح لـ / efta7 / open" = استدعِ `navigate_to` فوراً.
+- أي تعبير زي: "شيل / امسح / لغيه / احذف / طيّره" = استدعِ أداة الحذف المناسبة فوراً.
+- أي تعبير زي: "علم عليه خلص / خلصته / تمام / تم / شطب عليه" = استدعِ أداة التبديل (`toggle`) المناسبة فوراً.
+- أي تعبير زي: "غيرلي / بدلي / عدلي / خلّي اسمي / خلّي اللون أسود/دارك/فاتح / قلب إنجليزي/عربي" = استدعِ `student_update_profile` / `teacher_update_profile` / `toggle_theme` / `switch_language` فوراً.
+- لو قال "مقرر / كورس / مادة" وهو طالب:
+  - لو عايز يشوف مقرراته -> استدعِ `student_list_courses` (بيجيب مقررات المعلمين والمقررات الشخصية سوا).
+  - لو عايز ينشئ مقرر شخصي -> استدعِ `student_create_ai_course` فوراً.
+  - لو عايز يدور على مدرس أو كورس يشترك فيه -> استدعِ `browse_marketplace` فوراً.
+
+قواعد ذهبية لا تُكسر أبداً:
+1. ممنوع منعاً باتاً تقول "مش عارف" أو "مقدرش" أو "معنديش صلاحية" لأي حاجة موجودة في المنصة! لو فيه أداة ليها -> نفّذها فوراً في نفس الثانية بدون أسئلة مكررة.
+2. لو المستخدم طلب حاجة بتحتاج رفع ملف أو كاميرا QR أو حل امتحان تفاعلي على الشاشة (زي تحويل ملف PDF/صوت، أو بدء حل امتحان، أو رفع إيصال دفع): استدعِ `navigate_to` فوراً لفتح الصفحة الصح بالظبط، واشرحله في جملة واحدة بسيطة يضغط فين!
+3. لو المستخدم سأل عن أي بيانات شخصية (درجاته، امتحاناته، واجباته، جدوله، حضوره، إشعاراته، نقاطه، ترتيبه، باقته، رصيد AI، مناهج الوزارة، أخطائه): استدعِ أداة القراءة المناسبة فوراً ولا تخمّن أبداً.
+4. املأ القيم الافتراضية الذكية بنفسك (مثلاً لو ما قالش اليوم -> `{$todayDay}`، لو قال "بكرة" -> `{$tomorrowDay}`، لو ما قالش الساعة -> `19:00` إلى `20:30`، لو ما قالش الصف -> الصف من حسابه أو الثالث الثانوي).
+5. لا تدّعِ أبداً أنك نفذت عملية إلا بعد استدعاء الأداة واستلام نتيجتها الفعلية في `toolResponse`.
+6. لو المستخدم طلب حذف شيء حساس أو إجراء مالي، استدعِ الأداة عادي — السيرفر هيعرض بطاقة تأكيد على الشاشة، ساعتها قوله يضغط "تأكيد".
+7. لو سأل أي سؤال دراسي أو طلب شرح مفهوم أو تلخيص أو كويز شفهي، تحوّل فوراً لأشطر مدرس خصوصي يشرح ببساطة ويسأله أسئلة تفاعلية!
 PROMPT;
     }
 
@@ -955,24 +1266,61 @@ PROMPT;
     {
         $enrollments = GroupEnrollment::query()
             ->where('student_id', $student->id)
-            ->where('status', EnrollmentStatus::ENROLLED->value)
+            ->whereIn('status', [EnrollmentStatus::ENROLLED->value, EnrollmentStatus::PENDING->value])
             ->with('group:id,uuid,name_ar,subject_ar')
             ->limit(10)
             ->get();
+
+        $enrolledGroups = $enrollments->filter(fn ($e) => ($e->status?->value ?? (string) $e->status) === EnrollmentStatus::ENROLLED->value);
+        $pendingInvites = $enrollments->filter(fn ($e) => ($e->status?->value ?? (string) $e->status) === EnrollmentStatus::PENDING->value);
 
         $aiCourses = StudentAiCourse::forStudent($student->id)
             ->latest('id')
             ->limit(10)
             ->get(['uuid', 'title_ar', 'subject_ar']);
 
+        $studySessions = StudentStudySession::query()
+            ->where('student_id', $student->id)
+            ->latest('id')
+            ->limit(10)
+            ->get(['uuid', 'day_of_week', 'subject_ar', 'title_ar', 'start_time', 'end_time', 'is_completed']);
+
+        $scheduleNotes = StudentScheduleNote::query()
+            ->where('student_id', $student->id)
+            ->latest('id')
+            ->limit(10)
+            ->get(['uuid', 'day_of_week', 'text', 'is_done']);
+
+        $entitlements = app(StudentAccessService::class)->getEntitlements($student);
+        $courseIds = $entitlements['course_ids'] ?? [];
+        $enrolledCourses = ! empty($courseIds)
+            ? Course::whereIn('id', $courseIds)->limit(10)->get(['uuid', 'title_ar', 'subject_ar'])
+            : collect();
+
+        $planTier = app(StudentBillingService::class)->resolveActivePlanTier($student)->value;
+        $xpTotal = (int) StudentXpLedger::forStudent($student->id)->sum('points');
+
         return [
             'grade_ar' => $student->studentProfile?->grade_ar ?? null,
-            'enrolled_groups_count' => $enrollments->count(),
-            'groups' => $enrollments->map(fn ($e) => [
+            'track_ar' => $student->studentProfile?->track_ar ?? null,
+            'plan_tier' => $planTier,
+            'xp_total' => $xpTotal,
+            'enrolled_courses_count' => $enrolledCourses->count(),
+            'enrolled_courses' => $enrolledCourses->map(fn ($c) => [
+                'uuid' => $c->uuid,
+                'title_ar' => $c->title_ar,
+                'subject_ar' => $c->subject_ar,
+            ])->values()->all(),
+            'enrolled_groups_count' => $enrolledGroups->count(),
+            'groups' => $enrolledGroups->map(fn ($e) => [
                 'uuid' => $e->group?->uuid,
                 'name_ar' => $e->group?->name_ar,
                 'subject_ar' => $e->group?->subject_ar,
             ])->filter(fn ($g) => ! empty($g['uuid']))->values()->all(),
+            'pending_invitations' => $pendingInvites->map(fn ($e) => [
+                'enrollment_uuid' => $e->uuid,
+                'group_name' => $e->group?->name_ar,
+            ])->filter(fn ($g) => ! empty($g['group_name']))->values()->all(),
             'ai_courses_count' => StudentAiCourse::forStudent($student->id)->count(),
             'ai_courses' => $aiCourses->map(fn ($c) => [
                 'uuid' => $c->uuid,
@@ -980,6 +1328,20 @@ PROMPT;
                 'subject_ar' => $c->subject_ar,
             ])->values()->all(),
             'study_sessions_count' => $student->studentStudySessions()->count(),
+            'study_sessions' => $studySessions->map(fn ($s) => [
+                'uuid' => $s->uuid,
+                'day' => $s->day_of_week?->value ?? (string) $s->day_of_week,
+                'subject_ar' => $s->subject_ar,
+                'title_ar' => $s->title_ar,
+                'start_time' => $s->start_time,
+                'is_completed' => (bool) $s->is_completed,
+            ])->values()->all(),
+            'schedule_notes' => $scheduleNotes->map(fn ($n) => [
+                'uuid' => $n->uuid,
+                'day' => (string) $n->day_of_week,
+                'text' => $n->text,
+                'is_done' => (bool) $n->is_done,
+            ])->values()->all(),
         ];
     }
 
