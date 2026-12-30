@@ -189,6 +189,45 @@ class VoiceAssistantTest extends TestCase
         ]);
     }
 
+    public function test_student_can_create_personal_course_and_update_profile_zero_token(): void
+    {
+        $student = $this->createVerifiedUser(UserRole::STUDENT, 'طالب قديم');
+        Sanctum::actingAs($student, ['access']);
+
+        $mockAi = Mockery::mock(AiMicroserviceClient::class);
+        $mockAi->shouldNotReceive('planAssistantTurn');
+        $this->app->instance(AiMicroserviceClient::class, $mockAi);
+
+        // 1. Student creates a personal course ("أنشئ لي مقرر فيزياء") -> ZERO tokens!
+        $res1 = $this->postJson('/api/v1/assistant/message', [
+            'message' => 'أنشئ لي مقرر فيزياء',
+            'language' => 'ar',
+            'speak' => false,
+        ]);
+        $res1->assertStatus(200)
+            ->assertJsonPath('data.provider', 'zero-token')
+            ->assertJsonPath('data.actions.0.ok', true)
+            ->assertJsonPath('data.actions.0.tool', 'student_create_ai_course');
+
+        $this->assertDatabaseHas('student_ai_courses', [
+            'student_id' => $student->id,
+            'title_ar' => 'مقرر الفيزياء',
+        ]);
+
+        // 2. Student updates their name ("غير اسمي لأحمد سامي") -> ZERO tokens!
+        $res2 = $this->postJson('/api/v1/assistant/message', [
+            'message' => 'غير اسمي لأحمد سامي',
+            'language' => 'ar',
+            'speak' => false,
+        ]);
+        $res2->assertStatus(200)
+            ->assertJsonPath('data.provider', 'zero-token')
+            ->assertJsonPath('data.actions.0.ok', true)
+            ->assertJsonPath('data.actions.0.tool', 'student_update_profile');
+
+        $this->assertSame('أحمد سامي', $student->fresh()->name);
+    }
+
     public function test_capabilities_returns_role_specific_starters(): void
     {
         $center = $this->createVerifiedUser(UserRole::CENTER, 'سنتر النجاح');

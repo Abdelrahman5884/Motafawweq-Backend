@@ -97,9 +97,16 @@ class LocalFastCommandParser
             }
         }
 
-        // 2. Shared UI Controls (Theme & Language)
+        // 2. Shared UI Controls (Theme, Language & Notifications)
         if ($res = $this->matchThemeOrLanguage($norm, $isAr)) {
             return $res;
+        }
+
+        if ($this->hasAny($norm, ['اقرا كل الاشعارات', 'علم الاشعارات', 'امسح الاشعارات', 'صفر الاشعارات', 'تصفير الاشعارات', 'mark all notifications', 'clear notifications'])) {
+            return $this->plan(
+                $isAr ? 'تم تعليم كل الإشعارات كمقروءة.' : 'Marking all notifications read.',
+                [['tool' => 'mark_all_notifications_read', 'arguments' => []]]
+            );
         }
 
         // 3. Role-Specific Action Commands (Write / Create / Delete / Read BEFORE generic navigation!)
@@ -263,6 +270,27 @@ class LocalFastCommandParser
         $isCreate = $this->hasAny($norm, ['انشئ', 'انشا', 'انشاء', 'اعمل', 'ضيف', 'اضف', 'سجل', 'كريت', 'create', 'add', 'new', 'make']);
         $isDelete = $this->hasAny($norm, ['امسح', 'احذف', 'حذف', 'شيل', 'delete', 'remove']);
         $isList = $this->hasAny($norm, ['اعرض', 'وريني', 'قولي', 'عندي كام', 'كم', 'قائمه', 'مقرراتي', 'مجموعاتي', 'ايه', 'list', 'show', 'how many']);
+
+        // 0. Update Teacher Profile ("غير اسمي لـ ..." / "غير مادتي لـ ...")
+        if ($this->hasAny($norm, ['غير اسمي', 'عدل اسمي', 'غير مادتي', 'عدل مادتي', 'change my name'])) {
+            $args = [];
+            if ($this->hasAny($norm, ['اسمي', 'name'])) {
+                $newName = $this->extractTargetAfterKeyword($original, ['اسمي إلى', 'اسمي الى', 'اسمي لـ', 'اسمي ل', 'اسمي', 'my name to']);
+                $newName = preg_replace('/^ل(?=[\x{0621}-\x{064A}])/u', '', $newName) ?? $newName;
+                if ($newName !== '') {
+                    $args['name_ar'] = trim($newName);
+                }
+            }
+            if ($this->hasAny($norm, ['مادتي', 'subject'])) {
+                $subj = $this->extractSubject($norm);
+                if ($subj !== null) {
+                    $args['subject_ar'] = $subj;
+                }
+            }
+            if (! empty($args)) {
+                return $this->plan($isAr ? 'جاري تحديث بياناتك.' : 'Updating profile.', [['tool' => 'teacher_update_profile', 'arguments' => $args]]);
+            }
+        }
 
         // 1. Create Course ("أنشئ لي مقرر أحياء تالتة ثانوي ب 250 جنيه")
         if ($isCreate && $this->hasAny($norm, ['مقرر', 'كورس', 'منهج', 'course'])) {
@@ -439,8 +467,73 @@ class LocalFastCommandParser
 
     protected function matchStudent(string $original, string $norm, bool $isAr, array $snapshot): ?array
     {
-        $isCreate = $this->hasAny($norm, ['انشئ', 'اعمل', 'ضيف', 'اضف', 'سجل', 'جدول', 'حط', 'create', 'add', 'schedule']);
+        $isCreate = $this->hasAny($norm, ['انشئ', 'انشا', 'انشاء', 'اعمل', 'ضيف', 'اضف', 'سجل', 'جدول', 'حط', 'عايز اعمل', 'عاوز اعمل', 'create', 'add', 'new', 'schedule', 'make']);
         $isList = $this->hasAny($norm, ['اعرض', 'وريني', 'قولي', 'عندي كام', 'ايه', 'ملخص', 'تقدمي', 'مستواي', 'list', 'show', 'summary']);
+
+        // 0. Create Personal Study Course ("أنشئ لي مقرر فيزياء" / "اعملي كورس أحياء")
+        if ($isCreate && $this->hasAny($norm, ['مقرر', 'كورس', 'ماده', 'منهج', 'course'])) {
+            $subject = $this->extractSubject($norm);
+            $customTitle = $this->extractNamedValue($original, ['اسمه', 'باسم', 'بعنوان', 'عنوانه', 'named', 'called']);
+            if ($customTitle === '' && $subject === null) {
+                $after = $this->extractTargetAfterKeyword($original, ['مقرر جديد', 'مقرر', 'كورس جديد', 'كورس', 'مادة', 'ماده', 'course']);
+                $after = preg_replace('/^(?:لي|لى|لنا|جديد|جديده|جديدة)\s+/iu', '', $after) ?? $after;
+                $customTitle = trim($after);
+            }
+            $titleAr = $customTitle !== '' ? $customTitle : ($subject ? "مقرر {$subject}" : '');
+            if ($titleAr !== '') {
+                return $this->plan(
+                    $isAr ? "تم إنشاء {$titleAr}." : "Creating {$titleAr}.",
+                    [[
+                        'tool' => 'student_create_ai_course',
+                        'arguments' => [
+                            'title_ar' => $titleAr,
+                            'subject_ar' => $subject ?? $titleAr,
+                        ],
+                    ]]
+                );
+            }
+
+            return $this->plan(
+                $isAr ? 'قولي اسم المادة أو المقرر عشان أنشئهولك فوراً (مثلاً: أنشئ مقرر فيزياء).' : 'Tell me the subject or course name (e.g. Create Physics course).',
+                [],
+                'none',
+                $isAr ? ['أنشئ مقرر فيزياء', 'أنشئ مقرر أحياء'] : ['Create Physics course']
+            );
+        }
+
+        // 0B. Update Student Profile ("غير اسمي لأحمد", "خلي الصف الثاني الثانوي", "غير هدفي ل 3 ساعات")
+        if ($this->hasAny($norm, ['غير اسمي', 'عدل اسمي', 'خلي اسمي', 'غير الصف', 'عدل الصف', 'خلي الصف', 'غير هدفي', 'عدل هدفي', 'هدف المذاكره', 'غير تليفوني', 'غير رقمي', 'change my name', 'update my name'])) {
+            $args = [];
+            if ($this->hasAny($norm, ['اسمي', 'name'])) {
+                $newName = $this->extractTargetAfterKeyword($original, ['اسمي إلى', 'اسمي الى', 'اسمي لـ', 'اسمي ل', 'اسمي', 'my name to']);
+                $newName = preg_replace('/^ل(?=[\x{0621}-\x{064A}])/u', '', $newName) ?? $newName;
+                if ($newName !== '') {
+                    $args['name'] = trim($newName);
+                }
+            }
+            if ($this->hasAny($norm, ['الصف', 'ثانوي', 'اعدادي', 'ابتدائي'])) {
+                [$gradeAr] = $this->extractGradeAndStage($norm);
+                $args['grade_ar'] = $gradeAr;
+            }
+            if ($this->hasAny($norm, ['هدفي', 'هدف', 'ساعات', 'دقيقه', 'دقائق'])) {
+                if (preg_match('/(\d{1,3})\s*(?:ساعه|ساعات|hour)/u', $norm, $m)) {
+                    $args['daily_study_goal_minutes'] = ((int) $m[1]) * 60;
+                } elseif (preg_match('/(\d{2,3})\s*(?:دقيقه|دقائق|min)/u', $norm, $m)) {
+                    $args['daily_study_goal_minutes'] = (int) $m[1];
+                }
+            }
+            if ($this->hasAny($norm, ['تليفون', 'رقم', 'موبايل', 'هاتف', 'phone'])) {
+                if (preg_match('/(01\d{9}|\+?\d{10,14})/', $norm, $m)) {
+                    $args['phone'] = $m[1];
+                }
+            }
+            if (! empty($args)) {
+                return $this->plan(
+                    $isAr ? 'جاري تحديث بياناتك.' : 'Updating your profile.',
+                    [['tool' => 'student_update_profile', 'arguments' => $args]]
+                );
+            }
+        }
 
         // 1. Create Study Session ("ضيفلي جلسة مذاكرة فيزياء يوم السبت من 6 ل 8")
         if ($isCreate && $this->hasAny($norm, ['جلسه', 'مذاكره', 'study session'])) {

@@ -11,6 +11,7 @@ use App\Models\Course;
 use App\Models\GroupEnrollment;
 use App\Models\Lesson;
 use App\Models\PlatformAnnouncement;
+use App\Models\StudentAiCourse;
 use App\Models\StudentDirectPayment;
 use App\Models\StudyGroup;
 use App\Models\User;
@@ -134,6 +135,12 @@ class AssistantToolCatalog
                 'parameters' => [
                     'lang' => "'ar' | 'en'",
                 ],
+                'requires_confirmation' => false,
+            ],
+            [
+                'name' => 'mark_all_notifications_read',
+                'description' => 'Mark all unread notifications as read for the authenticated user.',
+                'parameters' => [],
                 'requires_confirmation' => false,
             ],
         ];
@@ -295,6 +302,17 @@ class AssistantToolCatalog
                     'parameters' => [],
                     'requires_confirmation' => false,
                 ],
+                [
+                    'name' => 'teacher_update_profile',
+                    'description' => 'Update teacher display name, subject, phone, or bio.',
+                    'parameters' => [
+                        'name_ar' => 'optional string',
+                        'subject_ar' => 'optional string',
+                        'phone' => 'optional string',
+                        'bio_ar' => 'optional string',
+                    ],
+                    'requires_confirmation' => false,
+                ],
             ],
             'student' => [
                 [
@@ -350,6 +368,30 @@ class AssistantToolCatalog
                         'text' => 'string (note content)',
                         'time' => 'optional HH:MM',
                         'priority' => "optional 'high' | 'medium' | 'low'",
+                    ],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'student_create_ai_course',
+                    'description' => 'Create a personal study course / folder (مقرر شخصي / مادة) for the student.',
+                    'parameters' => [
+                        'title_ar' => 'string (required, Arabic course/subject title)',
+                        'subject_ar' => 'optional string',
+                        'description_ar' => 'optional string',
+                    ],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'student_update_profile',
+                    'description' => 'Update the student profile (name, phone, grade_ar, track_ar, school_name, daily_study_goal_minutes, target_goal).',
+                    'parameters' => [
+                        'name' => 'optional string',
+                        'phone' => 'optional string',
+                        'grade_ar' => 'optional string (e.g. الصف الثالث الثانوي)',
+                        'track_ar' => 'optional string (e.g. علمي علوم)',
+                        'school_name' => 'optional string',
+                        'daily_study_goal_minutes' => 'optional integer (e.g. 120)',
+                        'target_goal' => 'optional string',
                     ],
                     'requires_confirmation' => false,
                 ],
@@ -710,6 +752,11 @@ class AssistantToolCatalog
             ->limit(10)
             ->get();
 
+        $aiCourses = StudentAiCourse::forStudent($student->id)
+            ->latest('id')
+            ->limit(10)
+            ->get(['uuid', 'title_ar', 'subject_ar']);
+
         return [
             'grade_ar' => $student->studentProfile?->grade_ar ?? null,
             'enrolled_groups_count' => $enrollments->count(),
@@ -718,6 +765,12 @@ class AssistantToolCatalog
                 'name_ar' => $e->group?->name_ar,
                 'subject_ar' => $e->group?->subject_ar,
             ])->filter(fn ($g) => ! empty($g['uuid']))->values()->all(),
+            'ai_courses_count' => StudentAiCourse::forStudent($student->id)->count(),
+            'ai_courses' => $aiCourses->map(fn ($c) => [
+                'uuid' => $c->uuid,
+                'title_ar' => $c->title_ar,
+                'subject_ar' => $c->subject_ar,
+            ])->values()->all(),
             'study_sessions_count' => $student->studentStudySessions()->count(),
         ];
     }

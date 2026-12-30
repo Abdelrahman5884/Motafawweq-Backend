@@ -12,21 +12,29 @@ use App\Models\StudyGroup;
 use App\Models\User;
 use App\Services\V1\Admin\AdminAnnouncementService;
 use App\Services\V1\Admin\AdminDashboardService;
+use App\Services\V1\Admin\AdminNotificationService;
 use App\Services\V1\Center\CenterBillingService;
 use App\Services\V1\Center\CenterBranchService;
 use App\Services\V1\Center\CenterDashboardService;
+use App\Services\V1\Center\CenterNotificationService;
 use App\Services\V1\Center\CenterRoomService;
 use App\Services\V1\Center\CenterSettingsService;
+use App\Services\V1\Parent\ParentNotificationService;
 use App\Services\V1\Parent\ParentPortalService;
+use App\Services\V1\Student\StudentConvertedLectureService;
 use App\Services\V1\Student\StudentCourseLessonService;
 use App\Services\V1\Student\StudentDashboardService;
 use App\Services\V1\Student\StudentGroupScheduleService;
+use App\Services\V1\Student\StudentNotificationService;
+use App\Services\V1\Student\StudentProfileService;
 use App\Services\V1\Teacher\TeacherAnalyticsService;
 use App\Services\V1\Teacher\TeacherBillingService;
 use App\Services\V1\Teacher\TeacherCourseService;
 use App\Services\V1\Teacher\TeacherFinancialService;
 use App\Services\V1\Teacher\TeacherHomeworkService;
+use App\Services\V1\Teacher\TeacherNotificationService;
 use App\Services\V1\Teacher\TeacherRosterService;
+use App\Services\V1\Teacher\TeacherSettingsService;
 use App\Services\V1\Teacher\TeacherStudioService;
 use App\Services\V1\Teacher\TeacherStudyGroupService;
 use Illuminate\Support\Facades\DB;
@@ -147,6 +155,7 @@ class AssistantToolExecutor
                 'navigate_to' => $this->handleNavigateTo($user, $args),
                 'toggle_theme' => $this->handleToggleTheme($args),
                 'switch_language' => $this->handleSwitchLanguage($args),
+                'mark_all_notifications_read' => $this->handleMarkAllNotificationsRead($user),
 
                 // ── Teacher Tools ──
                 'teacher_get_dashboard_summary' => $this->teacherDashboardSummary($user),
@@ -165,6 +174,7 @@ class AssistantToolExecutor
                 'teacher_approve_enrollment_request' => $this->teacherApproveEnrollmentRequest($user, $args),
                 'teacher_reject_enrollment_request' => $this->teacherRejectEnrollmentRequest($user, $args),
                 'teacher_get_financials' => $this->teacherGetFinancials($user),
+                'teacher_update_profile' => $this->teacherUpdateProfile($user, $args),
 
                 // ── Student Tools ──
                 'student_get_dashboard_summary' => $this->studentDashboardSummary($user),
@@ -174,6 +184,8 @@ class AssistantToolExecutor
                 'student_get_schedule' => $this->studentGetSchedule($user),
                 'student_create_study_session' => $this->studentCreateStudySession($user, $args),
                 'student_create_schedule_note' => $this->studentCreateScheduleNote($user, $args),
+                'student_create_ai_course' => $this->studentCreateAiCourse($user, $args),
+                'student_update_profile' => $this->studentUpdateProfile($user, $args),
                 'student_leave_group' => $this->studentLeaveGroup($user, $args),
 
                 // ── Center Tools ──
@@ -279,6 +291,30 @@ class AssistantToolExecutor
         $en = $lang === 'en' ? 'Switched platform language to English.' : 'Switched platform language to Arabic.';
 
         return $this->ok('switch_language', $ar, $en, $ar, $en, ['lang' => $lang], null, [['type' => 'language', 'lang' => $lang]]);
+    }
+
+    protected function handleMarkAllNotificationsRead(User $user): array
+    {
+        $role = $this->catalog->resolveRole($user);
+        match ($role) {
+            'student' => app(StudentNotificationService::class)->markAllRead($user),
+            'teacher' => app(TeacherNotificationService::class)->markAllRead($user),
+            'center' => app(CenterNotificationService::class)->markAllRead($user),
+            'parent' => app(ParentNotificationService::class)->markAllRead($user),
+            'admin' => app(AdminNotificationService::class)->markAllRead($user),
+            default => null,
+        };
+
+        return $this->ok(
+            'mark_all_notifications_read',
+            'تم تعليم كل الإشعارات كمقروءة',
+            'All Notifications Marked Read',
+            'تم تعليم جميع إشعاراتك كمقروءة بنجاح.',
+            'Marked all your notifications as read.',
+            [],
+            "/{$role}/notifications",
+            [['type' => 'refresh', 'scope' => 'notifications']]
+        );
     }
 
     /* ----------------------------------------------------------------- */
@@ -411,7 +447,10 @@ class AssistantToolExecutor
                 'price_egp' => (float) $course->price_egp,
             ],
             '/teacher/courses',
-            [['type' => 'refresh', 'scope' => 'teacher_courses']]
+            [
+                ['type' => 'navigate', 'path' => '/teacher/courses'],
+                ['type' => 'refresh', 'scope' => 'teacher_courses'],
+            ]
         );
     }
 
@@ -438,7 +477,10 @@ class AssistantToolExecutor
             $en,
             ['uuid' => $updated->uuid, 'title_ar' => $updated->title_ar, 'price_egp' => (float) $updated->price_egp],
             '/teacher/courses',
-            [['type' => 'refresh', 'scope' => 'teacher_courses']]
+            [
+                ['type' => 'navigate', 'path' => '/teacher/courses'],
+                ['type' => 'refresh', 'scope' => 'teacher_courses'],
+            ]
         );
     }
 
@@ -459,7 +501,10 @@ class AssistantToolExecutor
             "Deleted course \"{$title}\" successfully.",
             ['title_ar' => $title],
             '/teacher/courses',
-            [['type' => 'refresh', 'scope' => 'teacher_courses']]
+            [
+                ['type' => 'navigate', 'path' => '/teacher/courses'],
+                ['type' => 'refresh', 'scope' => 'teacher_courses'],
+            ]
         );
     }
 
@@ -536,7 +581,10 @@ class AssistantToolExecutor
             $en,
             ['uuid' => $group->uuid, 'name_ar' => $group->name_ar, 'join_code' => $group->join_code],
             '/teacher/classes',
-            [['type' => 'refresh', 'scope' => 'teacher_groups']]
+            [
+                ['type' => 'navigate', 'path' => '/teacher/classes'],
+                ['type' => 'refresh', 'scope' => 'teacher_groups'],
+            ]
         );
     }
 
@@ -557,7 +605,10 @@ class AssistantToolExecutor
             "Deleted study group \"{$name}\".",
             ['name_ar' => $name],
             '/teacher/classes',
-            [['type' => 'refresh', 'scope' => 'teacher_groups']]
+            [
+                ['type' => 'navigate', 'path' => '/teacher/classes'],
+                ['type' => 'refresh', 'scope' => 'teacher_groups'],
+            ]
         );
     }
 
@@ -637,7 +688,10 @@ class AssistantToolExecutor
             $en,
             ['uuid' => $lesson->uuid, 'title_ar' => $lesson->title_ar],
             '/teacher/studio',
-            [['type' => 'refresh', 'scope' => 'teacher_lessons']]
+            [
+                ['type' => 'navigate', 'path' => '/teacher/studio'],
+                ['type' => 'refresh', 'scope' => 'teacher_lessons'],
+            ]
         );
     }
 
@@ -683,7 +737,10 @@ class AssistantToolExecutor
             $en,
             ['uuid' => $hw->uuid, 'title_ar' => $hw->title_ar],
             '/teacher/homework',
-            [['type' => 'refresh', 'scope' => 'teacher_homeworks']]
+            [
+                ['type' => 'navigate', 'path' => '/teacher/homework'],
+                ['type' => 'refresh', 'scope' => 'teacher_homeworks'],
+            ]
         );
     }
 
@@ -723,7 +780,10 @@ class AssistantToolExecutor
             $en,
             ['uuid' => $note->uuid, 'day' => $day, 'text' => $note->note_text],
             '/teacher/schedule',
-            [['type' => 'refresh', 'scope' => 'teacher_schedule']]
+            [
+                ['type' => 'navigate', 'path' => '/teacher/schedule'],
+                ['type' => 'refresh', 'scope' => 'teacher_schedule'],
+            ]
         );
     }
 
@@ -767,7 +827,10 @@ class AssistantToolExecutor
             'Student enrollment and payment confirmed successfully.',
             ['uuid' => $payment->uuid, 'amount_egp' => (float) $payment->amount_egp],
             '/teacher/courses',
-            [['type' => 'refresh', 'scope' => 'teacher_courses']]
+            [
+                ['type' => 'navigate', 'path' => '/teacher/courses'],
+                ['type' => 'refresh', 'scope' => 'teacher_courses'],
+            ]
         );
     }
 
@@ -787,7 +850,10 @@ class AssistantToolExecutor
             'Student enrollment request rejected.',
             ['uuid' => $payment->uuid],
             '/teacher/courses',
-            [['type' => 'refresh', 'scope' => 'teacher_courses']]
+            [
+                ['type' => 'navigate', 'path' => '/teacher/courses'],
+                ['type' => 'refresh', 'scope' => 'teacher_courses'],
+            ]
         );
     }
 
@@ -818,6 +884,33 @@ class AssistantToolExecutor
             $en,
             ['confirmedRevenue' => $confirmed, 'pendingRevenue' => $pending],
             '/teacher/financials'
+        );
+    }
+
+    protected function teacherUpdateProfile(User $teacher, array $args): array
+    {
+        $payload = array_filter([
+            'name_ar' => isset($args['name_ar']) ? trim((string) $args['name_ar']) : (isset($args['name']) ? trim((string) $args['name']) : null),
+            'subject_ar' => isset($args['subject_ar']) ? trim((string) $args['subject_ar']) : null,
+            'phone' => isset($args['phone']) ? trim((string) $args['phone']) : null,
+            'bio_ar' => isset($args['bio_ar']) ? trim((string) $args['bio_ar']) : null,
+        ], fn ($v) => $v !== null && $v !== '');
+
+        if (empty($payload)) {
+            return $this->fail('teacher_update_profile', 'حدد البيانات التي تريد تعديلها (الاسم أو المادة أو الهاتف).', 'Specify what profile field to update.');
+        }
+
+        app(TeacherSettingsService::class)->updateSettings($teacher, $payload);
+
+        return $this->ok(
+            'teacher_update_profile',
+            'تم تحديث بيانات حسابك',
+            'Profile Updated',
+            'تم تحديث بيانات ملفك الشخصي بنجاح.',
+            'Your teacher profile has been updated.',
+            $payload,
+            '/teacher/settings',
+            [['type' => 'refresh_user'], ['type' => 'refresh', 'scope' => 'teacher_profile']]
         );
     }
 
@@ -933,7 +1026,10 @@ class AssistantToolExecutor
             $en,
             ['uuid' => $session->uuid, 'title_ar' => $session->title_ar, 'day' => $day],
             '/student/schedule',
-            [['type' => 'refresh', 'scope' => 'student_schedule']]
+            [
+                ['type' => 'navigate', 'path' => '/student/schedule'],
+                ['type' => 'refresh', 'scope' => 'student_schedule'],
+            ]
         );
     }
 
@@ -960,7 +1056,83 @@ class AssistantToolExecutor
             "Added note \"{$text}\" to your schedule.",
             $note,
             '/student/schedule',
-            [['type' => 'refresh', 'scope' => 'student_schedule']]
+            [
+                ['type' => 'navigate', 'path' => '/student/schedule'],
+                ['type' => 'refresh', 'scope' => 'student_schedule'],
+            ]
+        );
+    }
+
+    protected function studentCreateAiCourse(User $student, array $args): array
+    {
+        $titleAr = trim((string) ($args['title_ar'] ?? $args['title'] ?? ''));
+        $subjectAr = trim((string) ($args['subject_ar'] ?? $args['subject'] ?? ''));
+        if ($titleAr === '' && $subjectAr !== '') {
+            $titleAr = "مقرر {$subjectAr}";
+        }
+        if ($titleAr === '') {
+            return $this->fail('student_create_ai_course', 'قولي اسم المقرر أو المادة عشان أنشئهولك فوراً.', 'Please tell me the course or subject title.');
+        }
+
+        $course = app(StudentConvertedLectureService::class)->createCourse($student, [
+            'title_ar' => $titleAr,
+            'subject_ar' => $subjectAr !== '' ? $subjectAr : $titleAr,
+            'description_ar' => isset($args['description_ar']) ? trim((string) $args['description_ar']) : null,
+        ]);
+
+        return $this->ok(
+            'student_create_ai_course',
+            "تم إنشاء المقرر: {$course['titleAr']}",
+            "Course Created: {$course['titleAr']}",
+            "تم إنشاء مقرر «{$course['titleAr']}» في مقرراتك الذكية بنجاح!",
+            "Created personal course \"{$course['titleAr']}\" successfully!",
+            $course,
+            '/student/converted-lectures',
+            [
+                ['type' => 'navigate', 'path' => '/student/converted-lectures'],
+                ['type' => 'refresh', 'scope' => 'student_ai_courses'],
+            ]
+        );
+    }
+
+    protected function studentUpdateProfile(User $student, array $args): array
+    {
+        $payload = [];
+        foreach (['name', 'phone', 'grade_ar', 'track_ar', 'school_name', 'target_goal', 'nickname'] as $field) {
+            if (isset($args[$field]) && trim((string) $args[$field]) !== '') {
+                $payload[$field] = trim((string) $args[$field]);
+            }
+        }
+        if (isset($args['daily_study_goal_minutes']) && is_numeric($args['daily_study_goal_minutes'])) {
+            $payload['daily_study_goal_minutes'] = max(15, min(720, (int) $args['daily_study_goal_minutes']));
+        }
+
+        if (empty($payload)) {
+            return $this->fail('student_update_profile', 'حدد البيان اللي عايز تعدله (الاسم، الصف، الهاتف، أو هدف المذاكرة).', 'Specify what profile field you want to update.');
+        }
+
+        app(StudentProfileService::class)->updateProfile($student, $payload);
+
+        $detailAr = isset($payload['name'])
+            ? "تم تغيير اسمك إلى «{$payload['name']}» بنجاح."
+            : (isset($payload['grade_ar'])
+                ? "تم تحديث الصف الدراسي إلى «{$payload['grade_ar']}» بنجاح."
+                : (isset($payload['daily_study_goal_minutes'])
+                    ? "تم تحديث هدف المذاكرة اليومي إلى {$payload['daily_study_goal_minutes']} دقيقة بنجاح."
+                    : 'تم تحديث بيانات حسابك بنجاح.'));
+
+        return $this->ok(
+            'student_update_profile',
+            'تم تحديث حسابك',
+            'Profile Updated',
+            $detailAr,
+            'Your profile has been updated.',
+            $payload,
+            '/student/settings',
+            [
+                ['type' => 'refresh_user'],
+                ['type' => 'refresh', 'scope' => 'student_profile'],
+            ]
         );
     }
 
@@ -1048,7 +1220,10 @@ class AssistantToolExecutor
             "Created branch \"{$branch['nameAr']}\" successfully.",
             $branch,
             '/center/halls',
-            [['type' => 'refresh', 'scope' => 'center_halls']]
+            [
+                ['type' => 'navigate', 'path' => '/center/halls'],
+                ['type' => 'refresh', 'scope' => 'center_halls'],
+            ]
         );
     }
 
@@ -1074,7 +1249,10 @@ class AssistantToolExecutor
             "Deleted branch \"{$name}\".",
             ['name_ar' => $name],
             '/center/halls',
-            [['type' => 'refresh', 'scope' => 'center_halls']]
+            [
+                ['type' => 'navigate', 'path' => '/center/halls'],
+                ['type' => 'refresh', 'scope' => 'center_halls'],
+            ]
         );
     }
 
@@ -1117,7 +1295,10 @@ class AssistantToolExecutor
             "Created hall \"{$room['nameAr']}\" with capacity {$room['capacity']}.",
             $room,
             '/center/halls',
-            [['type' => 'refresh', 'scope' => 'center_halls']]
+            [
+                ['type' => 'navigate', 'path' => '/center/halls'],
+                ['type' => 'refresh', 'scope' => 'center_halls'],
+            ]
         );
     }
 
