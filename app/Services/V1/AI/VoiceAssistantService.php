@@ -52,12 +52,17 @@ class VoiceAssistantService extends BaseService
 
         $pendingRecord = $pendingToken !== '' ? $this->getPendingConfirmation($user, $pendingToken) : null;
         $role = $this->catalog->resolveRole($user);
-        $snapshot = $this->catalog->buildLiveSnapshot($user);
 
-        // ZERO-TOKEN FAST PATH (< 5ms): Parse direct platform commands locally in PHP without calling any LLM!
+        // ZERO-TOKEN FAST PATH (< 2ms): Skip loading live_snapshot from DB unless needed for fuzzy delete/update or LLM!
+        $needsSnapshotBeforeParse = preg_match('/(امسح|احذف|حذف|عدل|حدث|غير اسم|حصة|حصه|درس|محاضرة|محاضره|delete|remove|update|edit|تقرير|report)/iu', $message) === 1;
+        $snapshot = $needsSnapshotBeforeParse ? $this->catalog->buildLiveSnapshot($user) : [];
+
         $plan = $this->fastParser->parse($user, $message, $language, $snapshot, $pendingRecord !== null);
 
         if ($plan === null) {
+            if (! $needsSnapshotBeforeParse) {
+                $snapshot = $this->catalog->buildLiveSnapshot($user);
+            }
             $tools = $this->catalog->toolsForUser($user);
             $planPayload = [
                 'message' => mb_substr($message, 0, 2000),
@@ -159,8 +164,16 @@ class VoiceAssistantService extends BaseService
             ? $this->aiClient->synthesizeSpeech($spokenReply, $language, $voiceGender)
             : null;
 
-        // Refresh compact snapshot if any database mutation executed so frontend stays 100% synced
-        $refreshedSnapshot = ! empty($executed) ? $this->catalog->buildLiveSnapshot($user) : null;
+        // Only rebuild live_snapshot after actual DB mutations (never slow down read-only queries!)
+        $hadMutation = false;
+        foreach ($executed as $res) {
+            $t = (string) ($res['tool'] ?? '');
+            if (! empty($res['ok']) && preg_match('/_(create|update|delete|approve|reject|join|leave)_/', $t) === 1) {
+                $hadMutation = true;
+                break;
+            }
+        }
+        $refreshedSnapshot = $hadMutation ? $this->catalog->buildLiveSnapshot($user) : null;
 
         return [
             'reply' => $reply,
