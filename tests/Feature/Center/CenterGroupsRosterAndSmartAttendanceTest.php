@@ -474,4 +474,115 @@ class CenterGroupsRosterAndSmartAttendanceTest extends TestCase
             'payment_status' => 'unpaid',
         ])->assertStatus(403);
     }
+
+    public function test_start_end_and_reopen_session_records_exact_timestamps_and_history(): void
+    {
+        $center = $this->createCenter(CenterPlanTier::PRO);
+        $otherCenter = $this->createCenter(CenterPlanTier::PRO);
+        Sanctum::actingAs($center, ['access']);
+
+        $roomId = $this->postJson('/api/v1/center/rooms', ['name_ar' => 'قاعة 3', 'capacity' => 30])->json('data.id');
+        $todayDay = strtolower(now()->format('l'));
+
+        $group = $this->postJson('/api/v1/center/groups', [
+            'name_ar' => 'كيمياء 3 ثانوي',
+            'subject_ar' => 'الكيمياء',
+            'room_id' => $roomId,
+            'price_egp' => 120,
+            'max_students' => 30,
+            'schedule_slots' => [
+                ['day' => $todayDay, 'start_time' => '16:00', 'end_time' => '18:00', 'room_id' => $roomId],
+            ],
+        ])->assertStatus(201)->json('data');
+
+        $student = $this->postJson("/api/v1/center/groups/{$group['id']}/students", [
+            'name_ar' => 'يوسف كريم',
+            'phone' => '01099881122',
+        ])->assertStatus(201)->json('data');
+
+        $todayDate = now()->toDateString();
+
+        // Before starting: sessionStatus is not_started and startedAt is null
+        $before = $this->getJson("/api/v1/center/groups/{$group['id']}/roster?date={$todayDate}")
+            ->assertOk()
+            ->json('data');
+        $this->assertSame('not_started', $before['activeSession']['sessionStatus']);
+        $this->assertNull($before['activeSession']['startedAt']);
+        $this->assertNull($before['activeSession']['endedAt']);
+
+        // 1. Start session explicitly -> records exact startedAt timestamp
+        $started = $this->postJson("/api/v1/center/groups/{$group['id']}/attendance/sessions/start", [
+            'date' => $todayDate,
+        ])->assertOk()->json('data');
+
+        $this->assertSame('open', $started['sessionStatus']);
+        $this->assertNotEmpty($started['startedAt']);
+        $this->assertNull($started['endedAt']);
+        $this->assertFalse($started['alreadyStarted']);
+        $originalStartedAt = $started['startedAt'];
+
+        // 2. Calling start again while open is idempotent and preserves original startedAt
+        $startedAgain = $this->postJson("/api/v1/center/groups/{$group['id']}/attendance/sessions/start", [
+            'date' => $todayDate,
+        ])->assertOk()->json('data');
+        $this->assertTrue($startedAgain['alreadyStarted']);
+        $this->assertSame($originalStartedAt, $startedAgain['startedAt']);
+
+        // Mark student present & paid during active session
+        $this->postJson("/api/v1/center/groups/{$group['id']}/attendance/toggle", [
+            'enrollment_id' => $student['enrollmentId'],
+            'status' => 'present',
+            'date' => $todayDate,
+        ])->assertOk();
+        $this->patchJson("/api/v1/center/groups/{$group['id']}/attendance/payment", [
+            'enrollment_id' => $student['enrollmentId'],
+            'date' => $todayDate,
+            'payment_status' => 'paid',
+        ])->assertOk();
+
+        // 3. End session -> records endedAt, sets closed, calculates durationMinutes
+        $ended = $this->postJson("/api/v1/center/groups/{$group['id']}/attendance/sessions/end", [
+            'date' => $todayDate,
+        ])->assertOk()->json('data');
+
+        $this->assertSame('closed', $ended['sessionStatus']);
+        $this->assertSame($originalStartedAt, $ended['startedAt']);
+        $this->assertNotEmpty($ended['endedAt']);
+        $this->assertIsInt($ended['durationMinutes']);
+        $this->assertSame(1, $ended['presentCount']);
+
+        // Roster & sessions history both expose exact startedAt, endedAt, durationMinutes, and fees
+        $afterEndRoster = $this->getJson("/api/v1/center/groups/{$group['id']}/roster?date={$todayDate}")
+            ->assertOk()
+            ->json('data');
+        $this->assertSame('closed', $afterEndRoster['activeSession']['sessionStatus']);
+        $this->assertSame($originalStartedAt, $afterEndRoster['activeSession']['startedAt']);
+        $this->assertSame($ended['endedAt'], $afterEndRoster['activeSession']['endedAt']);
+
+        $history = $this->getJson("/api/v1/center/groups/{$group['id']}/attendance/sessions")
+            ->assertOk()
+            ->json('data');
+        $this->assertCount(1, $history);
+        $this->assertSame('closed', $history[0]['sessionStatus']);
+        $this->assertSame($originalStartedAt, $history[0]['startedAt']);
+        $this->assertSame($ended['endedAt'], $history[0]['endedAt']);
+        $this->assertEquals(120.0, (float) $history[0]['collectedAmountEgp']);
+
+        // 4. Reopening a closed session clears endedAt while preserving original startedAt
+        $reopened = $this->postJson("/api/v1/center/groups/{$group['id']}/attendance/sessions/start", [
+            'date' => $todayDate,
+        ])->assertOk()->json('data');
+        $this->assertSame('open', $reopened['sessionStatus']);
+        $this->assertSame($originalStartedAt, $reopened['startedAt']);
+        $this->assertNull($reopened['endedAt']);
+
+        // 5. Cross-tenant isolation
+        Sanctum::actingAs($otherCenter, ['access']);
+        $this->postJson("/api/v1/center/groups/{$group['id']}/attendance/sessions/start", [
+            'date' => $todayDate,
+        ])->assertStatus(403);
+        $this->postJson("/api/v1/center/groups/{$group['id']}/attendance/sessions/end", [
+            'date' => $todayDate,
+        ])->assertStatus(403);
+    }
 }

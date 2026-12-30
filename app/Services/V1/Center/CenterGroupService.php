@@ -803,6 +803,7 @@ class CenterGroupService extends BaseService
 
         // Load all recorded sessions for this group + batched per-session fee rollups
         $existingSessions = GroupAttendanceSession::where('study_group_id', $group->id)
+            ->with('starter:id,name')
             ->orderByDesc('session_date')
             ->get();
 
@@ -907,6 +908,14 @@ class CenterGroupService extends BaseService
             $paidCount = (int) ($payAgg?->paid_count ?? 0);
             $partialCount = (int) ($payAgg?->partial_count ?? 0);
             $enrolledBase = $dbSession ? max($totalEnrolled, (int) $dbSession->total_enrolled) : $totalEnrolled;
+            $sessionStatus = $dbSession === null
+                ? 'not_started'
+                : (($dbSession->ended_at !== null || $dbSession->status === 'closed')
+                    ? 'closed'
+                    : ($dbSession->started_at !== null ? 'open' : 'not_started'));
+            $durationMinutes = ($dbSession?->started_at && $dbSession?->ended_at)
+                ? (int) max(0, $dbSession->started_at->diffInMinutes($dbSession->ended_at))
+                : null;
 
             $sessions[] = [
                 'id' => $dbSession?->uuid,
@@ -922,6 +931,13 @@ class CenterGroupService extends BaseService
                 'isToday' => $isToday,
                 'isInTimeWindow' => $isInTimeWindow,
                 'hasRecords' => $dbSession !== null,
+                'sessionStatus' => $sessionStatus,
+                'startedAt' => $dbSession?->started_at?->toIso8601String(),
+                'endedAt' => $dbSession?->ended_at?->toIso8601String(),
+                'durationMinutes' => $durationMinutes,
+                'startedByName' => $dbSession?->starter?->name,
+                'titleAr' => $dbSession?->title_ar,
+                'notes' => $dbSession?->notes,
                 'presentCount' => $dbSession ? (int) $dbSession->present_count : 0,
                 'absentCount' => $dbSession ? (int) $dbSession->absent_count : $totalEnrolled,
                 'lateCount' => $dbSession ? (int) $dbSession->late_count : 0,

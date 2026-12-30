@@ -89,7 +89,7 @@ class CenterAttendanceService extends BaseService
         $targetDate = $date ? Carbon::parse($date)->toDateString() : now()->toDateString();
         $session = $this->getOrCreateSession($center, $group, $targetDate);
 
-        $result = $this->transaction(function () use ($center, $group, $session, $enrollment, $status, $notes) {
+        $result = $this->transaction(function () use ($center, $group, $session, $enrollment, $status, $notes, $targetDate) {
             /** @var GroupAttendanceRecord|null $existing */
             $existing = GroupAttendanceRecord::where('attendance_session_id', $session->id)
                 ->where('group_enrollment_id', $enrollment->id)
@@ -104,6 +104,14 @@ class CenterAttendanceService extends BaseService
             }
 
             $isPresent = in_array($newStatus, [AttendanceStatus::PRESENT, AttendanceStatus::LATE], true);
+
+            if ($isPresent && $session->started_at === null && $targetDate === now()->toDateString()) {
+                $session->update([
+                    'started_at' => now(),
+                    'started_by' => $center->id,
+                    'status' => 'open',
+                ]);
+            }
 
             $record = GroupAttendanceRecord::updateOrCreate(
                 [
@@ -332,6 +340,140 @@ class CenterAttendanceService extends BaseService
                     'unpaidCount' => $unpaidCount,
                     'collectedAmountEgp' => $collectedAmount,
                 ],
+            ];
+        });
+    }
+
+    /**
+     * Explicitly start (or reopen) a group attendance session and record the exact start timestamp.
+     *
+     * @return array<string, mixed>
+     */
+    public function startSession(
+        User $center,
+        string $groupUuid,
+        ?string $date = null,
+        ?string $titleAr = null,
+        ?string $notes = null
+    ): array {
+        $group = $this->groupService->findOwnedGroup($center, $groupUuid);
+        $targetDate = $date ? Carbon::parse($date)->toDateString() : now()->toDateString();
+
+        return $this->transaction(function () use ($center, $group, $targetDate, $titleAr, $notes) {
+            $session = $this->getOrCreateSession($center, $group, $targetDate);
+            $alreadyStarted = $session->started_at !== null && $session->ended_at === null && $session->status === 'open';
+
+            $updates = [
+                'status' => 'open',
+                'ended_at' => null,
+            ];
+
+            if ($session->started_at === null) {
+                $updates['started_at'] = now();
+                $updates['started_by'] = $center->id;
+            }
+
+            if ($titleAr !== null && trim($titleAr) !== '') {
+                $updates['title_ar'] = trim(strip_tags($titleAr));
+            }
+            if ($notes !== null) {
+                $updates['notes'] = trim(strip_tags($notes));
+            }
+
+            $session->update($updates);
+            $session->recalculateSummary();
+            $session->load('starter:id,name');
+
+            $this->logSecurityEvent('center.attendance.session_started', [
+                'group_uuid' => $group->uuid,
+                'session_uuid' => $session->uuid,
+                'session_date' => $targetDate,
+                'started_at' => $session->started_at?->toIso8601String(),
+                'already_started' => $alreadyStarted,
+            ], 'info', $session);
+
+            return [
+                'id' => $session->uuid,
+                'sessionDate' => $session->session_date?->toDateString(),
+                'titleAr' => $session->title_ar,
+                'notes' => $session->notes,
+                'status' => $session->status,
+                'sessionStatus' => 'open',
+                'startedAt' => $session->started_at?->toIso8601String(),
+                'endedAt' => null,
+                'durationMinutes' => null,
+                'startedByName' => $session->starter?->name ?: $center->name,
+                'alreadyStarted' => $alreadyStarted,
+                'totalEnrolled' => (int) $session->total_enrolled,
+                'presentCount' => (int) $session->present_count,
+                'absentCount' => (int) $session->absent_count,
+                'lateCount' => (int) $session->late_count,
+                'attendanceRate' => (float) $session->attendance_rate,
+            ];
+        });
+    }
+
+    /**
+     * End (close) an active group attendance session and record the exact end timestamp & duration.
+     *
+     * @return array<string, mixed>
+     */
+    public function endSession(
+        User $center,
+        string $groupUuid,
+        ?string $date = null,
+        ?string $notes = null
+    ): array {
+        $group = $this->groupService->findOwnedGroup($center, $groupUuid);
+        $targetDate = $date ? Carbon::parse($date)->toDateString() : now()->toDateString();
+
+        return $this->transaction(function () use ($center, $group, $targetDate, $notes) {
+            $session = $this->getOrCreateSession($center, $group, $targetDate);
+            $startedAt = $session->started_at ?? $session->created_at ?? now();
+            $endedAt = now();
+
+            $updates = [
+                'status' => 'closed',
+                'started_at' => $startedAt,
+                'started_by' => $session->started_by ?? $center->id,
+                'ended_at' => $endedAt,
+            ];
+
+            if ($notes !== null) {
+                $updates['notes'] = trim(strip_tags($notes));
+            }
+
+            $session->update($updates);
+            $session->recalculateSummary();
+            $session->load('starter:id,name');
+
+            $durationMinutes = (int) max(0, $startedAt->diffInMinutes($endedAt));
+
+            $this->logSecurityEvent('center.attendance.session_ended', [
+                'group_uuid' => $group->uuid,
+                'session_uuid' => $session->uuid,
+                'session_date' => $targetDate,
+                'started_at' => $session->started_at?->toIso8601String(),
+                'ended_at' => $session->ended_at?->toIso8601String(),
+                'duration_minutes' => $durationMinutes,
+            ], 'info', $session);
+
+            return [
+                'id' => $session->uuid,
+                'sessionDate' => $session->session_date?->toDateString(),
+                'titleAr' => $session->title_ar,
+                'notes' => $session->notes,
+                'status' => $session->status,
+                'sessionStatus' => 'closed',
+                'startedAt' => $session->started_at?->toIso8601String(),
+                'endedAt' => $session->ended_at?->toIso8601String(),
+                'durationMinutes' => $durationMinutes,
+                'startedByName' => $session->starter?->name ?: $center->name,
+                'totalEnrolled' => (int) $session->total_enrolled,
+                'presentCount' => (int) $session->present_count,
+                'absentCount' => (int) $session->absent_count,
+                'lateCount' => (int) $session->late_count,
+                'attendanceRate' => (float) $session->attendance_rate,
             ];
         });
     }
@@ -569,6 +711,7 @@ class CenterAttendanceService extends BaseService
         $group = $this->groupService->findOwnedGroup($center, $groupUuid);
 
         $sessions = GroupAttendanceSession::where('study_group_id', $group->id)
+            ->with('starter:id,name')
             ->orderByDesc('session_date')
             ->orderByDesc('id')
             ->get();
@@ -593,12 +736,24 @@ class CenterAttendanceService extends BaseService
                 $paidCount = (int) ($agg?->paid_count ?? 0);
                 $partialCount = (int) ($agg?->partial_count ?? 0);
                 $totalEnrolled = (int) $s->total_enrolled;
+                $sessionStatus = ($s->ended_at !== null || $s->status === 'closed')
+                    ? 'closed'
+                    : ($s->started_at !== null ? 'open' : 'not_started');
+                $durationMinutes = ($s->started_at && $s->ended_at)
+                    ? (int) max(0, $s->started_at->diffInMinutes($s->ended_at))
+                    : null;
 
                 return [
                     'id' => $s->uuid,
                     'sessionDate' => $s->session_date?->toDateString(),
                     'titleAr' => $s->title_ar,
+                    'notes' => $s->notes,
                     'status' => $s->status,
+                    'sessionStatus' => $sessionStatus,
+                    'startedAt' => $s->started_at?->toIso8601String(),
+                    'endedAt' => $s->ended_at?->toIso8601String(),
+                    'durationMinutes' => $durationMinutes,
+                    'startedByName' => $s->starter?->name,
                     'totalEnrolled' => $totalEnrolled,
                     'presentCount' => (int) $s->present_count,
                     'absentCount' => (int) $s->absent_count,
@@ -664,6 +819,12 @@ class CenterAttendanceService extends BaseService
                 'id' => $session->uuid,
                 'sessionDate' => $session->session_date?->toDateString(),
                 'titleAr' => $session->title_ar,
+                'status' => $session->status,
+                'startedAt' => $session->started_at?->toIso8601String(),
+                'endedAt' => $session->ended_at?->toIso8601String(),
+                'durationMinutes' => ($session->started_at && $session->ended_at)
+                    ? (int) max(0, $session->started_at->diffInMinutes($session->ended_at))
+                    : null,
                 'totalEnrolled' => (int) $session->total_enrolled,
                 'presentCount' => (int) $session->present_count,
                 'absentCount' => (int) $session->absent_count,
@@ -824,7 +985,7 @@ class CenterAttendanceService extends BaseService
     ): array {
         $session = $this->getOrCreateSession($center, $group, $targetDate, $slot);
 
-        $result = $this->transaction(function () use ($center, $group, $session, $enrollment, $method, $notes, $status) {
+        $result = $this->transaction(function () use ($center, $group, $session, $enrollment, $method, $notes, $status, $targetDate) {
             /** @var GroupAttendanceRecord|null $existing */
             $existing = GroupAttendanceRecord::where('attendance_session_id', $session->id)
                 ->where('group_enrollment_id', $enrollment->id)
@@ -876,6 +1037,14 @@ class CenterAttendanceService extends BaseService
                     $antiPassbackTriggered = true;
                 }
             } else {
+                if ($session->started_at === null && $targetDate === now()->toDateString()) {
+                    $session->update([
+                        'started_at' => now(),
+                        'started_by' => $center->id,
+                        'status' => 'open',
+                    ]);
+                }
+
                 $record = GroupAttendanceRecord::updateOrCreate(
                     [
                         'attendance_session_id' => $session->id,

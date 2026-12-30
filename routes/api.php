@@ -1401,6 +1401,10 @@ Route::prefix('v1')->group(function () {
                                 ->middleware('throttle:center-write');
                             Route::patch('/payment', [CenterAttendanceController::class, 'updateSessionPayment'])
                                 ->middleware('throttle:center-financial');
+                            Route::post('/sessions/start', [CenterAttendanceController::class, 'startSession'])
+                                ->middleware('throttle:center-write');
+                            Route::post('/sessions/end', [CenterAttendanceController::class, 'endSession'])
+                                ->middleware('throttle:center-write');
                             Route::get('/sessions', [CenterAttendanceController::class, 'groupSessions'])
                                 ->middleware('throttle:center-read');
                             Route::get('/sessions/{sessionUuid}', [CenterAttendanceController::class, 'groupSessionShow'])

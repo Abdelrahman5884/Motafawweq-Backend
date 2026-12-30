@@ -22,6 +22,9 @@ class GroupAttendanceSession extends Model
         'session_date',
         'title_ar',
         'status',
+        'started_at',
+        'ended_at',
+        'started_by',
         'notes',
         'total_enrolled',
         'present_count',
@@ -34,12 +37,19 @@ class GroupAttendanceSession extends Model
     {
         return [
             'session_date' => 'date',
+            'started_at' => 'datetime',
+            'ended_at' => 'datetime',
             'total_enrolled' => 'integer',
             'present_count' => 'integer',
             'absent_count' => 'integer',
             'late_count' => 'integer',
             'attendance_rate' => 'float',
         ];
+    }
+
+    public function starter(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'started_by');
     }
 
     public function group(): BelongsTo

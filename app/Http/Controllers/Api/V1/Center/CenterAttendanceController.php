@@ -104,6 +104,57 @@ class CenterAttendanceController extends BaseApiController
     }
 
     /**
+     * POST /api/v1/center/groups/{uuid}/attendance/sessions/start
+     */
+    public function startSession(Request $request, string $uuid): JsonResponse
+    {
+        $request->merge(array_filter([
+            'date' => $request->input('date', $request->input('session_date', $request->input('sessionDate'))),
+            'title_ar' => $request->input('title_ar', $request->input('titleAr')),
+        ], fn ($v) => $v !== null));
+
+        $validated = $request->validate([
+            'date' => ['nullable', 'date'],
+            'title_ar' => ['nullable', 'string', 'max:150'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $result = $this->attendanceService->startSession(
+            $this->authenticatedUser(),
+            $uuid,
+            $validated['date'] ?? null,
+            $validated['title_ar'] ?? null,
+            $validated['notes'] ?? null
+        );
+
+        return $this->successResponse($result, __('messages.center.session_started'));
+    }
+
+    /**
+     * POST /api/v1/center/groups/{uuid}/attendance/sessions/end
+     */
+    public function endSession(Request $request, string $uuid): JsonResponse
+    {
+        $request->merge(array_filter([
+            'date' => $request->input('date', $request->input('session_date', $request->input('sessionDate'))),
+        ], fn ($v) => $v !== null));
+
+        $validated = $request->validate([
+            'date' => ['nullable', 'date'],
+            'notes' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        $result = $this->attendanceService->endSession(
+            $this->authenticatedUser(),
+            $uuid,
+            $validated['date'] ?? null,
+            $validated['notes'] ?? null
+        );
+
+        return $this->successResponse($result, __('messages.center.session_ended'));
+    }
+
+    /**
      * GET /api/v1/center/groups/{uuid}/attendance/sessions
      */
     public function groupSessions(string $uuid): JsonResponse
