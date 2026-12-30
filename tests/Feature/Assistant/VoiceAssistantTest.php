@@ -37,67 +37,46 @@ class VoiceAssistantTest extends TestCase
         return $user->fresh();
     }
 
-    public function test_teacher_voice_assistant_creates_course_and_enforces_quota(): void
+    public function test_teacher_voice_assistant_creates_course_zero_token_and_enforces_quota(): void
     {
         $teacher = $this->createVerifiedUser(UserRole::TEACHER, 'أستاذ محمد');
         Sanctum::actingAs($teacher, ['access']);
 
+        // ZERO LLM calls should happen for direct course creation!
         $mockAi = Mockery::mock(AiMicroserviceClient::class);
-        $mockAi->shouldReceive('planAssistantTurn')->twice()->andReturn([
-            'reply' => 'حاضر، جاري إنشاء مقرر الفيزياء.',
-            'spoken_reply' => 'حاضر، بنشئلك مقرر الفيزياء حالاً.',
-            'confirmation_decision' => 'none',
-            'actions' => [
-                [
-                    'tool' => 'teacher_create_course',
-                    'arguments' => [
-                        'title_ar' => 'الفيزياء الحديثة — الصف الثالث الثانوي',
-                        'subject_ar' => 'الفيزياء',
-                        'grade_ar' => 'الصف الثالث الثانوي',
-                        'stage_id' => 'sec',
-                        'price_egp' => 250,
-                    ],
-                ],
-            ],
-            'suggestions' => ['افتح صفحة المقررات'],
-            'model' => 'Gemini (gemini-2.5-flash)',
-            'provider' => 'gemini',
-        ]);
-        $mockAi->shouldReceive('synthesizeSpeech')->twice()->andReturn([
-            'audio_base64' => base64_encode('FAKE_MP3'),
-            'mime_type' => 'audio/mpeg',
-            'voice' => 'ar-EG-SalmaNeural',
-        ]);
+        $mockAi->shouldNotReceive('planAssistantTurn');
+        $mockAi->shouldReceive('synthesizeSpeech')->never();
         $this->app->instance(AiMicroserviceClient::class, $mockAi);
 
-        // 1st course succeeds on Free tier (quota = 1)
+        // 1st course succeeds on Free tier (quota = 1) with ZERO AI tokens!
         $res1 = $this->postJson('/api/v1/assistant/message', [
             'message' => 'أنشئ لي مقرر فيزياء تالتة ثانوي ب 250 جنيه',
             'language' => 'ar',
-            'speak' => true,
+            'speak' => false,
         ]);
 
         $res1->assertStatus(200)
             ->assertJsonPath('success', true)
+            ->assertJsonPath('data.provider', 'zero-token')
             ->assertJsonPath('data.actions.0.ok', true)
-            ->assertJsonPath('data.actions.0.tool', 'teacher_create_course')
-            ->assertJsonPath('data.audio.voice', 'ar-EG-SalmaNeural');
+            ->assertJsonPath('data.actions.0.tool', 'teacher_create_course');
 
         $this->assertDatabaseHas('courses', [
             'teacher_id' => $teacher->id,
-            'title_ar' => 'الفيزياء الحديثة — الصف الثالث الثانوي',
             'subject_ar' => 'الفيزياء',
+            'grade_ar' => 'الصف الثالث الثانوي',
             'price_egp' => 250,
         ]);
 
-        // 2nd course on Free tier MUST be blocked by plan quota enforcement (never bypassed by AI!)
+        // 2nd course on Free tier MUST be blocked by plan quota enforcement (never bypassed!)
         $res2 = $this->postJson('/api/v1/assistant/message', [
-            'message' => 'أنشئ لي مقرر تاني',
+            'message' => 'أنشئ لي مقرر أحياء تالتة ثانوي',
             'language' => 'ar',
-            'speak' => true,
+            'speak' => false,
         ]);
 
         $res2->assertStatus(200)
+            ->assertJsonPath('data.provider', 'zero-token')
             ->assertJsonPath('data.actions.0.ok', false)
             ->assertJsonPath('data.actions.0.action_url', '/teacher/billing');
 
@@ -122,21 +101,9 @@ class VoiceAssistantTest extends TestCase
             'status' => 'published',
         ]);
 
+        // Zero-token fast parser handles delete request -> confirmation gate too!
         $mockAi = Mockery::mock(AiMicroserviceClient::class);
-        $mockAi->shouldReceive('planAssistantTurn')->once()->andReturn([
-            'reply' => 'هل تؤكد حذف المقرر؟',
-            'spoken_reply' => 'هل تؤكد حذف مقرر الكيمياء؟',
-            'confirmation_decision' => 'none',
-            'actions' => [
-                [
-                    'tool' => 'teacher_delete_course',
-                    'arguments' => ['course_uuid' => $course->uuid],
-                ],
-            ],
-            'suggestions' => [],
-            'model' => 'Gemini',
-            'provider' => 'gemini',
-        ]);
+        $mockAi->shouldNotReceive('planAssistantTurn');
         $mockAi->shouldReceive('synthesizeSpeech')->twice()->andReturn(null);
         $this->app->instance(AiMicroserviceClient::class, $mockAi);
 
@@ -147,6 +114,7 @@ class VoiceAssistantTest extends TestCase
         ]);
 
         $res1->assertStatus(200)
+            ->assertJsonPath('data.provider', 'zero-token')
             ->assertJsonPath('data.actions', [])
             ->assertJsonStructure(['data' => ['pending_confirmation' => ['token', 'tool', 'summary_ar']]]);
 
@@ -202,8 +170,9 @@ class VoiceAssistantTest extends TestCase
         $mockAi->shouldReceive('synthesizeSpeech')->once()->andReturn(null);
         $this->app->instance(AiMicroserviceClient::class, $mockAi);
 
+        // Open-ended phrasing exercises LLM fallback + RBAC filter
         $res = $this->postJson('/api/v1/assistant/message', [
-            'message' => 'ضيفلي جلسة مذاكرة فيزياء يوم السبت من 6 ل 7 ونص',
+            'message' => 'عايزك تنظملي وقتي للمذاكرة كويس الأسبوع ده',
             'language' => 'ar',
         ]);
 

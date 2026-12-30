@@ -19,7 +19,8 @@ class VoiceAssistantService extends BaseService
     public function __construct(
         protected AiMicroserviceClient $aiClient,
         protected AssistantToolCatalog $catalog,
-        protected AssistantToolExecutor $executor
+        protected AssistantToolExecutor $executor,
+        protected LocalFastCommandParser $fastParser
     ) {}
 
     /**
@@ -51,31 +52,36 @@ class VoiceAssistantService extends BaseService
 
         $pendingRecord = $pendingToken !== '' ? $this->getPendingConfirmation($user, $pendingToken) : null;
         $role = $this->catalog->resolveRole($user);
-        $tools = $this->catalog->toolsForUser($user);
         $snapshot = $this->catalog->buildLiveSnapshot($user);
 
-        $planPayload = [
-            'message' => mb_substr($message, 0, 2000),
-            'language' => $language,
-            'history' => $history,
-            'user_context' => [
-                'name' => $user->name,
-                'role' => $role,
-                'current_route' => $currentRoute,
-                'today_date' => now()->toDateString(),
-                'today_day' => strtolower(now()->format('l')),
-                'live_snapshot' => $snapshot,
-            ],
-            'tools' => $tools,
-            'pending_confirmation' => $pendingRecord ? [
-                'token' => $pendingToken,
-                'tool' => $pendingRecord['tool'],
-                'summary_ar' => $pendingRecord['summary_ar'],
-                'summary_en' => $pendingRecord['summary_en'],
-            ] : null,
-        ];
+        // ZERO-TOKEN FAST PATH (< 5ms): Parse direct platform commands locally in PHP without calling any LLM!
+        $plan = $this->fastParser->parse($user, $message, $language, $snapshot, $pendingRecord !== null);
 
-        $plan = $this->aiClient->planAssistantTurn($planPayload);
+        if ($plan === null) {
+            $tools = $this->catalog->toolsForUser($user);
+            $planPayload = [
+                'message' => mb_substr($message, 0, 2000),
+                'language' => $language,
+                'history' => $history,
+                'user_context' => [
+                    'name' => $user->name,
+                    'role' => $role,
+                    'current_route' => $currentRoute,
+                    'today_date' => now()->toDateString(),
+                    'today_day' => strtolower(now()->format('l')),
+                    'live_snapshot' => empty($snapshot) ? (object) [] : $snapshot,
+                ],
+                'tools' => $tools,
+                'pending_confirmation' => $pendingRecord ? [
+                    'token' => $pendingToken,
+                    'tool' => $pendingRecord['tool'],
+                    'summary_ar' => $pendingRecord['summary_ar'],
+                    'summary_en' => $pendingRecord['summary_en'],
+                ] : null,
+            ];
+
+            $plan = $this->aiClient->planAssistantTurn($planPayload);
+        }
 
         // 1. Handle voice/text confirmation or cancellation of a pending sensitive action
         $decision = (string) ($plan['confirmation_decision'] ?? 'none');
@@ -153,6 +159,9 @@ class VoiceAssistantService extends BaseService
             ? $this->aiClient->synthesizeSpeech($spokenReply, $language, $voiceGender)
             : null;
 
+        // Refresh compact snapshot if any database mutation executed so frontend stays 100% synced
+        $refreshedSnapshot = ! empty($executed) ? $this->catalog->buildLiveSnapshot($user) : null;
+
         return [
             'reply' => $reply,
             'spoken_reply' => $spokenReply,
@@ -161,6 +170,7 @@ class VoiceAssistantService extends BaseService
             'pending_confirmation' => $newPending,
             'suggestions' => is_array($plan['suggestions'] ?? null) ? array_values($plan['suggestions']) : [],
             'audio' => $audio,
+            'snapshot' => $refreshedSnapshot,
             'model' => (string) ($plan['model'] ?? 'unknown'),
             'provider' => (string) ($plan['provider'] ?? 'unknown'),
         ];

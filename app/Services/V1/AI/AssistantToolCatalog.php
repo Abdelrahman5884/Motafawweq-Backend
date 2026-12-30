@@ -621,6 +621,8 @@ class AssistantToolCatalog
                 : "أهلاً يا {$firstName}! أنا مساعد متفوّق الذكي. كلمني بالصوت أو اكتبلي أي حاجة عايز تعملها في المنصة وهنفذها لك فوراً.",
             'starters' => $starters,
             'tools_count' => count($this->toolsForUser($user)),
+            'routes' => $this->routesForRole($role),
+            'snapshot' => $this->buildLiveSnapshot($user),
             'voices' => [
                 ['id' => 'female', 'label_ar' => 'سلمى (مصري)', 'label_en' => 'Salma / Aria (Female)'],
                 ['id' => 'male', 'label_ar' => 'شاكر (مصري)', 'label_en' => 'Shakir / Guy (Male)'],
