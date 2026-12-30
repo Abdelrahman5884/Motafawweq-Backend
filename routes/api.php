@@ -185,6 +185,8 @@ Route::prefix('v1')->group(function () {
                 ->middleware('throttle:assistant')
                 ->group(function () {
                     Route::get('/capabilities', [VoiceAssistantController::class, 'capabilities']);
+                    Route::post('/live-session', [VoiceAssistantController::class, 'liveSession']);
+                    Route::post('/execute-tool', [VoiceAssistantController::class, 'executeTool']);
                     Route::post('/message', [VoiceAssistantController::class, 'message']);
                     Route::post('/voice', [VoiceAssistantController::class, 'voice']);
                     Route::post('/confirm', [VoiceAssistantController::class, 'confirm']);

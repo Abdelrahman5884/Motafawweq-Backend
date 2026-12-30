@@ -30,6 +30,7 @@ use App\Services\V1\Student\StudentProfileService;
 use App\Services\V1\Teacher\TeacherAnalyticsService;
 use App\Services\V1\Teacher\TeacherBillingService;
 use App\Services\V1\Teacher\TeacherCourseService;
+use App\Services\V1\Teacher\TeacherExamService;
 use App\Services\V1\Teacher\TeacherFinancialService;
 use App\Services\V1\Teacher\TeacherHomeworkService;
 use App\Services\V1\Teacher\TeacherNotificationService;
@@ -161,6 +162,8 @@ class AssistantToolExecutor
                 'teacher_get_dashboard_summary' => $this->teacherDashboardSummary($user),
                 'teacher_list_courses' => $this->teacherListCourses($user, $args),
                 'teacher_create_course' => $this->teacherCreateCourse($user, $args),
+                'teacher_create_course_with_lessons' => $this->teacherCreateCourseWithLessons($user, $args),
+                'teacher_create_full_exam' => $this->teacherCreateFullExam($user, $args),
                 'teacher_update_course' => $this->teacherUpdateCourse($user, $args),
                 'teacher_delete_course' => $this->teacherDeleteCourse($user, $args),
                 'teacher_list_groups' => $this->teacherListGroups($user, $args),
@@ -450,6 +453,143 @@ class AssistantToolExecutor
             [
                 ['type' => 'navigate', 'path' => '/teacher/courses'],
                 ['type' => 'refresh', 'scope' => 'teacher_courses'],
+            ]
+        );
+    }
+
+    protected function teacherCreateCourseWithLessons(User $teacher, array $args): array
+    {
+        $courseRes = $this->teacherCreateCourse($teacher, $args);
+        if (empty($courseRes['ok'])) {
+            return $courseRes;
+        }
+
+        $courseUuid = (string) ($courseRes['data']['uuid'] ?? '');
+        $courseTitle = (string) ($courseRes['data']['title_ar'] ?? '');
+        $rawLessons = is_array($args['lessons'] ?? null) ? array_slice($args['lessons'], 0, 12) : [];
+
+        $tier = $this->teacherBillingService->resolveActivePlanTier($teacher);
+        $maxLessons = $tier->maxLessons();
+        $existingLessons = DB::table('lessons')->where('teacher_id', $teacher->id)->whereNull('deleted_at')->count();
+        $remainingLessons = $maxLessons !== null ? max(0, $maxLessons - $existingLessons) : 12;
+
+        $createdLessons = [];
+        $studioService = app(TeacherStudioService::class);
+        foreach (array_slice($rawLessons, 0, $remainingLessons) as $item) {
+            if (! is_array($item)) {
+                continue;
+            }
+            $lTitle = trim((string) ($item['title_ar'] ?? $item['title'] ?? ''));
+            if ($lTitle === '') {
+                continue;
+            }
+            $lesson = $studioService->createLesson($teacher, [
+                'title_ar' => $lTitle,
+                'course_uuid' => $courseUuid,
+                'subject_ar' => $courseRes['data']['subject_ar'] ?? 'الأحياء',
+                'grade_ar' => $courseRes['data']['grade_ar'] ?? 'الصف الثالث الثانوي',
+                'description_ar' => trim((string) ($item['description_ar'] ?? '')),
+                'status' => 'published',
+            ]);
+            $createdLessons[] = ['uuid' => $lesson->uuid, 'title_ar' => $lesson->title_ar];
+        }
+
+        $count = count($createdLessons);
+        $ar = "تم إنشاء مقرر «{$courseTitle}» مع {$count} حصص منظمة بنجاح!";
+        $en = "Created course \"{$courseTitle}\" with {$count} lessons successfully!";
+
+        return $this->ok(
+            'teacher_create_course_with_lessons',
+            "مقرر جديد + {$count} حصص: {$courseTitle}",
+            "Course + {$count} Lessons Created",
+            $ar,
+            $en,
+            [
+                'course' => $courseRes['data'],
+                'lessons_created' => $count,
+                'lessons' => $createdLessons,
+            ],
+            '/teacher/courses',
+            [
+                ['type' => 'navigate', 'path' => '/teacher/courses'],
+                ['type' => 'refresh', 'scope' => 'teacher_courses'],
+                ['type' => 'refresh', 'scope' => 'teacher_lessons'],
+            ]
+        );
+    }
+
+    protected function teacherCreateFullExam(User $teacher, array $args): array
+    {
+        $tier = $this->teacherBillingService->resolveActivePlanTier($teacher);
+        if (! $tier->allowsExams()) {
+            return $this->fail(
+                'teacher_create_full_exam',
+                'ميزة إنشاء الامتحانات متاحة بدءاً من باقة المعلم بلس (Plus).',
+                'Exam creation requires Teacher Plus or Pro plan.',
+                '/teacher/billing'
+            );
+        }
+
+        $titleAr = trim((string) ($args['title_ar'] ?? 'امتحان جديد'));
+        $rawQuestions = is_array($args['questions'] ?? null) ? array_slice($args['questions'], 0, 20) : [];
+        if (empty($rawQuestions)) {
+            return $this->fail('teacher_create_full_exam', 'محتاج أسئلة الامتحان عشان أنشئه.', 'Exam questions are required.');
+        }
+
+        $normalizedQuestions = [];
+        foreach ($rawQuestions as $idx => $q) {
+            if (! is_array($q)) {
+                continue;
+            }
+            $qText = trim((string) ($q['question_ar'] ?? $q['question'] ?? ''));
+            $opts = is_array($q['options_ar'] ?? null) ? array_values(array_filter(array_map('strval', $q['options_ar']), fn ($s) => trim($s) !== '')) : [];
+            if ($qText === '' || count($opts) < 2) {
+                continue;
+            }
+            $correctIdx = max(0, min(count($opts) - 1, (int) ($q['correct_index'] ?? 0)));
+            $normalizedQuestions[] = [
+                'type' => 'mcq',
+                'question_ar' => $qText,
+                'options_ar' => array_slice($opts, 0, 4),
+                'correct_index' => $correctIdx,
+                'points' => max(1, (int) ($q['points'] ?? 2)),
+                'difficulty' => 'متوسط',
+                'explanation_ar' => trim((string) ($q['explanation_ar'] ?? '')),
+            ];
+        }
+
+        if (empty($normalizedQuestions)) {
+            return $this->fail('teacher_create_full_exam', 'لم يتم توفير أسئلة اختيار من متعدد صالحة للامتحان.', 'No valid MCQ questions provided.');
+        }
+
+        $course = ! empty($args['course_uuid']) ? $this->findTeacherCourse($teacher, (string) $args['course_uuid']) : null;
+        $exam = app(TeacherExamService::class)->createExam($teacher, [
+            'title_ar' => $titleAr,
+            'title_en' => $titleAr,
+            'course_id' => $course?->uuid,
+            'grade_ar' => $args['grade_ar'] ?? $course?->grade_ar ?? 'الصف الثالث الثانوي',
+            'duration_minutes' => isset($args['duration_minutes']) ? max(5, (int) $args['duration_minutes']) : 30,
+            'pass_score' => (int) ceil(count($normalizedQuestions)),
+            'status' => 'active',
+            'show_results' => true,
+            'questions' => $normalizedQuestions,
+        ]);
+
+        $qCount = count($normalizedQuestions);
+        $ar = "تم إنشاء امتحان «{$exam->title_ar}» بعدد {$qCount} أسئلة اختيار من متعدد بنجاح!";
+        $en = "Created exam \"{$exam->title_ar}\" with {$qCount} MCQ questions successfully!";
+
+        return $this->ok(
+            'teacher_create_full_exam',
+            "تم إنشاء الامتحان: {$exam->title_ar} ({$qCount} أسئلة)",
+            "Exam Created: {$exam->title_ar}",
+            $ar,
+            $en,
+            ['uuid' => $exam->uuid, 'title_ar' => $exam->title_ar, 'questions_count' => $qCount],
+            '/teacher/exams',
+            [
+                ['type' => 'navigate', 'path' => '/teacher/exams'],
+                ['type' => 'refresh', 'scope' => 'teacher_exams'],
             ]
         );
     }

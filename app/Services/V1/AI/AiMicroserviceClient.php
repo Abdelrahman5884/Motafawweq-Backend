@@ -612,4 +612,38 @@ class AiMicroserviceClient
             return null;
         }
     }
+
+    /**
+     * Mint a single-use Gemini Live API ephemeral token via Motafawweq-ai (never exposes GEMINI_API_KEY).
+     *
+     * @return array<string, mixed>
+     */
+    public function createLiveSessionToken(): array
+    {
+        try {
+            $response = $this->sendWithWakeRetry(
+                fn () => $this->client(20)->post('/api/v1/assistant/live-token', []),
+                2
+            );
+
+            if (! $response->successful()) {
+                $detail = $this->extractErrorDetail($response);
+                Log::warning('Gemini Live token request failed', [
+                    'status' => $response->status(),
+                    'detail' => mb_substr($detail, 0, 300),
+                ]);
+
+                throw new RuntimeException($detail !== '' ? $detail : __('messages.ai.service_error'));
+            }
+
+            return (array) $response->json();
+        } catch (ConnectionException $e) {
+            Log::warning('AI microservice unreachable during live token minting', [
+                'url' => $this->baseUrl,
+                'error' => $e->getMessage(),
+            ]);
+
+            throw new RuntimeException(__('messages.ai.service_unavailable'), 0, $e);
+        }
+    }
 }

@@ -2,9 +2,15 @@
 
 namespace Tests\Feature\Assistant;
 
+use App\Enums\BillingPeriod;
+use App\Enums\TeacherPlanTier;
 use App\Enums\UserRole;
 use App\Enums\UserStatus;
 use App\Models\Course;
+use App\Models\Exam;
+use App\Models\ExamQuestion;
+use App\Models\Lesson;
+use App\Models\TeacherSubscription;
 use App\Models\User;
 use App\Services\V1\AI\AiMicroserviceClient;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -239,5 +245,159 @@ class VoiceAssistantTest extends TestCase
             ->assertJsonPath('success', true)
             ->assertJsonPath('data.role', 'center')
             ->assertJsonCount(4, 'data.starters');
+    }
+
+    public function test_live_session_returns_ephemeral_token_and_role_scoped_declarations(): void
+    {
+        $teacher = $this->createVerifiedUser(UserRole::TEACHER, 'أستاذ شريف');
+        Sanctum::actingAs($teacher, ['access']);
+
+        $mockAi = Mockery::mock(AiMicroserviceClient::class);
+        $mockAi->shouldReceive('createLiveSessionToken')->once()->andReturn([
+            'token' => 'auth_tokens/test-ephemeral-token-123',
+            'ws_url' => 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained',
+            'model' => 'models/gemini-3.1-flash-live-preview',
+            'fallback_model' => 'models/gemini-2.5-flash-native-audio-latest',
+            'expires_in_seconds' => 1800,
+        ]);
+        $this->app->instance(AiMicroserviceClient::class, $mockAi);
+
+        $res = $this->postJson('/api/v1/assistant/live-session', [
+            'language' => 'ar',
+            'current_route' => '/teacher/dashboard',
+        ]);
+
+        $res->assertStatus(200)
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.token', 'auth_tokens/test-ephemeral-token-123')
+            ->assertJsonPath('data.model', 'models/gemini-3.1-flash-live-preview')
+            ->assertJsonPath('data.role', 'teacher')
+            ->assertJsonStructure([
+                'data' => [
+                    'token',
+                    'ws_url',
+                    'model',
+                    'fallback_model',
+                    'system_instruction',
+                    'function_declarations',
+                    'routes',
+                ],
+            ]);
+
+        $toolNames = collect($res->json('data.function_declarations'))->pluck('name')->all();
+        $this->assertContains('teacher_create_course_with_lessons', $toolNames);
+        $this->assertContains('teacher_create_full_exam', $toolNames);
+        $this->assertNotContains('admin_create_announcement', $toolNames);
+    }
+
+    public function test_execute_direct_tool_creates_course_with_lessons_and_full_exam_with_rbac_and_quotas(): void
+    {
+        $teacher = $this->createVerifiedUser(UserRole::TEACHER, 'أستاذ خالد');
+        Sanctum::actingAs($teacher, ['access']);
+
+        // 1. Free teacher creates course + 5 planned lessons -> capped cleanly at Free tier lesson quota (3)
+        $resCourse = $this->postJson('/api/v1/assistant/execute-tool', [
+            'tool' => 'teacher_create_course_with_lessons',
+            'arguments' => [
+                'title_ar' => 'مقرر الأحياء الشامل',
+                'subject_ar' => 'الأحياء',
+                'grade_ar' => 'الصف الثالث الثانوي',
+                'stage_id' => 'sec',
+                'price_egp' => 150,
+                'lessons' => [
+                    ['title_ar' => 'الحصة 1: الدعامة في النبات'],
+                    ['title_ar' => 'الحصة 2: الدعامة في الإنسان'],
+                    ['title_ar' => 'الحصة 3: الحركة في الكائنات الحية'],
+                    ['title_ar' => 'الحصة 4: التنسيق الهرموني'],
+                    ['title_ar' => 'الحصة 5: التكاثر'],
+                ],
+            ],
+        ]);
+
+        $resCourse->assertStatus(200)
+            ->assertJsonPath('data.ok', true)
+            ->assertJsonPath('data.tool', 'teacher_create_course_with_lessons')
+            ->assertJsonPath('data.data.lessons_created', 3);
+
+        $this->assertSame(1, Course::where('teacher_id', $teacher->id)->count());
+        $this->assertSame(3, Lesson::where('teacher_id', $teacher->id)->count());
+
+        $course = Course::where('teacher_id', $teacher->id)->firstOrFail();
+
+        // 2. Free teacher attempting full exam -> blocked cleanly by plan quota
+        $examPayload = [
+            'tool' => 'teacher_create_full_exam',
+            'arguments' => [
+                'title_ar' => 'امتحان الفصل الأول أحياء',
+                'course_uuid' => $course->uuid,
+                'duration_minutes' => 25,
+                'questions' => [
+                    [
+                        'question_ar' => 'ما نوع الدعامة المعتمدة على امتلاء الفجوة العصارية بالماء؟',
+                        'options_ar' => ['دعامة فسيولوجية', 'دعامة تركيبية', 'دعامة غضروفية', 'دعامة عظمية'],
+                        'correct_index' => 0,
+                        'points' => 2,
+                    ],
+                    [
+                        'question_ar' => 'كم عدد عظام الهيكل العظمي في الإنسان البالغ؟',
+                        'options_ar' => ['200', '206', '210', '196'],
+                        'correct_index' => 1,
+                        'points' => 2,
+                    ],
+                ],
+            ],
+        ];
+
+        $resBlocked = $this->postJson('/api/v1/assistant/execute-tool', $examPayload);
+        $resBlocked->assertStatus(200)
+            ->assertJsonPath('data.ok', false)
+            ->assertJsonPath('data.action_url', '/teacher/billing');
+
+        // 3. Upgrade teacher to active Plus subscription -> full exam creation succeeds with 2 MCQ questions
+        TeacherSubscription::create([
+            'teacher_id' => $teacher->id,
+            'plan_tier' => TeacherPlanTier::PLUS,
+            'plan_name_ar' => 'باقة بلس',
+            'plan_name_en' => 'Plus Plan',
+            'billing_period' => BillingPeriod::MONTHLY,
+            'amount_egp' => 299,
+            'base_amount_egp' => 299,
+            'discount_amount_egp' => 0,
+            'status' => 'active',
+            'starts_at' => now()->subDay(),
+            'renews_at' => now()->addMonth(),
+        ]);
+
+        $resExam = $this->postJson('/api/v1/assistant/execute-tool', $examPayload);
+        $resExam->assertStatus(200)
+            ->assertJsonPath('data.ok', true)
+            ->assertJsonPath('data.tool', 'teacher_create_full_exam')
+            ->assertJsonPath('data.data.questions_count', 2);
+
+        $this->assertSame(1, Exam::where('teacher_id', $teacher->id)->count());
+        $exam = Exam::where('teacher_id', $teacher->id)->firstOrFail();
+        $this->assertSame(2, ExamQuestion::where('exam_id', $exam->id)->count());
+
+        // 4. Destructive tool via execute-tool MUST pause for server confirmation token
+        $resDelete = $this->postJson('/api/v1/assistant/execute-tool', [
+            'tool' => 'teacher_delete_course',
+            'arguments' => ['course_uuid' => $course->uuid],
+        ]);
+        $resDelete->assertStatus(200)
+            ->assertJsonPath('data.requires_confirmation', true)
+            ->assertJsonStructure(['data' => ['pending_confirmation' => ['token', 'tool']]]);
+        $this->assertDatabaseHas('courses', ['id' => $course->id, 'deleted_at' => null]);
+
+        // 5. Cross-role RBAC: Student attempting teacher tool via execute-tool MUST be rejected
+        $student = $this->createVerifiedUser(UserRole::STUDENT, 'طالب اختبار');
+        Sanctum::actingAs($student, ['access']);
+
+        $resForbidden = $this->postJson('/api/v1/assistant/execute-tool', [
+            'tool' => 'teacher_create_course_with_lessons',
+            'arguments' => ['title_ar' => 'Unauthorized Course'],
+        ]);
+        $resForbidden->assertStatus(200)
+            ->assertJsonPath('data.ok', false);
+        $this->assertDatabaseMissing('courses', ['title_ar' => 'Unauthorized Course']);
     }
 }

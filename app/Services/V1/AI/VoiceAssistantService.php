@@ -324,6 +324,100 @@ class VoiceAssistantService extends BaseService
         return $this->aiClient->synthesizeSpeech($text, $language, $voiceGender);
     }
 
+    /**
+     * Bootstrap a direct Browser <-> Google Gemini Live API WebSocket session using a single-use ephemeral token.
+     *
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    public function createLiveSession(User $user, array $input = []): array
+    {
+        $language = ($input['language'] ?? 'ar') === 'en' ? 'en' : 'ar';
+        $currentRoute = trim((string) ($input['current_route'] ?? ''));
+        $role = $this->catalog->resolveRole($user);
+        $snapshot = $this->catalog->buildLiveSnapshot($user);
+
+        $tokenData = $this->aiClient->createLiveSessionToken();
+        $systemInstruction = $this->catalog->buildLiveSystemInstruction($user, $language, $currentRoute, $snapshot);
+        $functionDeclarations = $this->catalog->geminiFunctionDeclarations($user);
+
+        $this->logSecurityEvent('assistant.live_session.started', [
+            'role' => $role,
+            'model' => $tokenData['model'] ?? 'unknown',
+        ], 'info', $user);
+
+        return [
+            'token' => $tokenData['token'],
+            'ws_url' => $tokenData['ws_url'],
+            'model' => $tokenData['model'],
+            'fallback_model' => $tokenData['fallback_model'] ?? 'models/gemini-2.5-flash-native-audio-latest',
+            'expires_in_seconds' => (int) ($tokenData['expires_in_seconds'] ?? 1800),
+            'system_instruction' => $systemInstruction,
+            'function_declarations' => $functionDeclarations,
+            'role' => $role,
+            'user_name' => $user->name,
+            'routes' => $this->catalog->routesForRole($role),
+            'snapshot' => $snapshot,
+            'starters' => $this->catalog->capabilitiesForUser($user, $language)['starters'] ?? [],
+        ];
+    }
+
+    /**
+     * Execute a single authorized tool call emitted directly by Gemini Live over WebSocket.
+     * Strictly enforces RBAC, plan quotas, and server-side confirmation tokens for destructive/financial actions.
+     *
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    public function executeDirectTool(User $user, array $input): array
+    {
+        $toolName = trim((string) ($input['tool'] ?? ''));
+        $toolArgs = is_array($input['arguments'] ?? null) ? $input['arguments'] : [];
+        $toolDef = $this->catalog->findToolDefinition($user, $toolName);
+        $role = $this->catalog->resolveRole($user);
+
+        if ($toolDef === null) {
+            return [
+                'ok' => false,
+                'tool' => $toolName,
+                'title_ar' => 'إجراء غير مصرح',
+                'title_en' => 'Unauthorized Action',
+                'summary_ar' => 'هذه الأداة غير متاحة لصلاحيات حسابك.',
+                'summary_en' => 'This tool is not permitted for your account role.',
+                'ui_effects' => [],
+                'pending_confirmation' => null,
+            ];
+        }
+
+        if (! empty($toolDef['requires_confirmation'])) {
+            $pending = $this->storePendingConfirmation($user, $toolName, $toolArgs);
+
+            return [
+                'ok' => true,
+                'requires_confirmation' => true,
+                'tool' => $toolName,
+                'title_ar' => 'بانتظار تأكيد المستخدم',
+                'title_en' => 'Awaiting User Confirmation',
+                'summary_ar' => $pending['detail_ar'],
+                'summary_en' => $pending['detail_en'],
+                'ui_effects' => [],
+                'pending_confirmation' => $pending,
+            ];
+        }
+
+        $result = $this->executor->execute($user, $toolName, $toolArgs);
+        $this->logSecurityEvent('assistant.live_tool.executed', [
+            'tool' => $toolName,
+            'ok' => (bool) ($result['ok'] ?? false),
+            'role' => $role,
+        ], 'info', $user);
+
+        return array_merge($result, [
+            'requires_confirmation' => false,
+            'pending_confirmation' => null,
+        ]);
+    }
+
     /* ----------------------------------------------------------------- */
     /* Pending Confirmation Server Cache (Strictly Scoped to User ID) */
     /* ----------------------------------------------------------------- */

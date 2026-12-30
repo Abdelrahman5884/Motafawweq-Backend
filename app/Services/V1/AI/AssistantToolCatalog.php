@@ -175,6 +175,32 @@ class AssistantToolCatalog
                     'requires_confirmation' => false,
                 ],
                 [
+                    'name' => 'teacher_create_course_with_lessons',
+                    'description' => 'Create a complete course AND automatically create its planned lessons (حصص المقرر) in one step when the teacher asks for a full course plan with lessons.',
+                    'parameters' => [
+                        'title_ar' => 'string (required)',
+                        'subject_ar' => 'string',
+                        'grade_ar' => 'string',
+                        'stage_id' => "'prim' | 'prep' | 'sec' | 'uni'",
+                        'price_egp' => 'number >= 0',
+                        'description_ar' => 'optional string',
+                        'lessons' => 'array of {title_ar, description_ar} objects (up to 12 lessons)',
+                    ],
+                    'requires_confirmation' => false,
+                ],
+                [
+                    'name' => 'teacher_create_full_exam',
+                    'description' => 'Create a complete exam with AI-generated Arabic MCQ questions (امتحان كامل بأسئلة اختيار من متعدد وإجاباتها الصحيحة) directly in the teacher exams section.',
+                    'parameters' => [
+                        'title_ar' => 'string (required, exam title)',
+                        'course_uuid' => 'optional string UUID',
+                        'grade_ar' => 'optional string',
+                        'duration_minutes' => 'optional integer (default 30)',
+                        'questions' => 'array of {question_ar, options_ar (4 strings), correct_index (0-3), points (integer), explanation_ar}',
+                    ],
+                    'requires_confirmation' => false,
+                ],
+                [
                     'name' => 'teacher_update_course',
                     'description' => 'Update an existing teacher course (title, price, grade, description, or status).',
                     'parameters' => [
@@ -539,6 +565,188 @@ class AssistantToolCatalog
 
             return $tool;
         }, $merged);
+    }
+
+    /**
+     * Build strict OpenAPI-typed Gemini Live `functionDeclarations` for this user's exact role.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function geminiFunctionDeclarations(User $user): array
+    {
+        $tools = $this->toolsForUser($user);
+        $declarations = [];
+
+        foreach ($tools as $tool) {
+            $name = (string) $tool['name'];
+            $desc = (string) $tool['description'];
+            if (! empty($tool['requires_confirmation'])) {
+                $desc .= ' (Destructive/financial — server will ask user confirmation before finalizing.)';
+            }
+
+            // Rich nested schemas for full course + lessons & full exam generation
+            if ($name === 'teacher_create_course_with_lessons') {
+                $declarations[] = [
+                    'name' => $name,
+                    'description' => $desc,
+                    'parameters' => [
+                        'type' => 'OBJECT',
+                        'properties' => [
+                            'title_ar' => ['type' => 'STRING', 'description' => 'Arabic course title'],
+                            'subject_ar' => ['type' => 'STRING', 'description' => 'Subject name in Arabic'],
+                            'grade_ar' => ['type' => 'STRING', 'description' => 'Grade level in Arabic (e.g. الصف الثالث الثانوي)'],
+                            'stage_id' => ['type' => 'STRING', 'description' => 'Stage code: prim, prep, sec, or uni'],
+                            'price_egp' => ['type' => 'NUMBER', 'description' => 'Price in EGP (0 for free)'],
+                            'description_ar' => ['type' => 'STRING', 'description' => 'Short Arabic course description'],
+                            'lessons' => [
+                                'type' => 'ARRAY',
+                                'description' => 'List of lessons to create inside this course',
+                                'items' => [
+                                    'type' => 'OBJECT',
+                                    'properties' => [
+                                        'title_ar' => ['type' => 'STRING', 'description' => 'Lesson title in Arabic'],
+                                        'description_ar' => ['type' => 'STRING', 'description' => 'Brief lesson overview'],
+                                    ],
+                                    'required' => ['title_ar'],
+                                ],
+                            ],
+                        ],
+                        'required' => ['title_ar', 'lessons'],
+                    ],
+                ];
+
+                continue;
+            }
+
+            if ($name === 'teacher_create_full_exam') {
+                $declarations[] = [
+                    'name' => $name,
+                    'description' => $desc,
+                    'parameters' => [
+                        'type' => 'OBJECT',
+                        'properties' => [
+                            'title_ar' => ['type' => 'STRING', 'description' => 'Arabic exam title'],
+                            'course_uuid' => ['type' => 'STRING', 'description' => 'Optional linked course UUID'],
+                            'grade_ar' => ['type' => 'STRING', 'description' => 'Grade level in Arabic'],
+                            'duration_minutes' => ['type' => 'INTEGER', 'description' => 'Duration in minutes (default 30)'],
+                            'questions' => [
+                                'type' => 'ARRAY',
+                                'description' => 'List of MCQ questions in Arabic',
+                                'items' => [
+                                    'type' => 'OBJECT',
+                                    'properties' => [
+                                        'question_ar' => ['type' => 'STRING', 'description' => 'Question text in Arabic'],
+                                        'options_ar' => [
+                                            'type' => 'ARRAY',
+                                            'description' => 'Exactly 4 answer choices in Arabic',
+                                            'items' => ['type' => 'STRING'],
+                                        ],
+                                        'correct_index' => ['type' => 'INTEGER', 'description' => 'Zero-based index of the correct option (0, 1, 2, or 3)'],
+                                        'points' => ['type' => 'INTEGER', 'description' => 'Points for this question (default 2)'],
+                                        'explanation_ar' => ['type' => 'STRING', 'description' => 'Brief Arabic explanation of why this answer is right'],
+                                    ],
+                                    'required' => ['question_ar', 'options_ar', 'correct_index'],
+                                ],
+                            ],
+                        ],
+                        'required' => ['title_ar', 'questions'],
+                    ],
+                ];
+
+                continue;
+            }
+
+            $rawParams = is_array($tool['parameters'] ?? null) ? $tool['parameters'] : [];
+            if (empty($rawParams)) {
+                $declarations[] = [
+                    'name' => $name,
+                    'description' => $desc,
+                ];
+
+                continue;
+            }
+
+            $props = [];
+            $required = [];
+            foreach ($rawParams as $pKey => $pDesc) {
+                $pDescStr = (string) $pDesc;
+                $low = strtolower($pDescStr);
+                $type = 'STRING';
+                if (str_contains($low, 'integer')) {
+                    $type = 'INTEGER';
+                } elseif (str_contains($low, 'number')) {
+                    $type = 'NUMBER';
+                } elseif (str_contains($low, 'boolean')) {
+                    $type = 'BOOLEAN';
+                }
+                $props[$pKey] = [
+                    'type' => $type,
+                    'description' => $pDescStr,
+                ];
+                if (str_contains($low, 'required')) {
+                    $required[] = $pKey;
+                }
+            }
+
+            $schema = [
+                'type' => 'OBJECT',
+                'properties' => $props,
+            ];
+            if (! empty($required)) {
+                $schema['required'] = $required;
+            }
+
+            $declarations[] = [
+                'name' => $name,
+                'description' => $desc,
+                'parameters' => $schema,
+            ];
+        }
+
+        return $declarations;
+    }
+
+    /**
+     * Build a tight, Egyptian-Arabic-native system instruction for Gemini Live real-time sessions.
+     *
+     * @param  array<string, mixed>  $snapshot
+     */
+    public function buildLiveSystemInstruction(User $user, string $lang, string $currentRoute, array $snapshot): string
+    {
+        $role = $this->resolveRole($user);
+        $routesText = implode("\n", array_map(
+            fn (array $r) => "- {$r['path']} ({$r['label_ar']} / {$r['label_en']})",
+            $this->routesForRole($role)
+        ));
+        $snapJson = json_encode($snapshot, JSON_UNESCAPED_UNICODE) ?: '{}';
+        $todayDate = now()->toDateString();
+        $todayDay = strtolower(now()->format('l'));
+
+        $style = $lang === 'en'
+            ? 'Speak in natural, friendly, brisk English (1-2 short sentences after actions; deeper explanations only when teaching/tutoring).'
+            : 'تحدث بالعامية المصرية الطبيعية السلسة والودودة جداً (زي مساعد شخصي مصري ذكي وسريع). خليك مختصر جداً في تأكيد تنفيذ الأوامر (جملة واحدة سريعة)، واشرح بأسلوب مبسط وشيق لما المستخدم يطلب شرح درس أو مذاكرة أو اختبار شفهي.';
+
+        return <<<PROMPT
+أنت "متفوّق لايف" (Motafawweq Live) — المساعد الصوتي الذكي الحقيقي المدمج داخل منصة متفوّق التعليمية.
+{$style}
+
+بيانات المستخدم الحالي:
+- الاسم: {$user->name}
+- الدور: {$role}
+- الصفحة المفتوحة حالياً: {$currentRoute}
+- تاريخ اليوم: {$todayDate} ({$todayDay})
+- بيانات الحساب الحية (Live Snapshot): {$snapJson}
+
+الصفحات المتاحة لهذا الحساب (لأداة navigate_to):
+{$routesText}
+
+قواعد ذهبية للتنفيذ السريع والدقيق:
+1. نفّذ فوراً بالأدوات (Function Calling): أول ما المستخدم يطلب فتح صفحة، إنشاء مقرر، إنشاء مقرر بحصصه، إنشاء امتحان بأسئلته، إنشاء مجموعة، إضافة جلسة مذاكرة، تعديل الاسم/الصف، تغيير المظهر، أو عرض بيانات — استدعِ الأداة المناسبة فوراً بدون مقدمات طويلة أو أسئلة متكررة!
+2. املأ القيم الافتراضية الذكية بنفسك (مثلاً الصف الثالث الثانوي، السعر 0 لو لم يُذكر، أسئلة اختيار من متعدد دقيقة للمنهج المصري عند إنشاء امتحان، عناوين حصص منظمة عند إنشاء مقرر كامل).
+3. لا تدّعِ أبداً أنك نفذت عملية إلا بعد استدعاء الأداة واستلام نتيجتها الفعلية في toolResponse.
+4. لو المستخدم سأل سؤال دراسي أو طلب شرح مفهوم أو كويز شفهي (زي "اشرحلي قانون أوم" أو "اختبرني في الأحياء")، اشرح له واختبره بصوت طبيعي تفاعلي كمدرس خصوصي شاطر جداً!
+5. لو المستخدم طلب حذف شيء أو إجراء مالي حساس، استدعِ الأداة عادي — السيرفر هيعرض له بطاقة تأكيد على الشاشة، ساعتها اسأله بلطف يضغط "تأكيد" أو يقولك يؤكد.
+PROMPT;
     }
 
     public function findToolDefinition(User $user, string $toolName): ?array

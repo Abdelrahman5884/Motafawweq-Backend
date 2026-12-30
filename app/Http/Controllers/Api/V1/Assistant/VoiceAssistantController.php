@@ -118,4 +118,36 @@ class VoiceAssistantController extends BaseApiController
             'audio' => $audio,
         ]);
     }
+
+    /**
+     * POST /api/v1/assistant/live-session
+     * Mint a single-use Gemini Live API ephemeral token + role-authorized tool declarations.
+     */
+    public function liveSession(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'language' => ['nullable', 'in:ar,en'],
+            'current_route' => ['nullable', 'string', 'max:255'],
+        ]);
+
+        $data = $this->assistantService->createLiveSession($this->authenticatedUser(), $validated);
+
+        return $this->successResponse($data);
+    }
+
+    /**
+     * POST /api/v1/assistant/execute-tool
+     * Execute a single authorized tool call emitted directly by Gemini Live over WebSocket.
+     */
+    public function executeTool(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'tool' => ['required', 'string', 'min:1', 'max:80'],
+            'arguments' => ['nullable', 'array'],
+        ]);
+
+        $data = $this->assistantService->executeDirectTool($this->authenticatedUser(), $validated);
+
+        return $this->successResponse($data);
+    }
 }
