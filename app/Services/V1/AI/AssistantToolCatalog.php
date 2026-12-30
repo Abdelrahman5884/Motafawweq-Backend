@@ -487,7 +487,16 @@ class AssistantToolCatalog
             default => [],
         };
 
-        return array_merge($shared, $roleTools);
+        $merged = array_merge($shared, $roleTools);
+
+        // Ensure empty PHP `parameters` arrays serialize to JSON objects `{}` rather than `[]` for Pydantic dicts
+        return array_map(static function (array $tool): array {
+            if (empty($tool['parameters'])) {
+                $tool['parameters'] = (object) [];
+            }
+
+            return $tool;
+        }, $merged);
     }
 
     public function findToolDefinition(User $user, string $toolName): ?array

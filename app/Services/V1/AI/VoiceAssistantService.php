@@ -180,20 +180,30 @@ class VoiceAssistantService extends BaseService
             throw new \RuntimeException('تعذر قراءة الملف الصوتي.');
         }
 
-        $stt = $this->aiClient->transcribeVoiceCommand(
-            $realPath,
-            $audio->getClientOriginalName() ?: 'voice.webm',
-            $language
-        );
+        try {
+            $stt = $this->aiClient->transcribeVoiceCommand(
+                $realPath,
+                $audio->getClientOriginalName() ?: 'voice.webm',
+                $language
+            );
+        } catch (\Throwable $e) {
+            $msg = strtolower($e->getMessage());
+            if (str_contains($msg, 'no clear speech') || str_contains($msg, 'no speech') || str_contains($msg, 'empty')) {
+                $stt = ['text' => '', 'model' => 'no-speech'];
+            } else {
+                throw $e;
+            }
+        }
 
         $transcript = trim((string) ($stt['text'] ?? ''));
         if ($transcript === '') {
             $emptyMsg = $language === 'en'
-                ? "I couldn't catch that clearly. Please try speaking again."
-                : 'مسمعتش الكلام بوضوح، ممكن تقولها تاني؟';
+                ? "I didn't catch clear speech — try speaking a bit closer to the mic."
+                : 'مسمعتش كلام واضح — اتكلم تاني قريب من المايك.';
 
             return [
                 'transcript' => '',
+                'no_speech' => true,
                 'stt_model' => (string) ($stt['model'] ?? 'unknown'),
                 'reply' => $emptyMsg,
                 'spoken_reply' => $emptyMsg,
@@ -201,7 +211,7 @@ class VoiceAssistantService extends BaseService
                 'ui_effects' => [],
                 'pending_confirmation' => null,
                 'suggestions' => [],
-                'audio' => ! empty($input['speak']) ? $this->aiClient->synthesizeSpeech($emptyMsg, $language, (string) ($input['voice_gender'] ?? 'female')) : null,
+                'audio' => null,
             ];
         }
 

@@ -455,6 +455,24 @@ class AiMicroserviceClient
     }
 
     /**
+     * Safely extract a readable string from an AI microservice error response (handles FastAPI array `detail`).
+     */
+    protected function extractErrorDetail(Response $response): string
+    {
+        $detail = $response->json('detail');
+        if (is_string($detail)) {
+            return trim($detail);
+        }
+        if (is_array($detail)) {
+            $encoded = json_encode($detail, JSON_UNESCAPED_UNICODE);
+
+            return is_string($encoded) ? $encoded : trim((string) $response->body());
+        }
+
+        return trim((string) $response->body());
+    }
+
+    /**
      * Plan a conversational voice-assistant turn (reply + structured tool calls + confirmation decision).
      *
      * @param  array<string, mixed>  $payload
@@ -469,7 +487,7 @@ class AiMicroserviceClient
             );
 
             if (! $response->successful()) {
-                $detail = (string) ($response->json('detail') ?? $response->body());
+                $detail = $this->extractErrorDetail($response);
                 Log::warning('AI assistant planning failed', [
                     'status' => $response->status(),
                     'detail' => mb_substr($detail, 0, 350),
@@ -526,7 +544,7 @@ class AiMicroserviceClient
             }, 2);
 
             if (! $response->successful()) {
-                $detail = (string) ($response->json('detail') ?? $response->body());
+                $detail = $this->extractErrorDetail($response);
                 Log::warning('AI assistant voice transcription failed', [
                     'status' => $response->status(),
                     'detail' => mb_substr($detail, 0, 350),
