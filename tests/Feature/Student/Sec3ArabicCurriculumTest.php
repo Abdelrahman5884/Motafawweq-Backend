@@ -40,7 +40,7 @@ class Sec3ArabicCurriculumTest extends TestCase
         return $student;
     }
 
-    public function test_sec3_arabic_catalog_has_7_units_26_lessons_mindmaps_and_mcq_plus_essay_exams(): void
+    public function test_sec3_arabic_catalog_has_10_units_66_lessons_mindmaps_25q_lesson_exams_and_7_official_80mark_exams(): void
     {
         $curriculum = Sec3ArabicCatalog::curriculum();
 
@@ -49,8 +49,8 @@ class Sec3ArabicCurriculumTest extends TestCase
         $this->assertSame('الصف الثالث الثانوي', $curriculum['gradeAr']);
         $this->assertSame('full_year', $curriculum['term']);
         $this->assertSame('https://ellibrary.moe.gov.eg/books/Books-sec/', $curriculum['textbookUrl']);
-        $this->assertNotEmpty($curriculum['externalBooks'] ?? []);
-        $this->assertCount(7, $curriculum['units']);
+        $this->assertGreaterThanOrEqual(5, count($curriculum['externalBooks'] ?? []));
+        $this->assertCount(10, $curriculum['units']);
 
         $allLessons = [];
         foreach ($curriculum['units'] as $unit) {
@@ -59,7 +59,7 @@ class Sec3ArabicCurriculumTest extends TestCase
             }
         }
 
-        $this->assertCount(26, $allLessons, 'Expected all 26 Thanawya Amma Arabic lessons.');
+        $this->assertCount(66, $allLessons, 'Expected all 66 unabridged Thanawya Amma Arabic lessons.');
 
         $seenLessonIds = [];
         $seenExamCodes = [];
@@ -109,11 +109,11 @@ class Sec3ArabicCurriculumTest extends TestCase
             $countNodes($mindmap['children']);
             $this->assertGreaterThanOrEqual(12, $nodeCount, "Mindmap for {$id} should have >= 12 nodes.");
 
-            // Linked 20-question New-System exam validation (17 MCQ + 3 Essay)
+            // Linked 25-question New-System exam validation (21 MCQ + 4 Essay)
             $exam = MinistryCurriculumCatalog::findExam($examCode);
             $this->assertNotNull($exam, "Exam {$examCode} not registered in MinistryCurriculumCatalog.");
             $questions = $exam['questions'] ?? [];
-            $this->assertCount(20, $questions, "Lesson exam {$examCode} must have exactly 20 questions.");
+            $this->assertCount(25, $questions, "Lesson exam {$examCode} must have exactly 25 questions.");
 
             $mcqCount = 0;
             $essayCount = 0;
@@ -146,19 +146,81 @@ class Sec3ArabicCurriculumTest extends TestCase
                 }
             }
 
-            $this->assertSame(17, $mcqCount, "Lesson exam {$examCode} must have 17 MCQ questions.");
-            $this->assertSame(3, $essayCount, "Lesson exam {$examCode} must have 3 Essay questions.");
+            $this->assertSame(21, $mcqCount, "Lesson exam {$examCode} must have 21 MCQ questions.");
+            $this->assertSame(4, $essayCount, "Lesson exam {$examCode} must have 4 Essay questions.");
         }
 
-        // Comprehensive exam exists with 35 questions (30 MCQ + 5 Essay)
-        $compExam = MinistryCurriculumCatalog::findExam(Sec3ArabicCatalog::COMPREHENSIVE_EXAM_CODE);
-        $this->assertNotNull($compExam);
-        $this->assertCount(35, $compExam['questions']);
-        $compEssays = array_filter($compExam['questions'], fn (array $q) => ($q['type'] ?? 'mcq') === 'essay');
-        $this->assertCount(5, $compEssays);
+        // Validate ALL 7 Full Official-Spec 55-Question / 80-Mark Thanawya Amma Exams
+        $officialCodes = [
+            Sec3ArabicCatalog::EXPECTED_2026_EXAM_CODE,
+            Sec3ArabicCatalog::COMPREHENSIVE_EXAM_CODE,
+            'moe-exam-sec3-ar-2025-first',
+            'moe-exam-sec3-ar-2024-first',
+            'moe-exam-sec3-ar-2023-first',
+            'moe-exam-sec3-ar-2022-first',
+            'moe-exam-sec3-ar-2021-first',
+        ];
+
+        foreach ($officialCodes as $code) {
+            $officialExam = MinistryCurriculumCatalog::findExam($code);
+            $this->assertNotNull($officialExam, "Official exam {$code} missing from MinistryCurriculumCatalog.");
+            $this->assertSame(180, (int) $officialExam['durationMinutes'], "{$code} must be 180 minutes.");
+            $this->assertSame(50, (int) $officialExam['passPercentage'], "{$code} pass percentage must be 50%.");
+
+            $qs = $officialExam['questions'] ?? [];
+            $this->assertCount(55, $qs, "{$code} must have exactly 55 questions per MOE specs.");
+
+            $mcq1 = 0;
+            $mcq2 = 0;
+            $essay2 = 0;
+            $essay4 = 0;
+            $totalMarks = 0;
+            $seenIds = [];
+            $seenTexts = [];
+
+            foreach ($qs as $idx => $q) {
+                $this->assertSame($idx + 1, (int) $q['questionNumber'], "Question numbering mismatch in {$code}");
+                $this->assertNotContains($q['id'], $seenIds, "Duplicate question id {$q['id']} in {$code}");
+                $seenIds[] = $q['id'];
+
+                $norm = mb_strtolower(trim((string) $q['questionAr']));
+                $this->assertNotContains($norm, $seenTexts, "Duplicate question text in {$code}: {$q['id']}");
+                $seenTexts[] = $norm;
+
+                $pts = (int) ($q['points'] ?? 1);
+                $totalMarks += $pts;
+
+                if (($q['type'] ?? 'mcq') === 'essay') {
+                    if ($pts === 4) {
+                        $essay4++;
+                    } else {
+                        $essay2++;
+                    }
+                    $this->assertNotEmpty($q['modelAnswerAr'] ?? '');
+                    $this->assertNotEmpty($q['rubricPointsAr'] ?? []);
+                } else {
+                    if ($pts === 2) {
+                        $mcq2++;
+                    } else {
+                        $mcq1++;
+                    }
+                    $opts = $q['optionsAr'] ?? [];
+                    $this->assertCount(4, $opts, "MCQ {$q['id']} in {$code} must have 4 options.");
+                    $this->assertCount(4, array_unique($opts), "MCQ {$q['id']} in {$code} has duplicate options.");
+                    $this->assertGreaterThanOrEqual(0, (int) $q['correctIndex']);
+                    $this->assertLessThan(4, (int) $q['correctIndex']);
+                }
+            }
+
+            $this->assertSame(32, $mcq1, "{$code} must have 32 one-mark MCQs.");
+            $this->assertSame(19, $mcq2, "{$code} must have 19 two-mark MCQs.");
+            $this->assertSame(3, $essay2, "{$code} must have 3 two-mark essays.");
+            $this->assertSame(1, $essay4, "{$code} must have 1 four-mark expression essay.");
+            $this->assertSame(80, $totalMarks, "{$code} total marks must equal exactly 80.");
+        }
     }
 
-    public function test_sec3_student_can_browse_arabic_curriculum_and_submit_mcq_plus_essay_lesson_exam(): void
+    public function test_sec3_student_can_browse_arabic_curriculum_and_submit_lesson_and_expected_2026_exams(): void
     {
         $student = $this->createSec3Student();
         Sanctum::actingAs($student, [TokenType::ACCESS->value]);
@@ -170,28 +232,30 @@ class Sec3ArabicCurriculumTest extends TestCase
 
         $arabic = collect($res->json('data.items'))->firstWhere('code', 'moe-sec3-ar');
         $this->assertNotNull($arabic);
-        $this->assertSame(7, $arabic['unitsCount']);
-        $this->assertSame(26, $arabic['lessonsCount']);
-        $this->assertSame(26, $arabic['mindmapsCount']);
-        $this->assertSame(26, $arabic['lessonExamsCount']);
+        $this->assertSame(10, $arabic['unitsCount']);
+        $this->assertSame(66, $arabic['lessonsCount']);
+        $this->assertSame(66, $arabic['mindmapsCount']);
+        $this->assertSame(66, $arabic['lessonExamsCount']);
+        $this->assertCount(7, $arabic['officialExams']);
+        $this->assertSame(Sec3ArabicCatalog::EXPECTED_2026_EXAM_CODE, $arabic['officialExams'][0]['code']);
 
         $firstLesson = $arabic['units'][0]['lessons'][0];
         $this->assertSame('moe-s3-ar-l01', $firstLesson['examCode']);
-        $this->assertSame(20, $firstLesson['examQuestionsCount']);
-        $this->assertSame(17, $firstLesson['examMcqCount']);
-        $this->assertSame(3, $firstLesson['examEssayCount']);
+        $this->assertSame(25, $firstLesson['examQuestionsCount']);
+        $this->assertSame(21, $firstLesson['examMcqCount']);
+        $this->assertSame(4, $firstLesson['examEssayCount']);
 
         // 2. Start Lesson 1's exam -> no correct answers or model answers leaked
         $startRes = $this->postJson('/api/v1/student/ministry/exams/moe-s3-ar-l01/start')
             ->assertOk()
             ->assertJsonPath('data.examId', 'moe-s3-ar-l01')
-            ->assertJsonCount(20, 'data.questions');
+            ->assertJsonCount(25, 'data.questions');
 
         $this->assertArrayNotHasKey('correctIndex', $startRes->json('data.questions.0'));
-        $this->assertArrayNotHasKey('modelAnswerAr', $startRes->json('data.questions.19'));
-        $this->assertArrayNotHasKey('explanationAr', $startRes->json('data.questions.19'));
+        $this->assertArrayNotHasKey('modelAnswerAr', $startRes->json('data.questions.24'));
+        $this->assertArrayNotHasKey('explanationAr', $startRes->json('data.questions.24'));
 
-        // 3. Submit all 17 MCQ + 3 Essay answers (using model answers for essays to verify full rubric evaluation)
+        // 3. Submit all 21 MCQ + 4 Essay answers for Lesson 1
         $examDef = MinistryCurriculumCatalog::findExam('moe-s3-ar-l01');
         $answersPayload = array_map(function (array $q): array {
             if (($q['type'] ?? 'mcq') === 'essay') {
@@ -213,19 +277,50 @@ class Sec3ArabicCurriculumTest extends TestCase
         ])->assertCreated()
             ->assertJsonPath('data.status', 'graded')
             ->assertJsonPath('data.isPendingManualGrading', false)
-            ->assertJsonPath('data.essayCount', 3)
+            ->assertJsonPath('data.essayCount', 4)
             ->assertJsonPath('data.isPassed', true)
             ->assertJsonPath('data.isFullMark', true)
-            ->assertJsonCount(20, 'data.review');
+            ->assertJsonCount(25, 'data.review');
 
-        // Verify essay review includes student text, modelAnswerAr, rubricPointsAr & auto-evaluation comment
-        $essayReview = $submitRes->json('data.review.19');
+        $essayReview = $submitRes->json('data.review.24');
         $this->assertSame('essay', $essayReview['type']);
         $this->assertNotEmpty($essayReview['essayAnswerText']);
         $this->assertNotEmpty($essayReview['modelAnswerAr']);
         $this->assertNotEmpty($essayReview['rubricPointsAr']);
         $this->assertNotEmpty($essayReview['teacherComment']);
         $this->assertTrue($essayReview['isCorrect']);
+
+        // 4. Verify Expected 2026 Exam (55 Qs / 80 Marks) appears first in Ministry Exams & grades cleanly to 80/80
+        $examsListRes = $this->getJson('/api/v1/student/ministry/exams')->assertOk();
+        $expectedItem = collect($examsListRes->json('data.items'))->firstWhere('code', Sec3ArabicCatalog::EXPECTED_2026_EXAM_CODE);
+        $this->assertNotNull($expectedItem);
+        $this->assertSame('expected', $expectedItem['examCategory']);
+        $this->assertSame(2026, $expectedItem['examYear']);
+        $this->assertSame(55, $expectedItem['questionsCount']);
+        $this->assertSame(80, $expectedItem['fullMark']);
+        $this->assertSame(40, $expectedItem['passScore']);
+        $this->assertSame(4, $expectedItem['essayCount']);
+
+        $expStart = $this->postJson('/api/v1/student/ministry/exams/'.Sec3ArabicCatalog::EXPECTED_2026_EXAM_CODE.'/start')
+            ->assertOk()
+            ->assertJsonPath('data.fullMark', 80)
+            ->assertJsonCount(55, 'data.questions');
+        $this->assertArrayNotHasKey('modelAnswerAr', $expStart->json('data.questions.54'));
+
+        $expDef = MinistryCurriculumCatalog::findExam(Sec3ArabicCatalog::EXPECTED_2026_EXAM_CODE);
+        $expAnswers = array_map(fn (array $q): array => ($q['type'] ?? 'mcq') === 'essay'
+            ? ['questionUuid' => $q['id'], 'essayAnswerText' => (string) $q['modelAnswerAr']]
+            : ['questionUuid' => $q['id'], 'selectedIndex' => (int) $q['correctIndex']], $expDef['questions']);
+
+        $this->postJson('/api/v1/student/ministry/exams/'.Sec3ArabicCatalog::EXPECTED_2026_EXAM_CODE.'/submit', [
+            'tabSwitchesCount' => 0,
+            'answers' => $expAnswers,
+        ])->assertCreated()
+            ->assertJsonPath('data.score', 80)
+            ->assertJsonPath('data.fullMark', 80)
+            ->assertJsonPath('data.isPassed', true)
+            ->assertJsonPath('data.isFullMark', true)
+            ->assertJsonPath('data.essayCount', 4);
     }
 
     public function test_sync_ministry_catalog_command_upserts_sec3_arabic_idempotently(): void
@@ -233,11 +328,11 @@ class Sec3ArabicCurriculumTest extends TestCase
         $this->artisan('ministry:sync-catalog', ['--code' => 'moe-sec3-ar'])
             ->assertSuccessful();
 
-        $this->assertDatabaseHas('ministry_curricula', [
-            'code' => 'moe-sec3-ar',
-            'grade_ar' => 'الصف الثالث الثانوي',
-            'is_published' => true,
-        ]);
+        $record = MinistryCurriculum::where('code', 'moe-sec3-ar')->first();
+        $this->assertNotNull($record);
+        $this->assertSame('الصف الثالث الثانوي', $record->grade_ar);
+        $this->assertTrue((bool) $record->is_published);
+        $this->assertCount(10, $record->units);
 
         $this->artisan('ministry:sync-catalog', ['--code' => 'moe-sec3-ar'])
             ->assertSuccessful();

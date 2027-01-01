@@ -80,6 +80,22 @@ final class MinistryCurriculumCatalog
                     'type' => 'summary',
                     'url' => 'https://ellibrary.moe.gov.eg/books/Books-sec/',
                 ],
+                [
+                    'id' => 'ext-s3-ar-ebdaa',
+                    'titleAr' => 'كتاب الإبداع — الشرح والنصوص المتحررة وبنك الأسئلة (3 ثانوي)',
+                    'titleEn' => 'Al-Ebdaa Arabic & Unseen Texts Book — 3rd Secondary',
+                    'publisherAr' => 'كتاب الإبداع (ثانوية عامة)',
+                    'type' => 'external_book',
+                    'url' => 'https://ellibrary.moe.gov.eg/books/Books-sec/',
+                ],
+                [
+                    'id' => 'ext-s3-ar-bayan',
+                    'titleAr' => 'كتاب بيان + تجميع امتحانات الثانوية العامة الرسمية (2021–2025) والنماذج الاسترشادية',
+                    'titleEn' => 'Bayan Booklet & Official Past Thanawya Amma Exams (2021–2025)',
+                    'publisherAr' => 'امتحانات الوزارة والنماذج الاسترشادية',
+                    'type' => 'summary',
+                    'url' => 'https://ellibrary.moe.gov.eg/books/Books-sec/',
+                ],
             ],
             'moe-prep3-t2-ar' => [
                 [

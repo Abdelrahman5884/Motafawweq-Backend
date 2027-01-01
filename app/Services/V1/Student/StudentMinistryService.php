@@ -103,6 +103,17 @@ class StudentMinistryService extends BaseService
                 }
             }
         }
+        $examsIndex = [];
+        $officialExamsByCurriculum = [];
+        foreach (MinistryCurriculumCatalog::exams() as $ex) {
+            $examsIndex[$ex['code']] = $ex;
+            if (! empty($ex['curriculumCode']) && empty($ex['isLessonExam'])) {
+                $officialExamsByCurriculum[$ex['curriculumCode']][] = $ex;
+                if (in_array($ex['curriculumCode'], $codes, true)) {
+                    $examCodes[] = (string) $ex['code'];
+                }
+            }
+        }
         $examCodes = array_values(array_unique($examCodes));
 
         // Bulk-load unit completion progress (zero N+1)
@@ -130,12 +141,7 @@ class StudentMinistryService extends BaseService
                 ->groupBy('exam_code')
             : collect();
 
-        $examsIndex = [];
-        foreach (MinistryCurriculumCatalog::exams() as $ex) {
-            $examsIndex[$ex['code']] = $ex;
-        }
-
-        $items = array_map(function (array $curr) use ($completedUnitsByCode, $attemptsByExamCode, $examsIndex, $studentTrack, $studentGrade) {
+        $items = array_map(function (array $curr) use ($completedUnitsByCode, $attemptsByExamCode, $examsIndex, $officialExamsByCurriculum, $studentTrack, $studentGrade) {
             $units = $curr['units'] ?? [];
             $unitsCount = count($units);
             $chaptersCount = array_sum(array_map(fn (array $u) => (int) ($u['chaptersCount'] ?? 1), $units));
@@ -237,6 +243,28 @@ class StudentMinistryService extends BaseService
             $examAttempts = $examCode ? ($attemptsByExamCode->get($examCode) ?? collect()) : collect();
             $bestExamPct = $examAttempts->isNotEmpty() ? (float) $examAttempts->max('percentage') : null;
 
+            $officialExams = array_map(function (array $ex) use ($attemptsByExamCode) {
+                $qs = $ex['questions'] ?? [];
+                $atts = $attemptsByExamCode->get($ex['code']) ?? collect();
+                $essayCnt = count(array_filter($qs, fn (array $q) => ($q['type'] ?? 'mcq') === 'essay'));
+
+                return [
+                    'code' => $ex['code'],
+                    'titleAr' => $ex['titleAr'],
+                    'titleEn' => $ex['titleEn'] ?? $ex['titleAr'],
+                    'examCategory' => $ex['examCategory'] ?? null,
+                    'examYear' => isset($ex['examYear']) ? (int) $ex['examYear'] : null,
+                    'questionsCount' => count($qs),
+                    'mcqCount' => count($qs) - $essayCnt,
+                    'essayCount' => $essayCnt,
+                    'fullMark' => $this->computeFullMark($qs),
+                    'durationMinutes' => (int) ($ex['durationMinutes'] ?? 60),
+                    'attemptsCount' => $atts->count(),
+                    'bestPercentage' => $atts->isNotEmpty() ? round((float) $atts->max('percentage'), 1) : null,
+                    'isPassed' => $atts->contains(fn (StudentMinistryExamAttempt $a) => (bool) $a->is_passed),
+                ];
+            }, $officialExamsByCurriculum[$curr['code']] ?? []);
+
             return [
                 'id' => $curr['code'],
                 'code' => $curr['code'],
@@ -280,6 +308,7 @@ class StudentMinistryService extends BaseService
                 'examQuestionsCount' => $examMeta ? count($examMeta['questions'] ?? []) : 0,
                 'examAttemptsCount' => $examAttempts->count(),
                 'examBestPercentage' => $bestExamPct !== null ? round($bestExamPct, 1) : null,
+                'officialExams' => $officialExams,
             ];
         }, $curricula);
 
@@ -431,7 +460,15 @@ class StudentMinistryService extends BaseService
             $gradeRank = ($ex['gradeAr'] ?? '') === $studentGrade ? 0 : 1;
             $trackRank = $this->matchesTrack($ex['tracks'] ?? [], $studentTrack) ? 0 : 1;
             $lessonRank = ! empty($ex['isLessonExam']) ? 1 : 0;
-            $indexedExams[] = ['_sortKey' => [$gradeRank, $trackRank, $lessonRank, $idx], 'exam' => $ex];
+            $cat = (string) ($ex['examCategory'] ?? '');
+            $catRank = match ($cat) {
+                'expected' => 0,
+                'comprehensive' => 1,
+                'past_official' => 2,
+                default => 3,
+            };
+            $yearSort = isset($ex['examYear']) ? -((int) $ex['examYear']) : 0;
+            $indexedExams[] = ['_sortKey' => [$gradeRank, $trackRank, $lessonRank, $catRank, $yearSort, $idx], 'exam' => $ex];
         }
         usort($indexedExams, fn (array $a, array $b) => $a['_sortKey'] <=> $b['_sortKey']);
         $exams = array_map(fn (array $row) => $row['exam'], $indexedExams);
@@ -485,6 +522,8 @@ class StudentMinistryService extends BaseService
                 'code' => $exam['code'],
                 'curriculumCode' => $exam['curriculumCode'] ?? null,
                 'isLessonExam' => (bool) ($exam['isLessonExam'] ?? false),
+                'examCategory' => $exam['examCategory'] ?? null,
+                'examYear' => isset($exam['examYear']) ? (int) $exam['examYear'] : null,
                 'lessonId' => $exam['lessonId'] ?? null,
                 'unitTitleAr' => $exam['unitTitleAr'] ?? null,
                 'term' => $exam['term'] ?? null,
