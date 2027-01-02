@@ -109,6 +109,10 @@ Route::prefix('v1')->group(function () {
         Route::get('/marketplace', [PlatformPublicController::class, 'marketplace']);
     });
 
+    // Public Guest Companion Voice Session (Registration Helper & Platform Guide — strictly IP rate-limited)
+    Route::post('/public/assistant/live-session', [VoiceAssistantController::class, 'publicLiveSession'])
+        ->middleware('throttle:public-assistant');
+
     /*
     |----------------------------------------------------------------------
     | Public (guest) auth endpoints

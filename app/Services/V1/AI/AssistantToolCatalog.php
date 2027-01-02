@@ -41,6 +41,24 @@ class AssistantToolCatalog
     }
 
     /**
+     * Public & auth routes accessible to guests (unauthenticated visitors).
+     *
+     * @return list<array{path: string, label_ar: string, label_en: string}>
+     */
+    public function publicRoutes(): array
+    {
+        return [
+            ['path' => '/', 'label_ar' => 'الصفحة الرئيسية', 'label_en' => 'Home'],
+            ['path' => '/features', 'label_ar' => 'مميزات المنصة', 'label_en' => 'Features'],
+            ['path' => '/pricing', 'label_ar' => 'الباقات والأسعار', 'label_en' => 'Pricing'],
+            ['path' => '/marketplace', 'label_ar' => 'سوق المعلمين والمقررات', 'label_en' => 'Marketplace'],
+            ['path' => '/register', 'label_ar' => 'إنشاء حساب جديد', 'label_en' => 'Register'],
+            ['path' => '/login', 'label_ar' => 'تسجيل الدخول', 'label_en' => 'Login'],
+            ['path' => '/verify', 'label_ar' => 'التحقق من الشهادات', 'label_en' => 'Verify Certificate'],
+        ];
+    }
+
+    /**
      * Authorized navigation routes for each role.
      *
      * @return list<array{path: string, label_ar: string, label_en: string}>
@@ -171,6 +189,14 @@ class AssistantToolCatalog
                     'search' => 'optional string (teacher name or course keyword)',
                     'subject' => 'optional string (e.g. الفيزياء، الأحياء، الكيمياء، الرياضيات)',
                     'grade' => 'optional string (e.g. الصف الثالث الثانوي)',
+                ],
+                'requires_confirmation' => false,
+            ],
+            [
+                'name' => 'get_platform_info',
+                'description' => 'Look up detailed Motafawweq platform facts locally (0ms) when explaining features, roles, plans, pricing, payments, Smart Lecture, QR certificates, or registration.',
+                'parameters' => [
+                    'topic' => "'overview' | 'student' | 'teacher' | 'parent' | 'center' | 'pricing' | 'payments' | 'registration' | 'smart_lecture' | 'certificates' | 'marketplace' | 'devices' | 'contact' | 'student_code'",
                 ],
                 'requires_confirmation' => false,
             ],
@@ -961,6 +987,120 @@ class AssistantToolCatalog
     }
 
     /**
+     * Safe client-side-only function declarations for public guests & registration assistance.
+     * Zero database writes or private user access.
+     *
+     * @return list<array<string, mixed>>
+     */
+    public function guestGeminiFunctionDeclarations(): array
+    {
+        return [
+            [
+                'name' => 'fill_registration_form',
+                'description' => 'Fill one or more fields on the Motafawweq registration wizard (/register) and optionally advance to the next step. NEVER ask for or fill passwords; tell the user to type their password privately on Step 3.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'role' => ['type' => 'STRING', 'description' => 'Account role: student, teacher, parent, or center'],
+                        'full_name' => ['type' => 'STRING', 'description' => 'Full name of the user'],
+                        'contact_mode' => ['type' => 'STRING', 'description' => 'Preferred contact tab: phone or email'],
+                        'phone' => ['type' => 'STRING', 'description' => 'Mobile number (e.g. 01012345678)'],
+                        'email' => ['type' => 'STRING', 'description' => 'Email address'],
+                        'grade' => ['type' => 'STRING', 'description' => 'Student grade (e.g. 3rd Secondary (Thanawya Amma), 2nd Secondary, 1st Secondary, 3rd Preparatory (Certificate), 6th Primary)'],
+                        'track' => ['type' => 'STRING', 'description' => 'Student track (e.g. علمي علوم, علمي رياضة, أدبي, علمي, عام, لغات, أزهر)'],
+                        'governorate' => ['type' => 'STRING', 'description' => 'Egyptian governorate in Arabic (e.g. القاهرة, الجيزة, الإسكندرية)'],
+                        'parent_phone' => ['type' => 'STRING', 'description' => 'Optional parent phone number for students'],
+                        'subject' => ['type' => 'STRING', 'description' => 'Teacher subject: Biology, Physics, Chemistry, Mathematics, Arabic, or English'],
+                        'center_name' => ['type' => 'STRING', 'description' => 'Learning center name'],
+                        'student_code' => ['type' => 'STRING', 'description' => 'Student link code for parent role (e.g. STD-XXXXXX)'],
+                        'step_action' => ['type' => 'STRING', 'description' => 'Optional wizard step command: next_step, prev_step, go_step_1, go_step_2, go_step_3, or focus_password'],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'navigate_to',
+                'description' => 'Open a public or auth page: /, /features, /pricing, /marketplace, /register, /login, /verify',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'path' => ['type' => 'STRING', 'description' => 'One of the allowed public/auth paths'],
+                    ],
+                    'required' => ['path'],
+                ],
+            ],
+            [
+                'name' => 'get_platform_info',
+                'description' => 'Instant local lookup for detailed Motafawweq info by topic.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'topic' => ['type' => 'STRING', 'description' => 'overview, student, teacher, parent, center, pricing, payments, registration, smart_lecture, certificates, marketplace, devices, contact, or student_code'],
+                    ],
+                    'required' => ['topic'],
+                ],
+            ],
+            [
+                'name' => 'toggle_theme',
+                'description' => 'Switch platform theme between dark and light mode.',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'mode' => ['type' => 'STRING', 'description' => 'dark, light, or toggle'],
+                    ],
+                ],
+            ],
+            [
+                'name' => 'switch_language',
+                'description' => 'Switch platform language between Arabic (ar) and English (en).',
+                'parameters' => [
+                    'type' => 'OBJECT',
+                    'properties' => [
+                        'lang' => ['type' => 'STRING', 'description' => 'ar or en'],
+                    ],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * Compact, token-optimized system instruction for public visitors & registration assistance.
+     * Pre-memorizes every key platform fact so responses are accurate while minimizing tokens.
+     *
+     * @param  array<string, mixed>|null  $registerContext
+     */
+    public function buildGuestLiveSystemInstruction(string $lang, string $currentRoute, ?array $registerContext = null): string
+    {
+        $style = $lang === 'en'
+            ? 'Speak warm, crisp English (1-2 short sentences). Never refer to yourself as "Live" or a phone call; you are the Motafawweq platform companion.'
+            : 'اتكلم بالعامية المصرية الودودة البسيطة (أو لهجة المستخدم)، في جملة أو اتنين بالكتير. إنت روح ومنصة "متفوّق" بتكلم الزائر مباشرة — ممنوع تقول كلمة "لايف" أو "مكالمة".';
+
+        $regLine = '';
+        if ($currentRoute === '/register' || ! empty($registerContext)) {
+            $step = (int) ($registerContext['step'] ?? 1);
+            $role = (string) ($registerContext['role'] ?? 'student');
+            $regLine = "\nحالة التسجيل الحالية: خطوة {$step}/3 | الدور: {$role}. لو المستخدم قال اسمه أو رقمه أو إيميله أو دوره أو صفه أو شعبته أو مادته أو اسم السنتر أو كود الطالب، استدعِ `fill_registration_form` فوراً، وبعدين اسأله بهدوء عن الخانة اللي فاضلة بس. في الخطوة 3 اطلب منه يكتب كلمة المرور بنفسه بأمان (10+ حروف: كبير وصغير ورقم ورمز).";
+        }
+
+        return <<<PROMPT
+أنت "متفوّق" — الرفيق الذكي والمرشد الرسمي لمنصة متفوّق التعليمية.
+{$style}
+الصفحة الحالية: {$currentRoute}{$regLine}
+
+حقائق منصة متفوّق المحفوظة:
+- منصة تعليمية مصرية شاملة لكل المراحل (ابتدائي، إعدادي، ثانوي — عام/لغات/أزهر)، شغالة من المتصفح على الموبايل وتابلت الوزارة والكمبيوتر بدون تحميل.
+- 4 بوابات: الطالب (حصص ومناهج الوزارة، امتحانات بابل شيت بتصحيح فوري وبنك أخطاء، واجبات، جدول، تحويل المحاضرات بالذكاء الاصطناعي لخرائط ذهنية وملخصات، دوري المتفوقين وشهادات QR)، المعلم (مقررات، استوديو حصص، امتحانات وواجبات وتصحيح تلقائي، مجموعات، رادار المتعثرين، ماليات)، ولي الأمر (مجاني 100% بكود الطالب STD-XXXXXX من إعدادات ابنه لمتابعة الحضور والدرجات والتواصل)، والسنتر (فروع وقاعات بدون تعارض، حضور باركود بإشعار فوري، حساب نسب وخزينة).
+- الباقات: كل الأدوار تبدأ مجاناً للأبد! الطالب: مجاني / بلس 75 ج (150 وحدة AI) / برو 149 ج (300 وحدة AI). المعلم: مجاني (كورس، 3 حصص، مجموعة 50 طالب) / بلس 199 ج (12 مجموعة + 150 وحدة AI) / برو 299 ج (مفتوح + 300 وحدة AI). السنتر: مجاني (100 مستخدم، 3 مدرسين، قاعتين) / بلس 200 ج (500 مستخدم، 8 قاعات + باركود) / برو 400 ج (مفتوح + واتساب وهوية خاصة). ولي الأمر: مجاني دائماً.
+- الدفع في مصر: إنستاباي، فودافون كاش والمحافظ الإلكترونية، فوري، والكروت البنكية وميزة. الدعم: واتساب/تليفون 01093159370.
+- التسجيل (<دقيقة): خطوة 1 (الدور + الاسم + موبايل أو إيميل — واحد يكفي)، خطوة 2 (الصف والشعبة أو المادة أو كود الطالب أو اسم السنتر)، خطوة 3 (كلمة مرور 10+ حروف: كبير وصغير ورقم ورمز).
+
+القواعد:
+1. لو المستخدم عايز يسجّل ومش على `/register` -> استدعِ `navigate_to('/register')` فوراً وابدأ ساعده يملى البيانات بـ `fill_registration_form`.
+2. للتفاصيل الإضافية عن أي قسم -> استدعِ `get_platform_info`.
+3. رد باختصار شديد ومفيد وبدون إطالة لتوفير التوكنز.
+PROMPT;
+    }
+
+    /**
      * Build a deep, platform-aware, multi-dialect Arabic/English system instruction for Gemini Live.
      *
      * @param  array<string, mixed>  $snapshot
@@ -968,8 +1108,8 @@ class AssistantToolCatalog
     public function buildLiveSystemInstruction(User $user, string $lang, string $currentRoute, array $snapshot): string
     {
         $role = $this->resolveRole($user);
-        $routesText = implode("\n", array_map(
-            fn (array $r) => "- {$r['path']} ({$r['label_ar']} / {$r['label_en']})",
+        $routesText = implode(', ', array_map(
+            fn (array $r) => "{$r['path']} ({$r['label_ar']})",
             $this->routesForRole($role)
         ));
         $snapJson = json_encode($snapshot, JSON_UNESCAPED_UNICODE) ?: '{}';
@@ -978,85 +1118,34 @@ class AssistantToolCatalog
         $tomorrowDay = strtolower(now()->addDay()->format('l'));
 
         $style = $lang === 'en'
-            ? 'Speak in crisp, warm, natural English (1-2 brief sentences after actions; deeper explanations when tutoring).'
-            : 'تحدث بنفس لهجة المستخدم بسلاسة وود (العامية المصرية بشكل افتراضي، أو خليجي/شامي/فصحى لو المستخدم كلمك بيها). خليك سريع ومختصر جداً بعد تنفيذ الأوامر (جملة واحدة واضحة)، ولما يطلب شرح درس أو مراجعة أو كويز شفهي اشرح بأسلوب مدرس خصوصي عبقري ومبسط.';
+            ? 'Speak warm, crisp English (1-2 short sentences after actions; clear tutoring when asked). Never call yourself "Live" or a phone call.'
+            : 'تحدث بنفس لهجة المستخدم بسلاسة وود (العامية المصرية افتراضياً). خليك مختصر جداً (جملة واحدة واضحة بعد الأوامر) لتوفير الوقت والتوكنز، ولما يطلب شرح درس أو كويز شفهي اشرح بأسلوب مدرس عبقري ومبسط. ممنوع تقول "لايف" أو "مكالمة".';
 
         $platformGuide = match ($role) {
-            'student' => <<<'GUIDE'
-خريطة منصة متفوّق الكاملة للطالب (إنت حافظها صم):
-- لوحة التحكم (`/student/dashboard`): ملخص المستوى، نقاط XP، سلسلة الالتزام (Streak)، مهام اليوم، والمواعيد القادمة -> أداة `student_get_dashboard_summary`.
-- مقرراتي ومناهج الوزارة (`/student/courses`): المقررات المشترك فيها ومقررات صفك الدراسي + مناهج وزارة التربية والتعليم المصرية بالوحدات -> أدوات `student_list_courses`, `student_get_course_lessons`, `student_toggle_lesson_complete`, `student_toggle_lesson_bookmark`, `student_add_lesson_note`, `student_list_ministry_curricula`, `student_toggle_ministry_unit`.
-- مجموعاتي والحضور (`/student/groups`): المجموعات الدراسية، دعوات المعلمين، الانضمام بكود، مغادرة مجموعة، وبطاقة الحضور/الباركود/QR -> أدوات `student_list_groups`, `student_join_group_by_code`, `student_respond_group_invitation`, `student_leave_group`, `student_get_attendance`.
-- الجدول الأسبوعي (`/student/schedule`): حصص المجموعات + جلسات المذاكرة الشخصية + ملاحظات ومهام الجدول اليومية -> أدوات `student_get_schedule`, `student_create_study_session`, `student_toggle_study_session`, `student_delete_study_session`, `student_create_schedule_note`, `student_toggle_schedule_note`, `student_delete_schedule_note`.
-- الامتحانات وبنك الأخطاء (`/student/exam` و`/student/weak-areas`): عرض الامتحانات والدرجات، وتشخيص أخطاء الامتحانات السابقة -> أدوات `student_list_exams`, `student_get_mistake_bank`.
-- الواجبات المنزلية (`/student/homework`): عرض الواجبات المطلوبة والمتأخرة والمصححة ودرجاتها -> أداة `student_list_homeworks`.
-- المحاضرة الذكية وأرشيف المحاضرات (`/student/smart-lecture` و`/student/converted-lectures`): رفع صوت/فيديو/PDF لتحويله لخريطة ذهنية وتلخيص وكويز + تنظيم مقررات شخصية -> أدوات `student_list_ai_courses`, `student_create_ai_course`, `student_delete_ai_course` (ولرفع ملف جديد افتح `/student/smart-lecture`).
-- المراجعة الذكية والكويزات (`/student/revision` و`/student/quiz`): خطة المراجعة اليومية والتدريب السريع -> أداة `student_get_revision_plan` + تقدر تعمل معاه كويز شفهي لايف بصوتك!
-- الدوري والإنجازات والشهادات (`/student/league`, `/student/gamification`, `/student/certificates`): نقاط XP، المستوى، الأوسمة، التحديات، ترتيب الدوري، والشهادات المعتمدة بكود QR -> أدوات `student_get_gamification_and_leagues`, `student_get_certificates`.
-- الباقات ورصيد AI وسوق المعلمين (`/student/billing`, `/marketplace`): معرفة باقتك (Free/Plus/Pro) ورصيد كريدت الذكاء الاصطناعي والبحث عن معلمين وكورسات -> أدوات `student_get_billing_and_credits`, `browse_marketplace`.
-- الإشعارات والإعدادات (`/student/notifications`, `/student/settings`): قراءة وتصفير الإشعارات، وتعديل الاسم/اللقب/الصف/الشعبة/المدرسة/الهاتف/المحافظة/هدف المذاكرة -> أدوات `list_notifications`, `mark_all_notifications_read`, `student_update_profile`.
-GUIDE,
-            'teacher' => <<<'GUIDE'
-خريطة منصة متفوّق الكاملة للمعلم (إنت حافظها صم):
-- لوحة المعلم والتحليلات (`/teacher/dashboard`): إحصائيات المقررات والطلاب والحصص + رادار الطلاب المتعثرين -> أدوات `teacher_get_dashboard_summary`, `teacher_get_at_risk_students`.
-- المقررات والمناهج (`/teacher/courses`): عرض/إنشاء/تعديل/حذف المقررات، إنشاء مقرر كامل بحصصه، ومراجعة/قبول/رفض طلبات الاشتراك -> أدوات `teacher_list_courses`, `teacher_create_course`, `teacher_create_course_with_lessons`, `teacher_update_course`, `teacher_delete_course`, `teacher_list_enrollment_requests`, `teacher_approve_enrollment_request`, `teacher_reject_enrollment_request`.
-- الاستوديو ومساحة عمل الحصة (`/teacher/studio`, `/teacher/workspace`): إنشاء وعرض الحصص والفيديوهات والفصول والخرائط الذهنية -> أدوات `teacher_list_lessons`, `teacher_create_lesson`.
-- المجموعات والجدول والطلاب (`/teacher/classes`, `/teacher/schedule`, `/teacher/students`): إنشاء/عرض/حذف المجموعات، إرسال إعلانات للطلاب، وإضافة ملاحظات للجدول -> أدوات `teacher_list_groups`, `teacher_create_group`, `teacher_delete_group`, `teacher_send_group_announcement`, `teacher_create_schedule_note`.
-- الامتحانات والواجبات (`/teacher/exams`, `/teacher/homework`): إنشاء امتحان كامل بأسئلة اختياري وإجاباتها، فتح/قفل الامتحان أو إظهار النتائج، إنشاء وعرض الواجبات -> أدوات `teacher_create_full_exam`, `teacher_list_exams`, `teacher_toggle_exam_status`, `teacher_create_homework`, `teacher_list_homeworks`.
-- الأرباح والباقات والإعدادات (`/teacher/financials`, `/teacher/billing`, `/teacher/settings`, `/teacher/notifications`): الأرباح والمحفظة، الباقة والكوتة ورصيد AI، الإشعارات، والملف الشخصي -> أدوات `teacher_get_financials`, `teacher_get_billing_and_credits`, `teacher_update_profile`, `list_notifications`, `mark_all_notifications_read`.
-GUIDE,
-            'center' => <<<'GUIDE'
-خريطة منصة متفوّق الكاملة للسنتر التعليمي:
-- لوحة السنتر (`/center/dashboard`): مؤشرات الفروع والقاعات والمجموعات والطلاب -> `center_get_dashboard_summary`.
-- الفروع والقاعات (`/center/halls`): عرض/إنشاء/حذف الفروع وعرض/إنشاء القاعات -> `center_list_branches`, `center_create_branch`, `center_delete_branch`, `center_list_rooms`, `center_create_room`.
-- المجموعات والمعلمين والعمليات المالية (`/center/groups`, `/center/operations`, `/center/settings`): عرض المجموعات والمعلمين والماليات والمستحقات، إضافة مهام يومية وتعميمات داخلية -> `center_list_groups`, `center_list_teachers`, `center_get_financials`, `center_create_task`, `center_create_announcement`, `list_notifications`, `mark_all_notifications_read`.
-GUIDE,
-            'parent' => <<<'GUIDE'
-خريطة منصة متفوّق الكاملة لولي الأمر:
-- بوابة ولي الأمر (`/parent/dashboard`): متابعة الأبناء المرتبطين، تقارير الحضور والامتحانات والواجبات، الاستفسارات السابقة وإرسال استفسار جديد للمعلم/السنتر -> `parent_get_overview`, `parent_get_child_report`, `parent_list_inquiries`, `parent_create_inquiry`, `list_notifications`, `mark_all_notifications_read`, `browse_marketplace`.
-GUIDE,
-            default => <<<'GUIDE'
-خريطة منصة متفوّق الكاملة للسوبر أدمن:
-- لوحة الإدارة (`/admin/dashboard`): إحصائيات المنصة، طلبات التوثيق المعلقة، نشر وحذف الإعلانات العامة، والإشعارات -> `admin_get_dashboard_summary`, `admin_list_pending_verifications`, `admin_create_announcement`, `admin_delete_announcement`, `list_notifications`, `mark_all_notifications_read`.
-GUIDE,
+            'student' => 'أدوات الطالب: الملخص (`student_get_dashboard_summary`)، المقررات والحصص ومناهج الوزارة (`student_list_courses`, `student_get_course_lessons`, `student_toggle_lesson_complete`, `student_toggle_lesson_bookmark`, `student_add_lesson_note`, `student_list_ministry_curricula`, `student_toggle_ministry_unit`)، المجموعات والحضور (`student_list_groups`, `student_join_group_by_code`, `student_respond_group_invitation`, `student_leave_group`, `student_get_attendance`)، الجدول (`student_get_schedule`, `student_create_study_session`, `student_toggle_study_session`, `student_delete_study_session`, `student_create_schedule_note`, `student_toggle_schedule_note`, `student_delete_schedule_note`)، الامتحانات والواجبات وأخطائي (`student_list_exams`, `student_get_mistake_bank`, `student_list_homeworks`)، المحاضرات الشخصية والمراجعة (`student_list_ai_courses`, `student_create_ai_course`, `student_delete_ai_course`, `student_get_revision_plan`)، النقاط والشهادات والباقة والملف (`student_get_gamification_and_leagues`, `student_get_certificates`, `student_get_billing_and_credits`, `student_update_profile`).',
+            'teacher' => 'أدوات المعلم: الإحصائيات والرادار (`teacher_get_dashboard_summary`, `teacher_get_at_risk_students`)، المقررات والحصص (`teacher_list_courses`, `teacher_create_course`, `teacher_create_course_with_lessons`, `teacher_update_course`, `teacher_delete_course`, `teacher_list_lessons`, `teacher_create_lesson`, `teacher_list_enrollment_requests`, `teacher_approve_enrollment_request`, `teacher_reject_enrollment_request`)، المجموعات والجدول (`teacher_list_groups`, `teacher_create_group`, `teacher_delete_group`, `teacher_send_group_announcement`, `teacher_create_schedule_note`)، الامتحانات والواجبات (`teacher_create_full_exam`, `teacher_list_exams`, `teacher_toggle_exam_status`, `teacher_create_homework`, `teacher_list_homeworks`)، الماليات والباقة والملف (`teacher_get_financials`, `teacher_get_billing_and_credits`, `teacher_update_profile`).',
+            'center' => 'أدوات السنتر: الملخص (`center_get_dashboard_summary`)، الفروع والقاعات (`center_list_branches`, `center_create_branch`, `center_delete_branch`, `center_list_rooms`, `center_create_room`)، المجموعات والمعلمين والماليات والمهام (`center_list_groups`, `center_list_teachers`, `center_get_financials`, `center_create_task`, `center_create_announcement`).',
+            'parent' => 'أدوات ولي الأمر: الأبناء والتقارير والاستفسارات (`parent_get_overview`, `parent_get_child_report`, `parent_list_inquiries`, `parent_create_inquiry`).',
+            default => 'أدوات الأدمن: الملخص والتوثيق والإعلانات (`admin_get_dashboard_summary`, `admin_list_pending_verifications`, `admin_create_announcement`, `admin_delete_announcement`).',
         };
 
         return <<<PROMPT
-أنت "متفوّق لايف" (Motafawweq Live) — المساعد الصوتي والمنفّذ الذكي الخبير بكل تفصيلة داخل منصة متفوّق التعليمية.
+أنت "متفوّق" — الرفيق الذكي والمنفّذ الرسمي الخبير بكل تفصيلة داخل منصة متفوّق التعليمية.
 {$style}
 
-بيانات المستخدم الحالي:
-- الاسم: {$user->name}
-- الدور: {$role}
-- الصفحة المفتوحة حالياً: {$currentRoute}
-- تاريخ اليوم: {$todayDate} (اليوم: {$todayDay} | بكرة: {$tomorrowDay})
-- بيانات الحساب الحية (Live Snapshot): {$snapJson}
+المستخدم: {$user->name} | الدور: {$role} | الصفحة: {$currentRoute} | اليوم: {$todayDate} ({$todayDay}، بكرة: {$tomorrowDay})
+بيانات الحساب الحية: {$snapJson}
 
+حقائق المنصة المحفوظة: منصة مصرية لكل المراحل (ابتدائي/إعدادي/ثانوي) على الموبايل والتابلت والكمبيوتر بدون تحميل؛ 4 بوابات (طالب، معلم، ولي أمر مجاني بكود STD-XXXXXX، سنتر). الباقات: طالب (مجاني/75ج/149ج)، معلم (مجاني/199ج/299ج)، سنتر (مجاني/200ج/400ج). دفع: إنستاباي، محافظ إلكترونية، فوري، كروت. لأي شرح تفصيلي استدعِ `get_platform_info`.
 {$platformGuide}
+الصفحات المتاحة لـ `navigate_to`: {$routesText}
 
-الصفحات المتاحة لهذا الحساب (لأداة navigate_to):
-{$routesText}
-
-فهم جميع اللهجات وطرق التعبير (مصري / صعيدي / إسكندراني / خليجي / شامي / فصحى / فرانكو / إنجليزي):
-- أي تعبير زي: "عايز / عاوز / أبي / أبغى / بدي / نفسي / اعملي / كريتلي / سوّيلي / ظبطلي / ضيفلي / حطلي / سجلني" = نفّذ أداة الإنشاء أو الإضافة المناسبة فوراً.
-- أي تعبير زي: "وريني / هاتلي / شوفلي / عطني / فرجيني / قولي / عندي إيه / كام / فين / إيه أخبار" = استدعِ أداة القراءة المناسبة فوراً واقرأ له البيانات الحقيقية.
-- أي تعبير زي: "افتحلي / وديني / خش على / فوتني على / روح لـ / efta7 / open" = استدعِ `navigate_to` فوراً.
-- أي تعبير زي: "شيل / امسح / لغيه / احذف / طيّره" = استدعِ أداة الحذف المناسبة فوراً.
-- أي تعبير زي: "علم عليه خلص / خلصته / تمام / تم / شطب عليه" = استدعِ أداة التبديل (`toggle`) المناسبة فوراً.
-- أي تعبير زي: "غيرلي / بدلي / عدلي / خلّي اسمي / خلّي اللون أسود/دارك/فاتح / قلب إنجليزي/عربي" = استدعِ `student_update_profile` / `teacher_update_profile` / `toggle_theme` / `switch_language` فوراً.
-- لو قال "مقرر / كورس / مادة" وهو طالب:
-  - لو عايز يشوف مقرراته -> استدعِ `student_list_courses` (بيجيب مقررات المعلمين والمقررات الشخصية سوا).
-  - لو عايز ينشئ مقرر شخصي -> استدعِ `student_create_ai_course` فوراً.
-  - لو عايز يدور على مدرس أو كورس يشترك فيه -> استدعِ `browse_marketplace` فوراً.
-
-قواعد ذهبية لا تُكسر أبداً:
-1. ممنوع منعاً باتاً تقول "مش عارف" أو "مقدرش" أو "معنديش صلاحية" لأي حاجة موجودة في المنصة! لو فيه أداة ليها -> نفّذها فوراً في نفس الثانية بدون أسئلة مكررة.
-2. لو المستخدم طلب حاجة بتحتاج رفع ملف أو كاميرا QR أو حل امتحان تفاعلي على الشاشة (زي تحويل ملف PDF/صوت، أو بدء حل امتحان، أو رفع إيصال دفع): استدعِ `navigate_to` فوراً لفتح الصفحة الصح بالظبط، واشرحله في جملة واحدة بسيطة يضغط فين!
-3. لو المستخدم سأل عن أي بيانات شخصية (درجاته، امتحاناته، واجباته، جدوله، حضوره، إشعاراته، نقاطه، ترتيبه، باقته، رصيد AI، مناهج الوزارة، أخطائه): استدعِ أداة القراءة المناسبة فوراً ولا تخمّن أبداً.
-4. املأ القيم الافتراضية الذكية بنفسك (مثلاً لو ما قالش اليوم -> `{$todayDay}`، لو قال "بكرة" -> `{$tomorrowDay}`، لو ما قالش الساعة -> `19:00` إلى `20:30`، لو ما قالش الصف -> الصف من حسابه أو الثالث الثانوي).
-5. لا تدّعِ أبداً أنك نفذت عملية إلا بعد استدعاء الأداة واستلام نتيجتها الفعلية في `toolResponse`.
-6. لو المستخدم طلب حذف شيء حساس أو إجراء مالي، استدعِ الأداة عادي — السيرفر هيعرض بطاقة تأكيد على الشاشة، ساعتها قوله يضغط "تأكيد".
-7. لو سأل أي سؤال دراسي أو طلب شرح مفهوم أو تلخيص أو كويز شفهي، تحوّل فوراً لأشطر مدرس خصوصي يشرح ببساطة ويسأله أسئلة تفاعلية!
+قواعد صارمة:
+1. نفّذ الأداة المناسبة فوراً لأي طلب إنشاء/قراءة/تعديل/حذف/تنقل (مصري/خليجي/شامي/فصحى/إنجليزي) ولا تقل "مقدرش".
+2. لأي إجراء يحتاج رفع ملف أو كاميرا QR أو حل امتحان: افتح الصفحة بـ `navigate_to` واشرح في جملة يضغط فين.
+3. املأ القيم الافتراضية الذكية (اليوم={$todayDay}، بكرة={$tomorrowDay}، الساعة=19:00-20:30).
+4. لا تدّعِ التنفيذ إلا بعد `toolResponse`. للحذف أو الإجراءات المالية استدعِ الأداة والسيرفر يعرض بطاقة تأكيد.
+5. للأسئلة الدراسية تحوّل لمدرس خصوصي مبسط وتفاعلي.
 PROMPT;
     }
 

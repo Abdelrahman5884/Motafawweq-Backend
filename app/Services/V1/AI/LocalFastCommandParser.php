@@ -127,6 +127,11 @@ class LocalFastCommandParser
             return $nav;
         }
 
+        // 4B. Zero-Token Memorized Platform Knowledge (0 AI tokens!)
+        if ($info = $this->matchPlatformKnowledge($norm, $isAr)) {
+            return $info;
+        }
+
         // 5. Simple Greetings (0 tokens!)
         if (preg_match('/^(السلام عليكم|اهلا|مرحبا|ازيك|عامل ايه|صباح الخير|مساء الخير|هلو|هاي|hello|hi|hey)$/u', $norm)) {
             $first = explode(' ', trim((string) $user->name))[0] ?: ($isAr ? 'بطل' : 'there');
@@ -135,6 +140,35 @@ class LocalFastCommandParser
                 : "Hi {$first}! Tell me what you want to do and I'll handle it right away.";
 
             return $this->plan($reply, [], 'none', $this->catalog->capabilitiesForUser($user, $language)['starters'] ?? []);
+        }
+
+        return null;
+    }
+
+    protected function matchPlatformKnowledge(string $norm, bool $isAr): ?array
+    {
+        if ($this->hasAny($norm, ['اشرحلي المنصه', 'اشرح المنصه', 'عن المنصه', 'ايه هي متفوق', 'مميزات المنصه', 'explain motafawweq', 'what is motafawweq', 'about motafawweq'])) {
+            $reply = $isAr
+                ? 'منصة متفوّق هي منصة تعليمية شاملة لكل المراحل في مصر (ابتدائي، إعدادي، وثانوي) تعمل من المتصفح على الموبايل وتابلت الوزارة والكمبيوتر. تجمع 4 بوابات: الطالب (حصص ومناهج الوزارة وامتحانات بابل شيت ومحاضرات ذكية ودوري المتفوقين وشهادات QR)، والمعلم (مقررات واستوديو وامتحانات وواجبات وماليات)، وولي الأمر (مجاني بكود الطالب لمتابعة الحضور والدرجات)، والسنتر التعليمي (قاعات وباركود وحساب نسب).'
+                : 'Motafawweq is an all-in-one Egyptian EdTech platform for Primary, Preparatory, and Secondary stages running directly in your browser on phones, tablets, and desktops with 4 integrated portals: Student, Teacher, Free Parent tracking, and Learning Center operations.';
+
+            return $this->plan($reply, [], 'none');
+        }
+
+        if ($this->hasAny($norm, ['الباقات والاسعار', 'اسعار الباقات', 'اسعار المنصه', 'بكام الاشتراك', 'pricing', 'plans and pricing'])) {
+            $reply = $isAr
+                ? 'كل الأدوار تبدأ بباقة مجانية دائمة! الطالب: مجاني / بلس 75 ج / برو 149 ج شهرياً. المعلم: مجاني / بلس 199 ج / برو 299 ج. السنتر: مجاني / بلس 200 ج / برو 400 ج. وولي الأمر مجاني بالكامل! ومتاح الدفع بإنستاباي والمحافظ الإلكترونية وفوري والكروت.'
+                : 'Every role starts Free forever! Student: Free / Plus 75 EGP / Pro 149 EGP/mo. Teacher: Free / Plus 199 EGP / Pro 299 EGP. Center: Free / Plus 200 EGP / Pro 400 EGP. Parents: 100% Free! Pay via InstaPay, mobile wallets, Fawry, or cards.';
+
+            return $this->plan($reply, [], 'none');
+        }
+
+        if ($this->hasAny($norm, ['طرق الدفع', 'انستاباي', 'فودافون كاش', 'فوري', 'payment methods'])) {
+            $reply = $isAr
+                ? 'بنقبل الدفع بإنستاباي (InstaPay)، المحافظ الإلكترونية زي فودافون كاش وأورانج كاش، فوري، والبطاقات البنكية وكروت ميزة.'
+                : 'We support InstaPay, Egyptian mobile wallets (Vodafone/Orange/Etisalat Cash), Fawry, and bank/Meeza cards.';
+
+            return $this->plan($reply, [], 'none');
         }
 
         return null;

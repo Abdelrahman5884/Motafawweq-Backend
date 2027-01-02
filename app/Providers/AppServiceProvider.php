@@ -167,6 +167,16 @@ class AppServiceProvider extends ServiceProvider
                 ->response($tooMany('messages.rate_limit_api'));
         });
 
+        // Public / Guest Companion Live Voice Session (registration & platform guide): strict per-IP budget
+        RateLimiter::for('public-assistant', function (Request $request) use ($tooMany) {
+            $response = $tooMany('messages.rate_limit_api');
+
+            return [
+                Limit::perMinute(4)->by('pub-asst-m:'.$request->ip())->response($response),
+                Limit::perHour(16)->by('pub-asst-h:'.$request->ip())->response($response),
+            ];
+        });
+
         // Student read endpoints: 240 per minute per student
         RateLimiter::for('student-read', function (Request $request) use ($tooMany) {
             return Limit::perMinute(240)

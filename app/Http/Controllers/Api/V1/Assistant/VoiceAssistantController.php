@@ -120,6 +120,30 @@ class VoiceAssistantController extends BaseApiController
     }
 
     /**
+     * POST /api/v1/public/assistant/live-session
+     * Mint a single-use ephemeral token for public guests & registration assistance (client-side safe tools only).
+     */
+    public function publicLiveSession(Request $request): JsonResponse
+    {
+        $validated = $request->validate([
+            'language' => ['nullable', 'in:ar,en'],
+            'current_route' => ['nullable', 'string', 'max:255'],
+            'register_context' => ['nullable', 'array'],
+            'register_context.step' => ['nullable', 'integer', 'min:1', 'max:3'],
+            'register_context.role' => ['nullable', 'in:student,teacher,parent,center'],
+            'register_context.contact_mode' => ['nullable', 'in:phone,email'],
+            'register_context.has_name' => ['nullable', 'boolean'],
+            'register_context.has_contact' => ['nullable', 'boolean'],
+            'register_context.grade' => ['nullable', 'string', 'max:80'],
+            'register_context.track' => ['nullable', 'string', 'max:80'],
+        ]);
+
+        $data = $this->assistantService->createGuestLiveSession($validated);
+
+        return $this->successResponse($data);
+    }
+
+    /**
      * POST /api/v1/assistant/live-session
      * Mint a single-use Gemini Live API ephemeral token + role-authorized tool declarations.
      */

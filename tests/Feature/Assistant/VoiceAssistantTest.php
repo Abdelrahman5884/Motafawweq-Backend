@@ -481,4 +481,66 @@ class VoiceAssistantTest extends TestCase
             ])->assertStatus(200)->assertJsonPath('data.ok', true);
         }
     }
+
+    public function test_public_guest_live_session_exposes_only_safe_registration_and_guide_tools(): void
+    {
+        $mockAi = Mockery::mock(AiMicroserviceClient::class);
+        $mockAi->shouldReceive('createLiveSessionToken')->once()->andReturn([
+            'token' => 'auth_tokens/guest-ephemeral-456',
+            'ws_url' => 'wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContentConstrained',
+            'model' => 'models/gemini-3.1-flash-live-preview',
+            'fallback_model' => 'models/gemini-2.5-flash-native-audio-latest',
+            'expires_in_seconds' => 1800,
+        ]);
+        $this->app->instance(AiMicroserviceClient::class, $mockAi);
+
+        $res = $this->postJson('/api/v1/public/assistant/live-session', [
+            'language' => 'ar',
+            'current_route' => '/register',
+            'register_context' => [
+                'step' => 1,
+                'role' => 'student',
+                'has_name' => false,
+                'has_contact' => false,
+            ],
+        ]);
+
+        $res->assertStatus(200)
+            ->assertJsonPath('success', true)
+            ->assertJsonPath('data.role', 'guest')
+            ->assertJsonPath('data.token', 'auth_tokens/guest-ephemeral-456');
+
+        $toolNames = collect($res->json('data.function_declarations'))->pluck('name')->all();
+        $this->assertContains('fill_registration_form', $toolNames);
+        $this->assertContains('get_platform_info', $toolNames);
+        $this->assertContains('navigate_to', $toolNames);
+        $this->assertNotContains('teacher_create_course', $toolNames);
+        $this->assertNotContains('admin_create_announcement', $toolNames);
+    }
+
+    public function test_platform_explanation_and_pricing_queries_use_zero_tokens(): void
+    {
+        $student = $this->createVerifiedUser(UserRole::STUDENT, 'منى علي');
+        Sanctum::actingAs($student, ['access']);
+
+        $mockAi = Mockery::mock(AiMicroserviceClient::class);
+        $mockAi->shouldNotReceive('planAssistantTurn');
+        $this->app->instance(AiMicroserviceClient::class, $mockAi);
+
+        $res1 = $this->postJson('/api/v1/assistant/message', [
+            'message' => 'اشرحلي المنصة',
+            'language' => 'ar',
+            'speak' => false,
+        ]);
+        $res1->assertStatus(200)
+            ->assertJsonPath('data.provider', 'zero-token');
+
+        $res2 = $this->postJson('/api/v1/assistant/message', [
+            'message' => 'الباقات والأسعار',
+            'language' => 'ar',
+            'speak' => false,
+        ]);
+        $res2->assertStatus(200)
+            ->assertJsonPath('data.provider', 'zero-token');
+    }
 }

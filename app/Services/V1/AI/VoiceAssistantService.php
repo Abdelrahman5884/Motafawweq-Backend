@@ -325,6 +325,36 @@ class VoiceAssistantService extends BaseService
     }
 
     /**
+     * Bootstrap a guest/public direct voice session (for platform guide & registration form filling).
+     * Exposes ONLY safe client-side tools (no DB writes, no private user data).
+     *
+     * @param  array<string, mixed>  $input
+     * @return array<string, mixed>
+     */
+    public function createGuestLiveSession(array $input = []): array
+    {
+        $language = ($input['language'] ?? 'ar') === 'en' ? 'en' : 'ar';
+        $currentRoute = trim((string) ($input['current_route'] ?? '/'));
+        $registerContext = is_array($input['register_context'] ?? null) ? $input['register_context'] : null;
+
+        $tokenData = $this->aiClient->createLiveSessionToken();
+        $systemInstruction = $this->catalog->buildGuestLiveSystemInstruction($language, $currentRoute, $registerContext);
+        $functionDeclarations = $this->catalog->guestGeminiFunctionDeclarations();
+
+        return [
+            'token' => $tokenData['token'],
+            'ws_url' => $tokenData['ws_url'],
+            'model' => $tokenData['model'],
+            'fallback_model' => $tokenData['fallback_model'] ?? 'models/gemini-2.5-flash-native-audio-latest',
+            'expires_in_seconds' => (int) ($tokenData['expires_in_seconds'] ?? 1800),
+            'system_instruction' => $systemInstruction,
+            'function_declarations' => $functionDeclarations,
+            'role' => 'guest',
+            'routes' => $this->catalog->publicRoutes(),
+        ];
+    }
+
+    /**
      * Bootstrap a direct Browser <-> Google Gemini Live API WebSocket session using a single-use ephemeral token.
      *
      * @param  array<string, mixed>  $input
