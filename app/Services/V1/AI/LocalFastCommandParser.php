@@ -127,8 +127,8 @@ class LocalFastCommandParser
             return $nav;
         }
 
-        // 4B. Zero-Token Memorized Platform Knowledge (0 AI tokens!)
-        if ($info = $this->matchPlatformKnowledge($norm, $isAr)) {
+        // 4B. Zero-Token Memorized Platform Knowledge (Role-Aware, 0 AI tokens!)
+        if ($info = $this->matchPlatformKnowledge($role, $norm, $isAr)) {
             return $info;
         }
 
@@ -145,12 +145,29 @@ class LocalFastCommandParser
         return null;
     }
 
-    protected function matchPlatformKnowledge(string $norm, bool $isAr): ?array
+    protected function matchPlatformKnowledge(string $role, string $norm, bool $isAr): ?array
     {
-        if ($this->hasAny($norm, ['اشرحلي المنصه', 'اشرح المنصه', 'عن المنصه', 'ايه هي متفوق', 'مميزات المنصه', 'explain motafawweq', 'what is motafawweq', 'about motafawweq'])) {
-            $reply = $isAr
-                ? 'منصة متفوّق هي منصة تعليمية شاملة لكل المراحل في مصر (ابتدائي، إعدادي، وثانوي) تعمل من المتصفح على الموبايل وتابلت الوزارة والكمبيوتر. تجمع 4 بوابات: الطالب (حصص ومناهج الوزارة وامتحانات بابل شيت ومحاضرات ذكية ودوري المتفوقين وشهادات QR)، والمعلم (مقررات واستوديو وامتحانات وواجبات وماليات)، وولي الأمر (مجاني بكود الطالب لمتابعة الحضور والدرجات)، والسنتر التعليمي (قاعات وباركود وحساب نسب).'
-                : 'Motafawweq is an all-in-one Egyptian EdTech platform for Primary, Preparatory, and Secondary stages running directly in your browser on phones, tablets, and desktops with 4 integrated portals: Student, Teacher, Free Parent tracking, and Learning Center operations.';
+        if ($this->hasAny($norm, ['اشرحلي المنصه', 'اشرح المنصه', 'عن المنصه', 'ايه هي متفوق', 'مميزات المنصه', 'جوله في المنصه', 'explain motafawweq', 'what is motafawweq', 'about motafawweq', 'explain the platform'])) {
+            $reply = match ($role) {
+                'student' => $isAr
+                    ? 'بوابة الطالب على متفوّق فيها كل أدوات التفوق: مقررات المعلمين ومناهج الوزارة بالوحدات، امتحانات بابل شيت بتصحيح فوري وبنك أخطاء، واجبات وجدول مذاكرة أسبوعي، مجموعات بباركود حضور QR، تحويل المحاضرات (صوت/فيديو/PDF) بالذكاء الاصطناعي لخرائط ذهنية وملخصات وكويزات، ودوري المتفوقين ونقاط XP وشهادات معتمدة.'
+                    : 'Your Motafawweq Student Portal brings everything together: organized teacher courses and Ministry curricula by unit, instant bubble-sheet exams & Mistake Bank, homework & weekly study schedule, QR attendance groups, AI Smart Lecture conversion to summaries/mind maps/quizzes, Honors Leagues, XP badges, and QR-verified certificates.',
+                'teacher' => $isAr
+                    ? 'بوابة المعلم على متفوّق مصممة لتسهيل شغلك بالكامل: إنشاء المقررات ورفع أو تسجيل الحصص من الاستوديو مع توليد فصول وخرائط ذهنية، امتحانات إلكترونية بأسئلة وتصحيح تلقائي وواجبات، إدارة مجموعات السنتر والأونلاين بأكواد انضمام وحضور بالباركود، رادار الطلاب المتعثرين، ومتابعة الأرباح والمدفوعات المباشرة من شاشة واحدة.'
+                    : 'Your Motafawweq Teacher Portal streamlines teaching end-to-end: courses and studio lessons with AI chapters & mind maps, auto-graded online exams & homework, center & online study groups with join codes & QR attendance, at-risk student radar, certificates, and direct payment/revenue tracking.',
+                'center' => $isAr
+                    ? 'بوابة السنتر التعليمي على متفوّق بتدير كل عمليات السنتر رقمياً: تنظيم الفروع والقاعات بدون تعارض مواعيد، تسجيل حضور الطلاب بالباركود على البوابات مع إشعار فوري لولي الأمر، إدارة المدرسين والمساعدين والمجموعات والامتحانات والواجبات، وحساب تلقائي لنسب الأرباح وتسوية الخزينة اليومية.'
+                    : 'Your Motafawweq Learning Center Portal digitizes center operations: multi-branch & hall scheduling with clash prevention, fast QR/Barcode gate attendance with instant parent alerts, teacher/assistant/group management, and automated commission splits & treasury reconciliation.',
+                'parent' => $isAr
+                    ? 'بوابة ولي الأمر مجانية بالكامل! من خلالها تقدر تتابع حضور وغياب أبنائك لحظة بلحظة، تشوف درجات الامتحانات والواجبات ومستوى التحسن لكل ابن مربوط بكود الطالب، وتبعت استفسارات مباشرة للمعلمين والسنتر من مكان واحد.'
+                    : 'Your Motafawweq Parent Portal is 100% free: monitor live attendance & absence alerts, track exam scores and homework progress for all linked children, and message teachers or centers directly.',
+                'admin' => $isAr
+                    ? 'لوحة إدارة منصة متفوّق بتديك تحكم شامل في المستخدمين وطلبات التوثيق، مراجعة المقررات، مناهج الوزارة، الباقات والماليات، أبطال ودوري الجمهورية، الإعلانات العامة، وحضور البوابات وسجلات الأمان.'
+                    : 'The Motafawweq Admin Executive Portal gives full oversight over users & verifications, courses moderation, Ministry curricula, financials & plans, Republic League champions, announcements, gate attendance, and security audits.',
+                default => $isAr
+                    ? 'منصة متفوّق هي منصة تعليمية شاملة لكل المراحل في مصر (ابتدائي، إعدادي، وثانوي) تعمل من المتصفح على الموبايل وتابلت الوزارة والكمبيوتر، وتجمع بوابات الطالب والمعلم وولي الأمر والسنتر في مكان واحد.'
+                    : 'Motafawweq is an all-in-one Egyptian EdTech platform for Primary, Preparatory, and Secondary stages running directly in your browser with Student, Teacher, Parent, and Learning Center portals.',
+            };
 
             return $this->plan($reply, [], 'none');
         }

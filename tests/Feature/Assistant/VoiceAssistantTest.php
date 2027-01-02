@@ -534,6 +534,31 @@ class VoiceAssistantTest extends TestCase
         ]);
         $res1->assertStatus(200)
             ->assertJsonPath('data.provider', 'zero-token');
+        $this->assertStringContainsString('الطالب', (string) $res1->json('data.reply'));
+
+        // Teacher asking "اشرحلي المنصة" receives teacher-tailored zero-token tour
+        $teacher = $this->createVerifiedUser(UserRole::TEACHER, 'أستاذ طارق');
+        Sanctum::actingAs($teacher, ['access']);
+        $resTeacher = $this->postJson('/api/v1/assistant/message', [
+            'message' => 'اشرحلي المنصة',
+            'language' => 'ar',
+            'speak' => false,
+        ]);
+        $resTeacher->assertStatus(200)
+            ->assertJsonPath('data.provider', 'zero-token');
+        $this->assertStringContainsString('المعلم', (string) $resTeacher->json('data.reply'));
+
+        // Center asking "اشرحلي المنصة" receives center-tailored zero-token tour
+        $center = $this->createVerifiedUser(UserRole::CENTER, 'سنتر النور');
+        Sanctum::actingAs($center, ['access']);
+        $resCenter = $this->postJson('/api/v1/assistant/message', [
+            'message' => 'اشرحلي المنصة',
+            'language' => 'ar',
+            'speak' => false,
+        ]);
+        $resCenter->assertStatus(200)
+            ->assertJsonPath('data.provider', 'zero-token');
+        $this->assertStringContainsString('السنتر', (string) $resCenter->json('data.reply'));
 
         $res2 = $this->postJson('/api/v1/assistant/message', [
             'message' => 'الباقات والأسعار',
