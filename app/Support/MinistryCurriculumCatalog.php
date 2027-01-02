@@ -8,6 +8,7 @@ use App\Support\Ministry\Prep3Term2MathCatalog;
 use App\Support\Ministry\Prep3Term2ScienceCatalog;
 use App\Support\Ministry\Prep3Term2SocialCatalog;
 use App\Support\Ministry\Sec3ArabicCatalog;
+use App\Support\Ministry\Sec3ChemistryCatalog;
 
 /**
  * Canonical Egyptian Ministry of Education (وزارة التربية والتعليم والتعليم الفني)
@@ -55,6 +56,48 @@ final class MinistryCurriculumCatalog
     public static function externalBooksForCurriculum(string $code): array
     {
         return match ($code) {
+            'moe-sec3-chem' => [
+                [
+                    'id' => 'ext-s3-chem-emtehan',
+                    'titleAr' => 'كتاب الامتحان — الكيمياء الشرح والأسئلة (الصف الثالث الثانوي — النظام الجديد)',
+                    'titleEn' => 'Al-Emtehan Book — 3rd Secondary Chemistry (New System)',
+                    'publisherAr' => 'كتاب الامتحان (ثانوية عامة)',
+                    'type' => 'external_book',
+                    'url' => 'https://ellibrary.moe.gov.eg/books/Books-sec/',
+                ],
+                [
+                    'id' => 'ext-s3-chem-mendeleev',
+                    'titleAr' => 'كتاب مندليف — الكيمياء بنك الأسئلة والتدريبات (3 ثانوي)',
+                    'titleEn' => 'Mendeleev Chemistry Question Bank — 3rd Secondary',
+                    'publisherAr' => 'كتاب مندليف (ثانوية عامة)',
+                    'type' => 'external_book',
+                    'url' => 'https://ellibrary.moe.gov.eg/books/Books-sec/',
+                ],
+                [
+                    'id' => 'ext-s3-chem-iso',
+                    'titleAr' => 'كتاب الأيزو — الكيمياء الشرح والمراجعة النهائية (3 ثانوي)',
+                    'titleEn' => 'Al-Iso Chemistry Book — 3rd Secondary',
+                    'publisherAr' => 'كتاب الأيزو (ثانوية عامة)',
+                    'type' => 'external_book',
+                    'url' => 'https://ellibrary.moe.gov.eg/books/Books-sec/',
+                ],
+                [
+                    'id' => 'ext-s3-chem-tafawok',
+                    'titleAr' => 'كتاب التفوق — الكيمياء الشرح والأسئلة المتدرجة (3 ثانوي)',
+                    'titleEn' => 'Al-Tafawok Chemistry Book — 3rd Secondary',
+                    'publisherAr' => 'كتاب التفوق (ثانوية عامة)',
+                    'type' => 'external_book',
+                    'url' => 'https://ellibrary.moe.gov.eg/books/Books-sec/',
+                ],
+                [
+                    'id' => 'ext-s3-chem-past',
+                    'titleAr' => 'كتاب أفوجادرو + تجميع امتحانات الثانوية العامة الرسمية في الكيمياء (2021–2025) والنماذج الاسترشادية',
+                    'titleEn' => 'Avogadro Booklet & Official Past Thanawya Amma Chemistry Exams (2021–2025)',
+                    'publisherAr' => 'امتحانات الوزارة والنماذج الاسترشادية',
+                    'type' => 'summary',
+                    'url' => 'https://ellibrary.moe.gov.eg/books/Books-sec/',
+                ],
+            ],
             'moe-sec3-ar' => [
                 [
                     'id' => 'ext-s3-ar-emtehan',
@@ -618,52 +661,7 @@ final class MinistryCurriculumCatalog
                     ],
                 ],
             ],
-            [
-                'code' => 'moe-sec3-chem',
-                'titleAr' => 'الكيمياء',
-                'titleEn' => 'Chemistry — 3rd Secondary (Thanawya Amma)',
-                'subjectAr' => 'الكيمياء',
-                'subjectEn' => 'Chemistry',
-                'gradeAr' => 'الصف الثالث الثانوي',
-                'gradeSubtitleAr' => 'الثانوية العامة (علمي علوم وعلمي رياضة)',
-                'gradeSubtitleEn' => 'Thanawya Amma (Scientific Tracks)',
-                'stage' => 'stage-thanawya',
-                'tracks' => ['علمي علوم', 'علمي رياضة', 'علمي علوم لغات', 'علمي رياضة لغات', 'أزهر'],
-                'examCode' => 'moe-exam-sec3-chem',
-                'textbookUrl' => self::OFFICIAL_PORTAL_URL,
-                'units' => [
-                    [
-                        'titleAr' => 'الباب الأول: العناصر الانتقالية',
-                        'titleEn' => 'Ch. 1: Transition Elements',
-                        'chaptersCount' => 4,
-                        'topics' => ['السلسلة الانتقالية الأولى وخواصها العامة', 'استخلاص الحديد والسبائك', 'أكاسيد الحديد وتفاعلاته'],
-                    ],
-                    [
-                        'titleAr' => 'الباب الثاني: التحليل الكيميائي',
-                        'titleEn' => 'Ch. 2: Chemical Analysis',
-                        'chaptersCount' => 3,
-                        'topics' => ['الكشف عن الأنيونات والكاتيونات', 'التحليل الكمي الحجمي (المعايرة)', 'التحليل الكتلي والترسيب'],
-                    ],
-                    [
-                        'titleAr' => 'الباب الثالث: الاتزان الكيميائي',
-                        'titleEn' => 'Ch. 3: Chemical Equilibrium',
-                        'chaptersCount' => 4,
-                        'topics' => ['العوامل المؤثرة على معدل التفاعل وقاعدة لوشاتيليه', 'الاتزان الأيوني وتأين الماء والأس الهيدروجيني pH', 'التميؤ وحاصل الإذابة Ksp'],
-                    ],
-                    [
-                        'titleAr' => 'الباب الرابع: الكيمياء الكهربية',
-                        'titleEn' => 'Ch. 4: Electrochemistry',
-                        'chaptersCount' => 4,
-                        'topics' => ['الخلايا الجلفانية وسلسلة الجهود الكهربية', 'تآكل المعادن وطرق الحماية', 'الخلايا التحليلية وقوانين فاراداي'],
-                    ],
-                    [
-                        'titleAr' => 'الباب الخامس: الكيمياء العضوية',
-                        'titleEn' => 'Ch. 5: Organic Chemistry',
-                        'chaptersCount' => 6,
-                        'topics' => ['الهيدروكربونات الأليفاتية والأروماتية', 'الكحولات والفينولات', 'الأحماض الكربوكسيلية والإسترات'],
-                    ],
-                ],
-            ],
+            Sec3ChemistryCatalog::curriculum(),
             Sec3ArabicCatalog::curriculum(),
             [
                 'code' => 'moe-sec3-en',
@@ -1379,78 +1377,6 @@ final class MinistryCurriculumCatalog
                 ],
             ],
 
-            // ── 3rd Secondary: Chemistry ──
-            [
-                'code' => 'moe-exam-sec3-chem',
-                'curriculumCode' => 'moe-sec3-chem',
-                'titleAr' => 'نموذج استرشادي — الكيمياء',
-                'titleEn' => 'Official MOE Guided Exam — Chemistry (3rd Secondary)',
-                'subjectAr' => 'الكيمياء',
-                'subjectEn' => 'Chemistry',
-                'gradeAr' => 'الصف الثالث الثانوي',
-                'stage' => 'stage-thanawya',
-                'tracks' => ['علمي علوم', 'علمي رياضة', 'علمي علوم لغات', 'علمي رياضة لغات', 'أزهر'],
-                'durationMinutes' => 25,
-                'passPercentage' => 50,
-                'isBubbleSheet' => true,
-                'questions' => [
-                    [
-                        'id' => 'chem3-q1',
-                        'questionNumber' => 1,
-                        'type' => 'mcq',
-                        'points' => 2,
-                        'difficulty' => 'medium',
-                        'questionAr' => 'أي الأيونات التالية غير ملون ودايامغناطيسي في جميع مركباته؟',
-                        'optionsAr' => ['Fe²⁺', 'Cr³⁺', 'Sc³⁺', 'Cu²⁺'],
-                        'correctIndex' => 2,
-                        'explanationAr' => 'أيون السكانديوم Sc³⁺ توزيعه [Ar] 3d⁰ فلا يحتوي على إلكترونات مفردة في المستوى الفرعي 3d ولذلك فهو دايامغناطيسي وغير ملون.',
-                    ],
-                    [
-                        'id' => 'chem3-q2',
-                        'questionNumber' => 2,
-                        'type' => 'mcq',
-                        'points' => 2,
-                        'difficulty' => 'medium',
-                        'questionAr' => 'يُستخدم حمض الهيدروكلوريك المخفف (HCl) ككاشف أساسي لمجموعة أنيونات تضم:',
-                        'optionsAr' => ['الكبريتات والفوسفات', 'الكربونات والبيكربونات والنيتريت', 'الكلوريد والبروميد واليوديد', 'النترات والكبريتات'],
-                        'correctIndex' => 1,
-                        'explanationAr' => 'حمض HCl المخفف أكثر ثباتاً من أحماض مجموعة أنيونات الكربونات والبيكربونات والكبريتيت والكبريتيد والثيوكبريتات والنيتريت.',
-                    ],
-                    [
-                        'id' => 'chem3-q3',
-                        'questionNumber' => 3,
-                        'type' => 'mcq',
-                        'points' => 2,
-                        'difficulty' => 'hard',
-                        'questionAr' => 'في التفاعل المتزن الطارد للحرارة: N₂(g) + 3H₂(g) ⇌ 2NH₃(g) + Heat، يزداد إنتاج النشادر (NH₃) عند:',
-                        'optionsAr' => ['رفع درجة الحرارة وخفض الضغط', 'خفض درجة الحرارة وزيادة الضغط', 'إضافة عامل حفاز فقط لزيادة الناتج', 'سحب غاز الهيدروجين من الإناء'],
-                        'correctIndex' => 1,
-                        'explanationAr' => 'طبقاً لقاعدة لوشاتيليه، خفض الحرارة ينشط التفاعل الطارد طردياً، وزيادة الضغط تنشط الاتجاه الأقل في عدد المولات (من 4 إلى 2 مول).',
-                    ],
-                    [
-                        'id' => 'chem3-q4',
-                        'questionNumber' => 4,
-                        'type' => 'true_false',
-                        'points' => 2,
-                        'difficulty' => 'easy',
-                        'questionAr' => 'في الخلية الجلفانية، تحدث عملية الأكسدة دائماً عند الأنود (القطب السالب) وتحدث عملية الاختزال عند الكاثود (القطب الموجب).',
-                        'correctBool' => true,
-                        'explanationAr' => 'صحيح — الأنود هو مصدر الإلكترونات (قطب سالب تحدث عنده أكسدة) وتنتقل الإلكترونات منه إلى الكاثود (اختزال).',
-                    ],
-                    [
-                        'id' => 'chem3-q5',
-                        'questionNumber' => 5,
-                        'type' => 'mcq',
-                        'points' => 2,
-                        'difficulty' => 'medium',
-                        'questionAr' => 'الصيغة العامة للألكينات ذات الرابطة المزدوجة الواحدة هي:',
-                        'optionsAr' => ['CₙH₂ₙ₊₂', 'CₙH₂ₙ', 'CₙH₂ₙ₋₂', 'CₙH₂ₙ₊₁OH'],
-                        'correctIndex' => 1,
-                        'explanationAr' => 'الألكينات هيدروكربونات غير مشبعة تحتوي على رابطة مزدوجة وصيغتها العامة CₙH₂ₙ.',
-                    ],
-                ],
-            ],
-
             // ── 3rd Secondary: English ──
             [
                 'code' => 'moe-exam-sec3-en',
@@ -2089,6 +2015,7 @@ final class MinistryCurriculumCatalog
 
         return array_merge(
             $baseExams,
+            Sec3ChemistryCatalog::exams(),
             Sec3ArabicCatalog::exams(),
             Prep3Term2ArabicCatalog::exams(),
             Prep3Term2ScienceCatalog::exams(),
