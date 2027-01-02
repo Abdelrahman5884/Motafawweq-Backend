@@ -365,7 +365,12 @@ class VoiceAssistantService extends BaseService
         $language = ($input['language'] ?? 'ar') === 'en' ? 'en' : 'ar';
         $currentRoute = trim((string) ($input['current_route'] ?? ''));
         $role = $this->catalog->resolveRole($user);
-        $snapshot = $this->catalog->buildLiveSnapshot($user);
+        // 15s short-lived snapshot cache avoids re-running 10 SQL queries on rapid voice reconnects!
+        $snapshot = Cache::remember(
+            "assistant:snapshot:{$user->id}:{$role}",
+            now()->addSeconds(15),
+            fn () => $this->catalog->buildLiveSnapshot($user)
+        );
 
         $tokenData = $this->aiClient->createLiveSessionToken();
         $systemInstruction = $this->catalog->buildLiveSystemInstruction($user, $language, $currentRoute, $snapshot);

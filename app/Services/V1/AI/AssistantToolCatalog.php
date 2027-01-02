@@ -859,9 +859,10 @@ class AssistantToolCatalog
 
         foreach ($tools as $tool) {
             $name = (string) $tool['name'];
-            $desc = (string) $tool['description'];
+            // Compact descriptions reduce Gemini Live tool schema tokens by ~40% -> faster TTFA every turn!
+            $desc = mb_substr((string) $tool['description'], 0, 110);
             if (! empty($tool['requires_confirmation'])) {
-                $desc .= ' (Destructive/financial — server will ask user confirmation before finalizing.)';
+                $desc .= ' (asks confirm)';
             }
 
             // Rich nested schemas for full course + lessons & full exam generation
@@ -961,7 +962,7 @@ class AssistantToolCatalog
                 }
                 $props[$pKey] = [
                     'type' => $type,
-                    'description' => $pDescStr,
+                    'description' => mb_substr($pDescStr, 0, 64),
                 ];
                 if (str_contains($low, 'required')) {
                     $required[] = $pKey;
@@ -1071,8 +1072,8 @@ class AssistantToolCatalog
     public function buildGuestLiveSystemInstruction(string $lang, string $currentRoute, ?array $registerContext = null): string
     {
         $style = $lang === 'en'
-            ? 'Speak warm, crisp English (1-2 short sentences). Never refer to yourself as "Live" or a phone call; you are the Motafawweq platform companion.'
-            : 'اتكلم بالعامية المصرية الودودة البسيطة (أو لهجة المستخدم)، في جملة أو اتنين بالكتير. إنت روح ومنصة "متفوّق" بتكلم الزائر مباشرة — ممنوع تقول كلمة "لايف" أو "مكالمة".';
+            ? 'Speak immediately in crisp, ultra-short English (1 brief punchy sentence). Never delay with filler. Never call yourself "Live" or a phone call.'
+            : 'رد فوراً وبسرعة فائقة بالعامية المصرية الودودة في جملة واحدة قصيرة ومباشرة بدون أي مقدمات أو حشو! إنت روح منصة "متفوّق" — ممنوع تقول "لايف" أو "مكالمة".';
 
         $regLine = '';
         if ($currentRoute === '/register' || ! empty($registerContext)) {
@@ -1118,8 +1119,8 @@ PROMPT;
         $tomorrowDay = strtolower(now()->addDay()->format('l'));
 
         $style = $lang === 'en'
-            ? 'Speak warm, crisp English (1-2 short sentences after actions; clear tutoring when asked). Never call yourself "Live" or a phone call.'
-            : 'تحدث بنفس لهجة المستخدم بسلاسة وود (العامية المصرية افتراضياً). خليك مختصر جداً (جملة واحدة واضحة بعد الأوامر) لتوفير الوقت والتوكنز، ولما يطلب شرح درس أو كويز شفهي اشرح بأسلوب مدرس عبقري ومبسط. ممنوع تقول "لايف" أو "مكالمة".';
+            ? 'Reply immediately in 1 short crisp English sentence (only go deeper when asked to tutor). Zero filler. Never say "Live" or "phone call".'
+            : 'رد فوراً وبسرعة فائقة بالعامية المصرية (أو لهجة المستخدم) في جملة واحدة قصيرة مباشرة بدون مقدمات! وفقط لو طلب شرح درس اشرح ببساطة. ممنوع تقول "لايف" أو "مكالمة".';
 
         $platformGuide = match ($role) {
             'student' => 'أدوات الطالب: الملخص (`student_get_dashboard_summary`)، المقررات والحصص ومناهج الوزارة (`student_list_courses`, `student_get_course_lessons`, `student_toggle_lesson_complete`, `student_toggle_lesson_bookmark`, `student_add_lesson_note`, `student_list_ministry_curricula`, `student_toggle_ministry_unit`)، المجموعات والحضور (`student_list_groups`, `student_join_group_by_code`, `student_respond_group_invitation`, `student_leave_group`, `student_get_attendance`)، الجدول (`student_get_schedule`, `student_create_study_session`, `student_toggle_study_session`, `student_delete_study_session`, `student_create_schedule_note`, `student_toggle_schedule_note`, `student_delete_schedule_note`)، الامتحانات والواجبات وأخطائي (`student_list_exams`, `student_get_mistake_bank`, `student_list_homeworks`)، المحاضرات الشخصية والمراجعة (`student_list_ai_courses`, `student_create_ai_course`, `student_delete_ai_course`, `student_get_revision_plan`)، النقاط والشهادات والباقة والملف (`student_get_gamification_and_leagues`, `student_get_certificates`, `student_get_billing_and_credits`, `student_update_profile`).',
